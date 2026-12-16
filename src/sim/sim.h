@@ -15,6 +15,9 @@ namespace sf {
 // controller.cpp (D1-D2)
 void StepController(World& world, int actorIndex, InputCmd cmd);
 
+// 角色之间的完全弹性碰撞（质量相同，动量守恒）。
+void ResolveActorCollisions(World& world);
+
 // map.cpp (D1 ASCII, D10 Tiled .tmj)
 bool LoadMapAscii(TileMap& map, const char* path);
 void BuildFallbackMap(TileMap& map);

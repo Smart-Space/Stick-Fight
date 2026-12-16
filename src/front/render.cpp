@@ -17,42 +17,37 @@ Rectangle WorldRectToScreen(const Camera& cam, sf::Vec2 center, float w, float h
     return {tl.x, tl.y, w * cam.zoom, h * cam.zoom};
 }
 
+// 当前仅使用明亮配色
+constexpr Color kBackdrop{228, 239, 250, 255};
+constexpr Color kBorder{150, 190, 230, 255};
+constexpr Color kSolidTile{144, 182, 228, 255};
+constexpr Color kPlatformTile{92, 201, 176, 255};
+constexpr Color kEye{28, 36, 48, 255};
+constexpr Color kTextPrimary{36, 48, 68, 255};
+constexpr Color kTextSecondary{90, 106, 132, 255};
+
 Color ActorColor(int index) {
     switch (index) {
     case 0:
-        return {255, 168, 76, 255}; // player
+        return {255, 150, 60, 255}; // player - vivid orange
     case 1:
-        return {214, 96, 110, 255};
+        return {232, 92, 108, 255}; // vivid red
     case 2:
-        return {124, 168, 255, 255};
+        return {86, 142, 240, 255}; // vivid blue
     default:
-        return {142, 206, 132, 255};
+        return {86, 196, 112, 255}; // vivid green
     }
 }
 
 } // namespace
 
 void DrawWorld(const World& world, float alpha, const Camera& cam, bool debugDraw) {
-    const float worldW = static_cast<float>(MAP_W * TILE_SIZE);
-    const float worldH = static_cast<float>(MAP_H * TILE_SIZE);
+    // 背景铺满整个窗口，使边框贴着窗口边缘，而不是在地图范围周围留白。
+    const float screenW = static_cast<float>(cam.screenW);
+    const float screenH = static_cast<float>(cam.screenH);
+    DrawRectangleRec({0.0f, 0.0f, screenW, screenH}, kBackdrop);
 
-    // Backdrop inside the map bounds.
-    const Rectangle bg = WorldRectToScreen(cam, {worldW * 0.5f, worldH * 0.5f}, worldW, worldH);
-    DrawRectangleRec(bg, Color{24, 27, 38, 255});
-
-    // Subtle 1-tile grid so motion is readable even on flat maps.
-    for (int tx = 0; tx <= MAP_W; ++tx) {
-        const float x = cam.ToScreenX(static_cast<float>(tx * TILE_SIZE));
-        DrawLine(static_cast<int>(x), static_cast<int>(bg.y), static_cast<int>(x),
-                 static_cast<int>(bg.y + bg.height), Color{31, 35, 49, 255});
-    }
-    for (int ty = 0; ty <= MAP_H; ++ty) {
-        const float y = cam.ToScreenY(static_cast<float>(ty * TILE_SIZE));
-        DrawLine(static_cast<int>(bg.x), static_cast<int>(y), static_cast<int>(bg.x + bg.width),
-                 static_cast<int>(y), Color{31, 35, 49, 255});
-    }
-
-    // Tiles: solid blocks + one-way platforms.
+    // 实心块与平台都画成完整、无描边的方块。
     for (int ty = 0; ty < MAP_H; ++ty) {
         for (int tx = 0; tx < MAP_W; ++tx) {
             const sf::Vec2 center = {
@@ -60,27 +55,15 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, bool debugDra
                 (static_cast<float>(ty) + 0.5f) * static_cast<float>(TILE_SIZE),
             };
 
-            if (world.map.solid[ty][tx] != 0) {
-                const Rectangle r = WorldRectToScreen(cam, center, static_cast<float>(TILE_SIZE),
-                                                      static_cast<float>(TILE_SIZE));
-                DrawRectangleRec(r, Color{52, 59, 78, 255});
-                const bool openAbove = (ty + 1 >= MAP_H) || (world.map.solid[ty + 1][tx] == 0);
-                if (openAbove) {
-                    DrawRectangleRec({r.x, r.y, r.width, std::max(2.0f, 3.0f * cam.zoom)},
-                                     Color{108, 122, 156, 255});
-                }
-            } else if (world.map.oneWay[ty][tx] != 0) {
-                // Draw only the top lip of the tile: you can jump up through it.
-                const float topY = static_cast<float>((ty + 1) * TILE_SIZE);
-                const sf::Vec2 barCenter = {
-                    center.x,
-                    topY - 4.0f,
-                };
-                const Rectangle r = WorldRectToScreen(cam, barCenter, static_cast<float>(TILE_SIZE), 8.0f);
-                DrawRectangleRec(r, Color{86, 168, 176, 255});
-                DrawRectangleRec({r.x, r.y, r.width, std::max(1.0f, 2.0f * cam.zoom)},
-                                 Color{150, 228, 232, 255});
+            const bool solid = world.map.solid[ty][tx] != 0;
+            const bool platform = world.map.oneWay[ty][tx] != 0;
+            if (!solid && !platform) {
+                continue;
             }
+
+            const Rectangle r = WorldRectToScreen(cam, center, static_cast<float>(TILE_SIZE),
+                                                  static_cast<float>(TILE_SIZE));
+            DrawRectangleRec(r, solid ? kSolidTile : kPlatformTile);
         }
     }
 
@@ -96,25 +79,41 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, bool debugDra
         const Rectangle body = WorldRectToScreen(cam, p, ACTOR_HALF_W * 2.0f, ACTOR_HALF_H * 2.0f);
         const Color color = ActorColor(i);
 
-        // Simple placeholder body until the procedural stick figure lands (D3-D5).
+        // 无描边的身体。
         DrawRectangleRec(body, color);
-        DrawRectangleLinesEx(body, std::max(1.0f, 1.5f * cam.zoom), Color{18, 20, 28, 255});
 
         // Facing eyes so direction is obvious.
         const float eyeOffsetX = static_cast<float>(actor.facing) * 5.0f;
         const sf::Vec2 eye = {p.x + eyeOffsetX, p.y + 10.0f};
         const Vector2 eyeScreen = cam.ToScreen(eye);
-        DrawCircleV(eyeScreen, std::max(1.5f, 2.6f * cam.zoom), Color{20, 22, 30, 255});
+        DrawCircleV(eyeScreen, std::max(1.5f, 2.6f * cam.zoom), kEye);
+
+        // 蓄力时在头顶显示白色进度条。
+        if (actor.jumpCharge > 0) {
+            const float ratio = static_cast<float>(actor.jumpCharge) / static_cast<float>(JUMP_CHARGE_TICKS);
+            const Vector2 barCenter = cam.ToScreen({p.x, p.y + ACTOR_HALF_H + 12.0f});
+            const float barW = 48.0f * cam.zoom;
+            const float barH = 6.0f * cam.zoom;
+            const Rectangle track = {barCenter.x - barW * 0.5f, barCenter.y - barH * 0.5f, barW, barH};
+            DrawRectangleRec(track, Color{210, 220, 235, 255});
+            DrawRectangleRec({track.x, track.y, track.width * ratio, track.height}, Color{255, 255, 255, 255});
+        }
 
         if (debugDraw) {
-            DrawRectangleLinesEx(body, std::max(1.0f, 1.0f * cam.zoom), Color{120, 255, 150, 200});
             const Vector2 foot = cam.ToScreen({p.x, p.y - ACTOR_HALF_H});
-            DrawCircleV(foot, std::max(1.5f, 2.0f * cam.zoom), Color{120, 255, 150, 200});
+            DrawCircleV(foot, std::max(1.5f, 2.0f * cam.zoom), Color{40, 120, 220, 200});
             const Vector2 velEnd = cam.ToScreen({p.x + actor.vel.x * 0.12f, p.y + actor.vel.y * 0.12f});
             const Vector2 center = cam.ToScreen(p);
-            DrawLineEx(center, velEnd, 2.0f, Color{255, 230, 120, 220});
+            DrawLineEx(center, velEnd, 2.0f, Color{230, 120, 40, 220});
         }
     }
+
+    // 整个底图范围的细边框，紧贴窗口边缘。
+    const float b = 3.0f;
+    DrawRectangleRec({0.0f, 0.0f, screenW, b}, kBorder);
+    DrawRectangleRec({0.0f, screenH - b, screenW, b}, kBorder);
+    DrawRectangleRec({0.0f, 0.0f, b, screenH}, kBorder);
+    DrawRectangleRec({screenW - b, 0.0f, b, screenH}, kBorder);
 }
 
 void DrawHud(const HudInfo& hud, const Camera& cam, float uiScale) {
@@ -134,21 +133,14 @@ void DrawHud(const HudInfo& hud, const Camera& cam, float uiScale) {
 
     const int fontSize = std::max(1, static_cast<int>(std::lround(18.0f * s)));
     const int lineH = static_cast<int>(std::lround(23.0f * s));
-    int maxW = 0;
-    maxW = std::max(maxW, MeasureText(line1, fontSize));
-    maxW = std::max(maxW, MeasureText(line2, fontSize));
-    maxW = std::max(maxW, MeasureText(line3, fontSize));
 
     const int x = static_cast<int>(std::lround(20.0f * s));
     const int y = static_cast<int>(std::lround(16.0f * s));
-    const int pad = static_cast<int>(std::lround(12.0f * s));
-    DrawRectangleRounded(Rectangle{static_cast<float>(x - pad), static_cast<float>(y - pad),
-                                   static_cast<float>(maxW + pad * 2), static_cast<float>(lineH * 3 + pad * 2)},
-                         0.12f, 6, Color{8, 10, 16, 190});
 
-    DrawText(line1, x, y, fontSize, Color{236, 240, 250, 255});
-    DrawText(line2, x, y + lineH, fontSize, Color{176, 186, 208, 255});
-    DrawText(line3, x, y + lineH * 2, fontSize, Color{176, 186, 208, 255});
+    // 无边框/无底框的 HUD 文字，在明亮背景上使用深色。
+    DrawText(line1, x, y, fontSize, kTextPrimary);
+    DrawText(line2, x, y + lineH, fontSize, kTextSecondary);
+    DrawText(line3, x, y + lineH * 2, fontSize, kTextSecondary);
 
     // Bottom-right tiny marker so screenshots keep context.
     (void)cam;

@@ -11,6 +11,9 @@ namespace sf {
 constexpr int TICK_RATE = 60;
 constexpr float DT = 1.0f / static_cast<float>(TICK_RATE);
 
+// 按住 W 蓄力 40 个模拟帧后起跳。
+constexpr int JUMP_CHARGE_TICKS = 40;
+
 // 1v3: four fixed actor slots, no ECS needed.
 constexpr int MAX_ACTORS = 4;
 
@@ -89,6 +92,7 @@ struct Actor {
 
     int coyoteTicks = 0;
     int jumpBufferTicks = 0;
+    int jumpCharge = 0; // 0..JUMP_CHARGE_TICKS，蓄力进行中
 
     int hp = 100;
     int maxHp = 100;

@@ -10,7 +10,7 @@ void Camera::FitWorld(float worldW, float worldH, float padding) {
     }
     const float sx = static_cast<float>(screenW) / worldW;
     const float sy = static_cast<float>(screenH) / worldH;
-    zoom = std::min(sx, sy) * padding;
+    zoom = std::max(sx, sy) * padding;
     centerX = worldW * 0.5f;
     centerY = worldH * 0.5f;
 }

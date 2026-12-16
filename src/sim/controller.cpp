@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <cmath>
-#include <cfloat>
 #include <cstdint>
 
 #include "sim/sim.h"
@@ -22,7 +21,8 @@ bool IsSolidTile(const World& w, int tx, int ty) {
     if (ty >= MAP_H) {
         return false; // open sky
     }
-    return w.map.solid[ty][tx] != 0;
+    // 平台也视为完全实心：角色无法从下方、上方或侧面穿过，各面都参与碰撞。
+    return w.map.solid[ty][tx] != 0 || w.map.oneWay[ty][tx] != 0;
 }
 
 bool OverlapSolid(const World& w, Vec2 center) {
@@ -46,6 +46,59 @@ bool OverlapSolid(const World& w, Vec2 center) {
     return false;
 }
 
+// 检测是否接触实心格子（平台/地面）；留一点余量，擦边也算接触。
+bool TouchingSolidTile(const World& w, Vec2 center) {
+    constexpr float pad = 2.0f;
+    const float left = center.x - ACTOR_HALF_W + COLLIDE_EPS - pad;
+    const float right = center.x + ACTOR_HALF_W - COLLIDE_EPS + pad;
+    const float bottom = center.y - ACTOR_HALF_H + COLLIDE_EPS - pad;
+    const float top = center.y + ACTOR_HALF_H - COLLIDE_EPS + pad;
+
+    const int tx0 = static_cast<int>(std::floor(left / TILE_SIZE));
+    const int tx1 = static_cast<int>(std::floor(right / TILE_SIZE));
+    const int ty0 = static_cast<int>(std::floor(bottom / TILE_SIZE));
+    const int ty1 = static_cast<int>(std::floor(top / TILE_SIZE));
+
+    for (int ty = ty0; ty <= ty1; ++ty) {
+        for (int tx = tx0; tx <= tx1; ++tx) {
+            if (IsSolidTile(w, tx, ty)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// 检测是否接触其他角色的身体。
+bool TouchingActor(const World& w, int self) {
+    const Actor& a = w.actors[self];
+    constexpr float pad = 2.0f;
+    for (int j = 0; j < MAX_ACTORS; ++j) {
+        if (j == self || w.actors[j].active == 0) {
+            continue;
+        }
+        const Actor& b = w.actors[j];
+        if (std::fabs(b.pos.x - a.pos.x) < 2.0f * ACTOR_HALF_W + pad &&
+            std::fabs(b.pos.y - a.pos.y) < 2.0f * ACTOR_HALF_H + pad) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 蓄力只能在接触实体（平台、其他角色、武器）时开始。
+// 武器/弹药目前尚未进入模拟状态（战斗逻辑待实现），等有了再在此接入接触判定；
+// 飞行中的武器和弹药特效不计入。
+bool TouchingSolidEntity(const World& w, int self) {
+    if (TouchingSolidTile(w, w.actors[self].pos)) {
+        return true;
+    }
+    if (TouchingActor(w, self)) {
+        return true;
+    }
+    return false;
+}
+
 void MoveActorX(World& w, Actor& a) {
     a.pos.x += a.vel.x * DT;
     if (!OverlapSolid(w, a.pos)) {
@@ -63,11 +116,11 @@ void MoveActorX(World& w, Actor& a) {
 }
 
 void MoveActorY(World& w, Actor& a) {
-    const float prevFoot = a.prevPos.y - ACTOR_HALF_H;
     a.pos.y += a.vel.y * DT;
 
     bool landed = false;
 
+    // 实心块与平台共用一条碰撞路径：落在顶面、从下方撞头，都按同样方式处理。
     if (OverlapSolid(w, a.pos)) {
         if (a.vel.y <= 0.0f) {
             const int ty = static_cast<int>(std::floor((a.pos.y - ACTOR_HALF_H + COLLIDE_EPS) / TILE_SIZE));
@@ -78,42 +131,6 @@ void MoveActorY(World& w, Actor& a) {
             a.pos.y = static_cast<float>(ty * TILE_SIZE) - ACTOR_HALF_H;
         }
         a.vel.y = 0.0f;
-    }
-
-    // One-way platforms: only collide while falling (or resting) and only if
-    // the feet were at/above the platform top on the previous tick.
-    if (!landed && a.vel.y <= 0.0f) {
-        const float newFoot = a.pos.y - ACTOR_HALF_H;
-        float bestTop = -FLT_MAX;
-
-        const int tx0 = static_cast<int>(std::floor((a.pos.x - ACTOR_HALF_W + COLLIDE_EPS) / TILE_SIZE));
-        const int tx1 = static_cast<int>(std::floor((a.pos.x + ACTOR_HALF_W - COLLIDE_EPS) / TILE_SIZE));
-        const int tyLo = std::max(0, static_cast<int>(std::floor(newFoot / TILE_SIZE)) - 1);
-        const int tyHi = std::min(MAP_H - 1, static_cast<int>(std::floor(prevFoot / TILE_SIZE)));
-
-        for (int ty = tyLo; ty <= tyHi; ++ty) {
-            const float top = static_cast<float>((ty + 1) * TILE_SIZE);
-            if (top > prevFoot + COLLIDE_EPS || top < newFoot - COLLIDE_EPS) {
-                continue;
-            }
-            for (int tx = std::max(0, tx0); tx <= std::min(MAP_W - 1, tx1); ++tx) {
-                if (w.map.oneWay[ty][tx] == 0) {
-                    continue;
-                }
-                const float tileLeft = static_cast<float>(tx * TILE_SIZE);
-                const float tileRight = tileLeft + static_cast<float>(TILE_SIZE);
-                const bool overlapX = (a.pos.x - ACTOR_HALF_W) < tileRight && (a.pos.x + ACTOR_HALF_W) > tileLeft;
-                if (overlapX && top > bestTop) {
-                    bestTop = top;
-                }
-            }
-        }
-
-        if (bestTop > -FLT_MAX * 0.5f) {
-            a.pos.y = bestTop + ACTOR_HALF_H;
-            a.vel.y = 0.0f;
-            landed = true;
-        }
     }
 
     a.onGround = landed ? 1 : 0;
@@ -150,11 +167,6 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
         --a.coyoteTicks;
     }
 
-    // Jump buffer: remember a jump press for a few ticks before landing.
-    if (up && !prevUp) {
-        a.jumpBufferTicks = t.jumpBufferTicks;
-    }
-
     // Horizontal acceleration / friction.
     bool grounded = a.onGround != 0;
     if (axis != 0) {
@@ -165,15 +177,22 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
         a.vel.x = MoveToward(a.vel.x, 0.0f, t.groundFriction * DT);
     }
 
-    // Jump if buffered and within coyote window.
-    if (a.jumpBufferTicks > 0 && a.coyoteTicks > 0) {
+    // 蓄力起跳：按下 W 的瞬间必须接触实体（平台、其他角色、武器）才开始蓄力。
+    // 一旦开始蓄力，即使离开地面也继续累计，满 40 帧后无论何时都会起跳。
+    if (up && !prevUp && a.jumpCharge == 0 && TouchingSolidEntity(world, actorIndex)) {
+        a.jumpCharge = 1; // 第一帧
+    } else if (a.jumpCharge > 0 && up) {
+        if (a.jumpCharge < JUMP_CHARGE_TICKS) {
+            ++a.jumpCharge;
+        }
+    } else if (!up) {
+        a.jumpCharge = 0; // 提前松开 W，取消蓄力
+    }
+    if (a.jumpCharge >= JUMP_CHARGE_TICKS) {
         a.vel.y = t.jumpVel;
         a.onGround = 0;
-        a.coyoteTicks = 0;
-        a.jumpBufferTicks = 0;
+        a.jumpCharge = 0;
         grounded = false;
-    } else if (a.jumpBufferTicks > 0) {
-        --a.jumpBufferTicks;
     }
 
     // Gravity. Holding W while rising lowers gravity -> variable jump height.
@@ -189,6 +208,87 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
     MoveActorY(world, a);
 
     a.prevButtons = cmd.buttons;
+}
+
+void ResolveActorCollisions(World& world) {
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        Actor& a = world.actors[i];
+        if (a.active == 0) {
+            continue;
+        }
+        for (int j = i + 1; j < MAX_ACTORS; ++j) {
+            Actor& b = world.actors[j];
+            if (b.active == 0) {
+                continue;
+            }
+
+            const float dx = b.pos.x - a.pos.x;
+            const float dy = b.pos.y - a.pos.y;
+            const float overlapX = 2.0f * ACTOR_HALF_W - std::fabs(dx);
+            const float overlapY = 2.0f * ACTOR_HALF_H - std::fabs(dy);
+            if (overlapX <= 0.0f || overlapY <= 0.0f) {
+                continue;
+            }
+
+            // 沿穿透最浅的轴分离，双方各承担一半位移（质量相同）。
+            const bool horizontal = overlapX <= overlapY;
+            const float delta = horizontal ? dx : dy;
+            const float dir = (delta >= 0.0f) ? 1.0f : -1.0f;
+            const float half = (horizontal ? overlapX : overlapY) * 0.5f;
+
+            const Vec2 aOld = a.pos;
+            const Vec2 bOld = b.pos;
+
+            if (horizontal) {
+                a.pos.x -= dir * half;
+                b.pos.x += dir * half;
+            } else {
+                a.pos.y -= dir * half;
+                b.pos.y += dir * half;
+            }
+
+            // 分离时不能把角色推进关卡几何体。
+            if (OverlapSolid(world, a.pos)) {
+                a.pos = aOld;
+                if (horizontal) {
+                    b.pos.x = aOld.x + dir * 2.0f * ACTOR_HALF_W;
+                } else {
+                    b.pos.y = aOld.y + dir * 2.0f * ACTOR_HALF_H;
+                }
+                if (OverlapSolid(world, b.pos)) {
+                    b.pos = bOld;
+                }
+            } else if (OverlapSolid(world, b.pos)) {
+                b.pos = bOld;
+                if (horizontal) {
+                    a.pos.x = bOld.x - dir * 2.0f * ACTOR_HALF_W;
+                } else {
+                    a.pos.y = bOld.y - dir * 2.0f * ACTOR_HALF_H;
+                }
+                if (OverlapSolid(world, a.pos)) {
+                    a.pos = aOld;
+                }
+            }
+
+            // 等质量完全弹性碰撞：互相接近时交换接触法线方向的速度分量，
+            // 同时守恒动量与动能。
+            if (horizontal) {
+                const float va = a.vel.x;
+                const float vb = b.vel.x;
+                if ((vb - va) * dir < 0.0f) {
+                    a.vel.x = vb;
+                    b.vel.x = va;
+                }
+            } else {
+                const float va = a.vel.y;
+                const float vb = b.vel.y;
+                if ((vb - va) * dir < 0.0f) {
+                    a.vel.y = vb;
+                    b.vel.y = va;
+                }
+            }
+        }
+    }
 }
 
 } // namespace sf

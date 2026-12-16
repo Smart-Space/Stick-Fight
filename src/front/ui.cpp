@@ -96,8 +96,8 @@ void DrawUi(const World& world, Tuning& liveTune, const WeaponDB& weapons, const
         const Actor& a = world.actors[0];
         ImGui::Text("pos   %.1f, %.1f", a.pos.x, a.pos.y);
         ImGui::Text("vel   %.1f, %.1f", a.vel.x, a.vel.y);
-        ImGui::Text("ground %d  facing %d  coyote %d  jumpBuf %d", static_cast<int>(a.onGround),
-                    static_cast<int>(a.facing), a.coyoteTicks, a.jumpBufferTicks);
+        ImGui::Text("ground %d  facing %d  charge %d/%d", static_cast<int>(a.onGround),
+                    static_cast<int>(a.facing), a.jumpCharge, JUMP_CHARGE_TICKS);
         ImGui::Text("buttons 0x%02X", static_cast<unsigned>(a.prevButtons));
         ImGui::Text("freezeTicks %d", world.freezeTicks);
     }

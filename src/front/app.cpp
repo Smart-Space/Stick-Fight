@@ -102,6 +102,7 @@ int RunApp() {
 
 #if defined(SF_DEBUG_UI) && SF_DEBUG_UI
     rlImGuiSetup(true);
+    ImGui::StyleColorsLight();
     ImGui::GetStyle().ScaleAllSizes(uiScale);
     ImGui::GetStyle().FontScaleMain = 1.0f;
 #endif
@@ -237,7 +238,7 @@ int RunApp() {
 
         cam.screenW = GetScreenWidth();
         cam.screenH = GetScreenHeight();
-        cam.FitWorld(static_cast<float>(MAP_W * TILE_SIZE), static_cast<float>(MAP_H * TILE_SIZE), 0.97f);
+        cam.FitWorld(static_cast<float>(MAP_W * TILE_SIZE), static_cast<float>(MAP_H * TILE_SIZE), 1.0f);
 
         front::HudInfo hud{};
         hud.fps = GetFPS();
@@ -251,7 +252,7 @@ int RunApp() {
         uiState.statusMessage = statusMessage;
 
         BeginDrawing();
-        ClearBackground(Color{14, 16, 24, 255});
+        ClearBackground(Color{236, 244, 252, 255}); // 明亮的浅蓝背景
 #if defined(SF_DEBUG_UI) && SF_DEBUG_UI
         front::DrawWorld(world, alpha, cam, uiState.showDebug);
 #else

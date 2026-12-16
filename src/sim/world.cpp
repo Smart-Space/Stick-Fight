@@ -54,6 +54,7 @@ void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
         StepController(world, i, cmds[i]);
     }
 
+    ResolveActorCollisions(world);
     StepCombat(world);
     ++world.tick;
 }
