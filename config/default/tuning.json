@@ -1,0 +1,12 @@
+{
+  "moveSpeed": 270.0,
+  "groundAccel": 2600.0,
+  "airAccel": 1600.0,
+  "groundFriction": 2800.0,
+  "gravity": 1500.0,
+  "jumpVel": 560.0,
+  "jumpHoldGravityMul": 0.45,
+  "maxFallSpeed": 900.0,
+  "coyoteTicks": 6,
+  "jumpBufferTicks": 8
+}

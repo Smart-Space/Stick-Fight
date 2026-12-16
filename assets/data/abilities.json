@@ -1,0 +1,37 @@
+{
+  "abilities": [
+    {
+      "id": "dash",
+      "name": "Dash",
+      "slot": "E",
+      "cost": 20,
+      "cooldown": 45,
+      "power": 760,
+      "range": 0,
+      "knock": 0,
+      "hitstop": 0,
+      "tags": ["invuln", "dash", "air_ok"],
+      "phases": [
+        { "tag": "active", "ticks": 8 },
+        { "tag": "recovery", "ticks": 6 }
+      ]
+    },
+    {
+      "id": "big_slash",
+      "name": "Big Slash",
+      "slot": "Space",
+      "cost": 50,
+      "cooldown": 180,
+      "power": 24,
+      "range": 92,
+      "knock": 560,
+      "hitstop": 4,
+      "tags": ["super_armor", "rooted"],
+      "phases": [
+        { "tag": "windup", "ticks": 8 },
+        { "tag": "active", "ticks": 6 },
+        { "tag": "recovery", "ticks": 16 }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,116 @@
+cmake_minimum_required(VERSION 3.24)
+
+project(StickFight LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>")
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+include(FetchContent)
+
+# --- Third-party dependencies -------------------------------------------------
+set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(BUILD_GAMES OFF CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
+set(JSON_Install OFF CACHE BOOL "" FORCE)
+
+# Official upstream repos, pinned to fixed tags/branches for reproducible builds.
+FetchContent_Declare(
+  raylib
+  GIT_REPOSITORY https://github.com/raysan5/raylib.git
+  GIT_TAG 5.5
+  GIT_SHALLOW TRUE
+)
+FetchContent_Declare(
+  imgui
+  GIT_REPOSITORY https://github.com/ocornut/imgui.git
+  GIT_TAG v1.92.7-docking
+  GIT_SHALLOW TRUE
+)
+FetchContent_Declare(
+  rlimgui
+  GIT_REPOSITORY https://github.com/raylib-extras/rlImGui.git
+  GIT_TAG RL55ImGui19207
+  GIT_SHALLOW TRUE
+)
+FetchContent_Declare(
+  nlohmann_json
+  GIT_REPOSITORY https://github.com/nlohmann/json.git
+  GIT_TAG v3.11.3
+  GIT_SHALLOW TRUE
+)
+
+# Third-party projects still declare old cmake_minimum_required versions;
+# allow them to configure under CMake 4.x.
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "Compatibility minimum for third-party CMake files" FORCE)
+
+FetchContent_MakeAvailable(raylib imgui rlimgui nlohmann_json)
+
+# --- Compiler flags (our code only; /fp:precise keeps float deterministic) ----
+function(sf_set_target_flags target)
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /W4 /fp:precise /permissive- /utf-8 /Zc:__cplusplus)
+    target_compile_definitions(${target} PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+  else()
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -fno-fast-math)
+  endif()
+endfunction()
+
+# --- imgui + rlImGui static library ------------------------------------------
+add_library(stickfight_imgui STATIC
+  "${imgui_SOURCE_DIR}/imgui.cpp"
+  "${imgui_SOURCE_DIR}/imgui_draw.cpp"
+  "${imgui_SOURCE_DIR}/imgui_tables.cpp"
+  "${imgui_SOURCE_DIR}/imgui_widgets.cpp"
+  "${rlimgui_SOURCE_DIR}/rlImGui.cpp"
+)
+target_include_directories(stickfight_imgui PUBLIC
+  "${imgui_SOURCE_DIR}"
+  "${rlimgui_SOURCE_DIR}"
+)
+target_compile_definitions(stickfight_imgui PUBLIC
+  IMGUI_DISABLE_OBSOLETE_FUNCTIONS
+  IMGUI_DISABLE_OBSOLETE_KEYIO
+)
+target_link_libraries(stickfight_imgui PUBLIC raylib)
+
+# --- Simulation static library (must NOT include raylib) ---------------------
+add_library(stickfight_sim STATIC
+  src/sim/unity.cpp
+)
+target_include_directories(stickfight_sim PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(stickfight_sim PUBLIC nlohmann_json::nlohmann_json)
+sf_set_target_flags(stickfight_sim)
+
+# --- Game executable ----------------------------------------------------------
+add_executable(StickFight
+  src/main.cpp
+  src/front/unity.cpp
+)
+target_include_directories(StickFight PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(StickFight PRIVATE stickfight_sim stickfight_imgui raylib)
+sf_set_target_flags(StickFight)
+# The F1 debug/tuning panel and ImGui integration exist only in Debug builds.
+target_compile_definitions(StickFight PRIVATE
+  $<$<CONFIG:Debug>:SF_DEBUG_UI=1>
+)
+
+# Run from the exe directory (assets/ and config/ are copied next to the exe).
+set_target_properties(StickFight PROPERTIES
+  VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:StickFight>"
+)
+
+# Copy runtime data next to the executable. Re-run build after editing assets/config.
+add_custom_command(TARGET StickFight POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_directory
+          "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+          "$<TARGET_FILE_DIR:StickFight>/assets"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory
+          "${CMAKE_CURRENT_SOURCE_DIR}/config"
+          "$<TARGET_FILE_DIR:StickFight>/config"
+  COMMENT "Copying assets/ and config/ next to StickFight"
+)
