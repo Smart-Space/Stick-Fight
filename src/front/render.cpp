@@ -124,7 +124,7 @@ void DrawHud(const HudInfo& hud, const Camera& cam, float uiScale) {
 
     std::snprintf(line1, sizeof(line1), "StickFight - D1 skeleton | FPS %d | tick %d", hud.fps, hud.tick);
     std::snprintf(line2, sizeof(line2),
-                  "A/D move  W jump (hold = higher)  S down  E dash  Space ult  Shift dodge");
+                  "A/D move  W charge jump  S fast fall  E dash  Space ult");
 #if defined(SF_DEBUG_UI) && SF_DEBUG_UI
     std::snprintf(line3, sizeof(line3), "R reset  F1 show/hide ImGui debug panel");
 #else

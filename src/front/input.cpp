@@ -25,9 +25,6 @@ InputCmd SampleInput() {
     if (IsKeyDown(KEY_SPACE)) {
         cmd.buttons |= BTN_ULT;
     }
-    if (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_L)) {
-        cmd.buttons |= BTN_DODGE;
-    }
 
     return cmd;
 }

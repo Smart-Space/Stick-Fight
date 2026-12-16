@@ -43,7 +43,6 @@ enum Button : uint8_t {
     BTN_DOWN = 1u << 3,   // S (aim down / drop)
     BTN_DASH = 1u << 4,   // E
     BTN_ULT = 1u << 5,    // Space
-    BTN_DODGE = 1u << 6,  // Shift / L
 };
 
 inline bool Held(uint8_t buttons, Button b) {
@@ -93,6 +92,10 @@ struct Actor {
     int coyoteTicks = 0;
     int jumpBufferTicks = 0;
     int jumpCharge = 0; // 0..JUMP_CHARGE_TICKS，蓄力进行中
+
+    // 各功能键的冷却，均独立计时，不占用方向键状态。
+    int dashCooldown = 0;
+    int ultCooldown = 0;
 
     int hp = 100;
     int maxHp = 100;

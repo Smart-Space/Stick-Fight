@@ -11,6 +11,13 @@ namespace {
 
 constexpr float COLLIDE_EPS = 0.001f;
 
+// 功能键参数：各键独立生效，不依赖是否按住方向键。
+constexpr float kFastFallAccel = 1200.0f;
+constexpr float kDashSpeed = 600.0f;
+constexpr float kUltSpeed = 660.0f;
+constexpr int kDashCooldownTicks = 24;
+constexpr int kUltCooldownTicks = 90;
+
 bool IsSolidTile(const World& w, int tx, int ty) {
     if (tx < 0 || tx >= MAP_W) {
         return true; // side walls
@@ -153,7 +160,12 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
     const bool left = Held(cmd.buttons, BTN_LEFT);
     const bool right = Held(cmd.buttons, BTN_RIGHT);
     const bool up = Held(cmd.buttons, BTN_UP);
+    const bool down = Held(cmd.buttons, BTN_DOWN);
+    const bool dash = Held(cmd.buttons, BTN_DASH);
+    const bool ult = Held(cmd.buttons, BTN_ULT);
     const bool prevUp = Held(a.prevButtons, BTN_UP);
+    const bool prevDash = Held(a.prevButtons, BTN_DASH);
+    const bool prevUlt = Held(a.prevButtons, BTN_ULT);
     const int axis = (right ? 1 : 0) - (left ? 1 : 0);
 
     if (axis != 0) {
@@ -167,6 +179,14 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
         --a.coyoteTicks;
     }
 
+    // 功能键冷却独立计时，不与方向键共用状态。
+    if (a.dashCooldown > 0) {
+        --a.dashCooldown;
+    }
+    if (a.ultCooldown > 0) {
+        --a.ultCooldown;
+    }
+
     // Horizontal acceleration / friction.
     bool grounded = a.onGround != 0;
     if (axis != 0) {
@@ -175,6 +195,19 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
         a.vel.x = MoveToward(a.vel.x, target, accel * DT);
     } else if (grounded) {
         a.vel.x = MoveToward(a.vel.x, 0.0f, t.groundFriction * DT);
+    }
+
+    // 功能键各自独立触发：按住 A/D/W/S 的同时按 E / Space / Shift 都能生效。
+    if (dash && !prevDash && a.dashCooldown == 0) {
+        const int dashDir = (axis != 0) ? axis : static_cast<int>(a.facing);
+        a.vel.x = static_cast<float>(dashDir) * kDashSpeed;
+        a.dashCooldown = kDashCooldownTicks;
+    }
+    if (ult && !prevUlt && a.ultCooldown == 0) {
+        a.vel.y = kUltSpeed;
+        a.onGround = 0;
+        a.ultCooldown = kUltCooldownTicks;
+        grounded = false;
     }
 
     // 蓄力起跳：按下 W 的瞬间必须接触实体（平台、其他角色、武器）才开始蓄力。
@@ -198,6 +231,9 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
     // Gravity. Holding W while rising lowers gravity -> variable jump height.
     const float gMul = (up && a.vel.y > 0.0f) ? t.jumpHoldGravityMul : 1.0f;
     a.vel.y -= t.gravity * gMul * DT;
+    if (down && a.vel.y <= 0.0f) {
+        a.vel.y -= kFastFallAccel * DT; // S：空中加速下坠，可与 A/D 同时使用
+    }
     if (a.vel.y < -t.maxFallSpeed) {
         a.vel.y = -t.maxFallSpeed;
     }
