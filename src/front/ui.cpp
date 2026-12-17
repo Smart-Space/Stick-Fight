@@ -98,6 +98,7 @@ void DrawUi(const World& world, Tuning& liveTune, const WeaponDB& weapons, const
         ImGui::Text("vel   %.1f, %.1f", a.vel.x, a.vel.y);
         ImGui::Text("ground %d  facing %d  charge %d/%d", static_cast<int>(a.onGround),
                     static_cast<int>(a.facing), a.jumpCharge, JUMP_CHARGE_TICKS);
+        ImGui::Text("coyote %d  jumpBuf %d  dashCd %d", a.coyoteTicks, a.jumpBufferTicks, a.dashCooldown);
         ImGui::Text("buttons 0x%02X", static_cast<unsigned>(a.prevButtons));
         ImGui::Text("freezeTicks %d", world.freezeTicks);
     }

@@ -1,5 +1,5 @@
 {
-  "moveSpeed": 270.0,
+  "moveSpeed": 200.0,
   "groundAccel": 2600.0,
   "airAccel": 1600.0,
   "groundFriction": 2800.0,

@@ -93,9 +93,8 @@ struct Actor {
     int jumpBufferTicks = 0;
     int jumpCharge = 0; // 0..JUMP_CHARGE_TICKS，蓄力进行中
 
-    // 各功能键的冷却，均独立计时，不占用方向键状态。
+    // 冲刺冷却独立计时，不与方向键状态共用。
     int dashCooldown = 0;
-    int ultCooldown = 0;
 
     int hp = 100;
     int maxHp = 100;

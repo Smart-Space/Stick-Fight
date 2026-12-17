@@ -14,9 +14,7 @@ constexpr float COLLIDE_EPS = 0.001f;
 // 功能键参数：各键独立生效，不依赖是否按住方向键。
 constexpr float kFastFallAccel = 1200.0f;
 constexpr float kDashSpeed = 600.0f;
-constexpr float kUltSpeed = 660.0f;
 constexpr int kDashCooldownTicks = 24;
-constexpr int kUltCooldownTicks = 90;
 
 bool IsSolidTile(const World& w, int tx, int ty) {
     if (tx < 0 || tx >= MAP_W) {
@@ -28,7 +26,7 @@ bool IsSolidTile(const World& w, int tx, int ty) {
     if (ty >= MAP_H) {
         return false; // open sky
     }
-    // 平台也视为完全实心：角色无法从下方、上方或侧面穿过，各面都参与碰撞。
+    // 平台与实心块都参与各方向碰撞：顶面、底面、侧面均不可穿过。
     return w.map.solid[ty][tx] != 0 || w.map.oneWay[ty][tx] != 0;
 }
 
@@ -53,7 +51,7 @@ bool OverlapSolid(const World& w, Vec2 center) {
     return false;
 }
 
-// 检测是否接触实心格子（平台/地面）；留一点余量，擦边也算接触。
+// 检测是否接触实体格子（平台/地面/墙）；留一点余量，擦边也算接触。
 bool TouchingSolidTile(const World& w, Vec2 center) {
     constexpr float pad = 2.0f;
     const float left = center.x - ACTOR_HALF_W + COLLIDE_EPS - pad;
@@ -106,6 +104,37 @@ bool TouchingSolidEntity(const World& w, int self) {
     return false;
 }
 
+// 角色始终留在关卡矩形内，防止从顶部/侧边“出框”。
+void ClampActorToWorld(Actor& a) {
+    const float minX = ACTOR_HALF_W;
+    const float maxX = static_cast<float>(MAP_W * TILE_SIZE) - ACTOR_HALF_W;
+    const float minY = ACTOR_HALF_H;
+    const float maxY = static_cast<float>(MAP_H * TILE_SIZE) - ACTOR_HALF_H;
+
+    if (a.pos.x < minX) {
+        a.pos.x = minX;
+        if (a.vel.x < 0.0f) {
+            a.vel.x = 0.0f;
+        }
+    } else if (a.pos.x > maxX) {
+        a.pos.x = maxX;
+        if (a.vel.x > 0.0f) {
+            a.vel.x = 0.0f;
+        }
+    }
+    if (a.pos.y < minY) {
+        a.pos.y = minY;
+        if (a.vel.y < 0.0f) {
+            a.vel.y = 0.0f;
+        }
+    } else if (a.pos.y > maxY) {
+        a.pos.y = maxY;
+        if (a.vel.y > 0.0f) {
+            a.vel.y = 0.0f;
+        }
+    }
+}
+
 void MoveActorX(World& w, Actor& a) {
     a.pos.x += a.vel.x * DT;
     if (!OverlapSolid(w, a.pos)) {
@@ -127,7 +156,7 @@ void MoveActorY(World& w, Actor& a) {
 
     bool landed = false;
 
-    // 实心块与平台共用一条碰撞路径：落在顶面、从下方撞头，都按同样方式处理。
+    // 实心块与平台共用一条碰撞路径：落在顶面、从下方撞头都按实心处理。
     if (OverlapSolid(w, a.pos)) {
         if (a.vel.y <= 0.0f) {
             const int ty = static_cast<int>(std::floor((a.pos.y - ACTOR_HALF_H + COLLIDE_EPS) / TILE_SIZE));
@@ -162,17 +191,15 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
     const bool up = Held(cmd.buttons, BTN_UP);
     const bool down = Held(cmd.buttons, BTN_DOWN);
     const bool dash = Held(cmd.buttons, BTN_DASH);
-    const bool ult = Held(cmd.buttons, BTN_ULT);
     const bool prevUp = Held(a.prevButtons, BTN_UP);
     const bool prevDash = Held(a.prevButtons, BTN_DASH);
-    const bool prevUlt = Held(a.prevButtons, BTN_ULT);
     const int axis = (right ? 1 : 0) - (left ? 1 : 0);
 
     if (axis != 0) {
         a.facing = static_cast<int8_t>(axis);
     }
 
-    // Coyote time: keep the ability to jump for a few ticks after leaving ground.
+    // Coyote time: keep the ability to start a jump for a few ticks after leaving ground.
     if (a.onGround != 0) {
         a.coyoteTicks = t.coyoteTicks;
     } else if (a.coyoteTicks > 0) {
@@ -182,9 +209,6 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
     // 功能键冷却独立计时，不与方向键共用状态。
     if (a.dashCooldown > 0) {
         --a.dashCooldown;
-    }
-    if (a.ultCooldown > 0) {
-        --a.ultCooldown;
     }
 
     // Horizontal acceleration / friction.
@@ -197,33 +221,41 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
         a.vel.x = MoveToward(a.vel.x, 0.0f, t.groundFriction * DT);
     }
 
-    // 功能键各自独立触发：按住 A/D/W/S 的同时按 E / Space / Shift 都能生效。
+    // 功能键各自独立触发：按住 A/D/W/S 的同时按 E 也能生效。
     if (dash && !prevDash && a.dashCooldown == 0) {
         const int dashDir = (axis != 0) ? axis : static_cast<int>(a.facing);
         a.vel.x = static_cast<float>(dashDir) * kDashSpeed;
         a.dashCooldown = kDashCooldownTicks;
     }
-    if (ult && !prevUlt && a.ultCooldown == 0) {
-        a.vel.y = kUltSpeed;
-        a.onGround = 0;
-        a.ultCooldown = kUltCooldownTicks;
-        grounded = false;
+
+    // Jump buffer: remember a W press shortly before landing/contact so the
+    // charge can begin as soon as the actor is supported again.
+    if (up && !prevUp) {
+        a.jumpBufferTicks = t.jumpBufferTicks;
+    } else if (a.jumpBufferTicks > 0) {
+        --a.jumpBufferTicks;
     }
 
-    // 蓄力起跳：按下 W 的瞬间必须接触实体（平台、其他角色、武器）才开始蓄力。
-    // 一旦开始蓄力，即使离开地面也继续累计，满 40 帧后无论何时都会起跳。
-    if (up && !prevUp && a.jumpCharge == 0 && TouchingSolidEntity(world, actorIndex)) {
+    // 蓄力起跳：按下 W 时若接触实体（或处于 coyote time 内）开始蓄力。
+    // 一旦开始蓄力，即使离开地面也继续累计，满 40 帧后起跳。
+    const bool canStartCharge = (a.coyoteTicks > 0) || TouchingSolidEntity(world, actorIndex);
+    if (up && a.jumpCharge == 0 && a.jumpBufferTicks > 0 && canStartCharge) {
         a.jumpCharge = 1; // 第一帧
+        a.jumpBufferTicks = 0;
     } else if (a.jumpCharge > 0 && up) {
         if (a.jumpCharge < JUMP_CHARGE_TICKS) {
             ++a.jumpCharge;
         }
-    } else if (!up) {
+    }
+    if (!up) {
         a.jumpCharge = 0; // 提前松开 W，取消蓄力
+        a.jumpBufferTicks = 0;
     }
     if (a.jumpCharge >= JUMP_CHARGE_TICKS) {
         a.vel.y = t.jumpVel;
         a.onGround = 0;
+        a.coyoteTicks = 0;
+        a.jumpBufferTicks = 0;
         a.jumpCharge = 0;
         grounded = false;
     }
@@ -242,6 +274,7 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
 
     MoveActorX(world, a);
     MoveActorY(world, a);
+    ClampActorToWorld(a);
 
     a.prevButtons = cmd.buttons;
 }
@@ -323,6 +356,12 @@ void ResolveActorCollisions(World& world) {
                     b.vel.y = va;
                 }
             }
+        }
+    }
+
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        if (world.actors[i].active != 0) {
+            ClampActorToWorld(world.actors[i]);
         }
     }
 }
