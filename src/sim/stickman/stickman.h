@@ -37,21 +37,38 @@ struct StickPose {
 
     float torsoLean = 0.0f;
     float prevTorsoLean = 0.0f;
+    float torsoLeanVel = 0.0f;
 
     uint8_t groundedLast = 0;
 
     // 膝盖弯曲方向：0 = 静止正面对称外张；+1/-1 = 行走侧视平面内双膝朝该方向弯。
     int8_t kneeMode = 0;
+
+    // 手臂双摆（D5）：0 = 左臂，1 = 右臂。
+    // 上臂与小臂各有独立绝对角度和角速度；放松时最终收敛到上臂张开、小臂竖直的静止姿态。
+    float armUpperAngle[2] = {-kPi * 0.5f, -kPi * 0.5f};
+    float prevArmUpperAngle[2] = {-kPi * 0.5f, -kPi * 0.5f};
+    float armUpperVel[2] = {0.0f, 0.0f};
+    float armForeAngle[2] = {-kPi * 0.5f, -kPi * 0.5f};
+    float prevArmForeAngle[2] = {-kPi * 0.5f, -kPi * 0.5f};
+    float armForeVel[2] = {0.0f, 0.0f};
+
+    float armHold = 0.0f;             // 0..1，按下 WASD 快速上升，松开缓慢衰减
+    float armOffhandHold = 0.0f;      // 0..1，仅水平指向(A/D)时非持武器手臂进入对称抬臂姿态
+    float armAimAngle = -kPi * 0.5f;  // 最后一次 WASD 指向角度
+    Vec2 lastActorVel{};
 };
 static_assert(std::is_trivially_copyable_v<StickPose>, "StickPose must stay trivially copyable");
 
 // World-space skeleton points solved from the pose (shared by rendering and body collision).
-// Static stance is symmetric: thighs/upper arms slant outward, shins/forearms are vertical.
+// Static stance is symmetric: thighs slant outward, shins vertical; arms hang from the torso shoulder point.
 struct StickSkeleton {
     Vec2 hip{};
     Vec2 neck{};
     Vec2 head{};
     Vec2 shoulder{};
+    Vec2 shoulderL{};
+    Vec2 shoulderR{};
     Vec2 kneeL{};
     Vec2 footL{};
     Vec2 kneeR{};
@@ -62,15 +79,19 @@ struct StickSkeleton {
     Vec2 handR{};
 };
 
-void SolveStickSkeleton(Vec2 hip, Vec2 footL, Vec2 footR, float torsoLean, int8_t kneeMode,
-                        const Tuning& tune, StickSkeleton& out);
+void SolveStickSkeleton(const Tuning& tune, const StickPose& pose, StickSkeleton& out);
 
 // Place the stickman in a settled standing pose at the actor's current position.
 void InitStickPose(const World& world, Actor& actor);
 
-// Advance the stickman physics by one fixed tick (hip spring, foot targets, torso lean).
+// Advance the stickman physics by one fixed tick (hip spring, foot targets, torso, arms).
 // Called after controller movement and actor-actor collision resolution.
 void StepStickPose(World& world, int actorIndex);
+
+// Apply a world-space impulse to an actor's torso physical state at contactPoint.
+// Linear impulse goes into the hip/torso spring offset; angular impulse affects torsoLeanVel.
+// Callers exchanging momentum with another dynamic entity must apply the opposite impulse to it.
+void ApplyTorsoImpulse(StickPose& pose, const Tuning& tune, Vec2 impulse, Vec2 contactPoint);
 
 // Keep the pose frozen during hitstop (no interpolation drift).
 void HoldStickPose(Actor& actor);

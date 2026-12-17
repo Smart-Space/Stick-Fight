@@ -20,10 +20,22 @@ enum BodyPart : uint8_t {
     BODY_LEG = 3,
 };
 
+// 四肢节点类型（用于把接触冲量回馈到肢体物理状态）。
+enum BodyLimbLink : uint8_t {
+    LIMB_NONE = 0,
+    LIMB_ARM_UPPER = 1,
+    LIMB_ARM_FORE = 2,
+    LIMB_LEG_THIGH = 3,
+    LIMB_LEG_SHIN = 4,
+};
+
 struct BodyNode {
     Vec2 center{};
     float radius = 0.0f;
     uint8_t part = 0;
+    uint8_t limb = LIMB_NONE;
+    int8_t side = 0;    // 0 = 左，1 = 右
+    float along = 0.0f; // 在对应肢体段上的位置比例（0..1）
 };
 
 struct StickBody {
@@ -48,5 +60,11 @@ BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor);
 
 // Resolves actor-vs-actor collisions using body nodes (head, torso, limbs).
 void ResolveActorBodyCollisions(World& world);
+
+// Generic equal-and-opposite momentum exchange between one actor's body and a moving
+// circular entity (weapon / projectile / moving platform). Modifies entityPos/entityVel
+// and the actor's root + torso simulation; caller supplies entity mass (<=0 means static).
+bool ResolveActorVsCircleEntity(World& world, int actorIndex, Vec2& entityPos, float entityRadius,
+                                Vec2& entityVel, float entityMass);
 
 } // namespace sf

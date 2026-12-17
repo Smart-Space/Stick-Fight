@@ -46,6 +46,20 @@ bool ApplyTuningJson(const Json& j, Tuning& t) {
     t.walkHipHeightRatio = j.value("walkHipHeightRatio", t.walkHipHeightRatio);
     t.airFootSpringK = j.value("airFootSpringK", t.airFootSpringK);
     t.airFootSpringDamping = j.value("airFootSpringDamping", t.airFootSpringDamping);
+    t.armAimStiffness = j.value("armAimStiffness", t.armAimStiffness);
+    t.armDamping = j.value("armDamping", t.armDamping);
+    t.armIdleDamping = j.value("armIdleDamping", t.armIdleDamping);
+    t.armMass = j.value("armMass", t.armMass);
+    t.armRestStiffness = j.value("armRestStiffness", t.armRestStiffness);
+    t.armAimReach = j.value("armAimReach", t.armAimReach);
+    t.armOffhandBend = j.value("armOffhandBend", t.armOffhandBend);
+    t.twoHandReach = j.value("twoHandReach", t.twoHandReach);
+    t.twoHandSpan = j.value("twoHandSpan", t.twoHandSpan);
+    t.limbRestitution = j.value("limbRestitution", t.limbRestitution);
+    t.torsoMassRatio = j.value("torsoMassRatio", t.torsoMassRatio);
+    t.torsoLeanStiffness = j.value("torsoLeanStiffness", t.torsoLeanStiffness);
+    t.torsoLeanDamping = j.value("torsoLeanDamping", t.torsoLeanDamping);
+    t.torsoCollisionGain = j.value("torsoCollisionGain", t.torsoCollisionGain);
     return true;
 }
 
@@ -122,6 +136,20 @@ bool SaveTuningFile(const Tuning& tuning, const std::string& path, std::string* 
         j["walkHipHeightRatio"] = tuning.walkHipHeightRatio;
         j["airFootSpringK"] = tuning.airFootSpringK;
         j["airFootSpringDamping"] = tuning.airFootSpringDamping;
+        j["armAimStiffness"] = tuning.armAimStiffness;
+        j["armDamping"] = tuning.armDamping;
+        j["armIdleDamping"] = tuning.armIdleDamping;
+        j["armMass"] = tuning.armMass;
+        j["armRestStiffness"] = tuning.armRestStiffness;
+        j["armAimReach"] = tuning.armAimReach;
+        j["armOffhandBend"] = tuning.armOffhandBend;
+        j["twoHandReach"] = tuning.twoHandReach;
+        j["twoHandSpan"] = tuning.twoHandSpan;
+        j["limbRestitution"] = tuning.limbRestitution;
+        j["torsoMassRatio"] = tuning.torsoMassRatio;
+        j["torsoLeanStiffness"] = tuning.torsoLeanStiffness;
+        j["torsoLeanDamping"] = tuning.torsoLeanDamping;
+        j["torsoCollisionGain"] = tuning.torsoCollisionGain;
 
         std::ofstream file(path, std::ios::trunc);
         if (!file) {

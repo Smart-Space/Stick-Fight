@@ -24,7 +24,21 @@
   "idleStepThreshold": 1.5,
   "stepDurationTicks": 12,
   "stepLift": 9.0,
-  "walkHipHeightRatio": 0.72,
+  "walkHipHeightRatio": 0.80,
   "airFootSpringK": 90.0,
-  "airFootSpringDamping": 14.0
+  "airFootSpringDamping": 14.0,
+  "armAimStiffness": 300000.0,
+  "armDamping": 16000.0,
+  "armIdleDamping": 1800.0,
+  "armMass": 1.0,
+  "armRestStiffness": 22000.0,
+  "armAimReach": 0.997,
+  "armOffhandBend": 1.15,
+  "twoHandReach": 0.72,
+  "twoHandSpan": 0.32,
+  "limbRestitution": 0.35,
+  "torsoMassRatio": 0.35,
+  "torsoLeanStiffness": 140.0,
+  "torsoLeanDamping": 18.0,
+  "torsoCollisionGain": 0.55
 }

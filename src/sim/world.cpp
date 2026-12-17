@@ -28,7 +28,6 @@ void WorldInit(World& world, uint32_t seed, const Tuning& tune, const char* asci
         }
         a.prevPos = a.pos;
         a.facing = 1;
-        a.armAngle = -kPi * 0.5f;
         InitStickPose(world, a);
     }
 }

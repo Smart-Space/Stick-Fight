@@ -89,11 +89,29 @@ struct Tuning {
     float idleStepThreshold = 1.5f;   // 停下后脚偏离站姿多少距离触发归位迈步
     int stepDurationTicks = 12;       // 单次迈步时长（帧）；高速时会自动缩短以防腿拉脱
     float stepLift = 9.0f;            // 迈步时的最大抬脚高度
-    float walkHipHeightRatio = 0.72f; // 行走时髋部高度比例（略下蹲以增大步幅、放慢步频）
+    float walkHipHeightRatio = 0.80f; // 行走时髋部高度比例（略下蹲以增大步幅、放慢步频）
 
     // 空中腿部（D4）：弹簧阻尼模拟；按 S 才收腿。
     float airFootSpringK = 90.0f;       // 空中自然腿型的脚部弹簧刚度
     float airFootSpringDamping = 14.0f; // 空中自然腿型的脚部阻尼
+
+    // 手臂物理（D5）：上臂 + 小臂双摆；放松时收敛到上臂张开、小臂竖直。
+    float armAimStiffness = 300000.0f; // WASD 指向弹簧刚度（力矩/弧度）
+    float armDamping = 16000.0f;       // WASD 指向时的阻尼（随 hold 生效，较高抑制抖动）
+    float armIdleDamping = 1800.0f;    // 平时自然摆动阻尼（较高，保证基础姿态稳定、不乱摆）
+    float armMass = 1.0f;              // 整条手臂质量（上臂/小臂各一半，无武器前端附加质量）
+    float armRestStiffness = 22000.0f; // 基础姿态弹簧刚度（含等效重力补偿，叠加双摆物理）
+    float armAimReach = 0.997f;        // 单手武器指向时手距肩部的比例（*armLen，接近伸直）
+    float armOffhandBend = 1.15f;      // 单手武器指向时另一只小臂向上抬起的弯曲角（弧度）
+    float twoHandReach = 0.72f;        // 双手武器：握点中心沿指向距肩部的比例（*armLen）
+    float twoHandSpan = 0.32f;         // 双手武器：两手沿指向的间距比例（*armLen），手连线平行指向
+    float limbRestitution = 0.35f;     // 四肢撞击平台/实体时的动量冲量恢复系数（0..1）
+
+    // 躯干物理（D5）：躯干弹簧 + 碰撞冲量（动量守恒分配）。
+    float torsoMassRatio = 0.35f;       // 躯干占角色总质量比例（其余为腿部/根节点）
+    float torsoLeanStiffness = 140.0f;  // 躯干回正弹簧刚度
+    float torsoLeanDamping = 18.0f;     // 躯干摆动阻尼
+    float torsoCollisionGain = 0.55f;   // 躯干碰撞时转入躯干弹簧的冲量比例
 };
 static_assert(std::is_trivially_copyable_v<Tuning>, "Tuning must be POD-like");
 
@@ -105,12 +123,22 @@ struct TileMap {
     uint8_t spawnValid[MAX_ACTORS] = {};
 };
 
+// Weapon grip handedness used by the arm pose/aim logic.
+enum WeaponGrip : uint8_t {
+    WEAPON_GRIP_ONE_HAND = 0,
+    WEAPON_GRIP_TWO_HAND = 1,
+};
+
 // Per-actor persistent simulation state.
 struct Actor {
     uint8_t active = 0;
     int8_t facing = 1;
     uint8_t onGround = 0;
     uint8_t prevButtons = 0;
+
+    // 武器握持信息（供手臂指向使用）：0 = 单手 / 1 = 双手；weaponHand 0 = 左 / 1 = 右。
+    uint8_t weaponGrip = WEAPON_GRIP_ONE_HAND;
+    uint8_t weaponHand = 1;
 
     Vec2 pos = {};     // center of the collision box
     Vec2 prevPos = {}; // position at the previous tick (for render interpolation)
@@ -132,9 +160,6 @@ struct Actor {
     // 本帧落地时的竖直速度（由 controller 记录，pose 消费后清零）。
     float landingImpact = 0.0f;
 
-    // Arm pendulum state (D5).
-    float armAngle = -kPi * 0.5f; // sim Y up: -kPi/2 points straight down
-    float armAngVel = 0.0f;
 };
 static_assert(std::is_trivially_copyable_v<Actor>, "Actor must stay trivially copyable");
 

@@ -87,8 +87,19 @@ void DrawStickman(const World& world, const Actor& actor, int actorIndex, float 
     const float lean = pose.prevTorsoLean + (pose.torsoLean - pose.prevTorsoLean) * a;
     const float facing = (actor.facing >= 0) ? 1.0f : -1.0f;
 
+    StickPose view = pose;
+    view.hip = hip;
+    view.footL = footL;
+    view.footR = footR;
+    view.torsoLean = lean;
+    for (int s = 0; s < 2; ++s) {
+        view.armUpperAngle[s] = WrapAngle(
+            pose.prevArmUpperAngle[s] + WrapAngle(pose.armUpperAngle[s] - pose.prevArmUpperAngle[s]) * a);
+        view.armForeAngle[s] = WrapAngle(
+            pose.prevArmForeAngle[s] + WrapAngle(pose.armForeAngle[s] - pose.prevArmForeAngle[s]) * a);
+    }
     StickSkeleton skel{};
-    SolveStickSkeleton(hip, footL, footR, lean, pose.kneeMode, t, skel);
+    SolveStickSkeleton(t, view, skel);
 
     const float bodyW = std::max(2.0f, kBodyThickness * cam.zoom);
     const float armW = std::max(1.6f, kArmThickness * cam.zoom);
@@ -103,10 +114,10 @@ void DrawStickman(const World& world, const Actor& actor, int actorIndex, float 
     // Torso.
     DrawBone(cam, skel.hip, skel.neck, bodyW, look.body);
 
-    // Arms: outward upper arms + vertical forearms.
-    DrawBone(cam, skel.shoulder, skel.elbowL, armW, look.body);
+    // Arms: double-pendulum upper arm + forearm segments attached to the torso shoulder.
+    DrawBone(cam, skel.shoulderL, skel.elbowL, armW, look.body);
     DrawBone(cam, skel.elbowL, skel.handL, armW, look.body);
-    DrawBone(cam, skel.shoulder, skel.elbowR, armW, look.body);
+    DrawBone(cam, skel.shoulderR, skel.elbowR, armW, look.body);
     DrawBone(cam, skel.elbowR, skel.handR, armW, look.body);
 
     // Head (no eyes).

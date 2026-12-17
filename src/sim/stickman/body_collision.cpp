@@ -23,7 +23,8 @@ bool IsSolidTile(const World& w, int tx, int ty) {
     return w.map.solid[ty][tx] != 0 || w.map.oneWay[ty][tx] != 0;
 }
 
-void AddNode(StickBody& body, Vec2 center, float radius, BodyPart part) {
+void AddNode(StickBody& body, Vec2 center, float radius, BodyPart part, uint8_t limb = LIMB_NONE,
+             int side = 0, float along = 0.0f) {
     if (body.count >= MAX_BODY_NODES) {
         return;
     }
@@ -31,6 +32,63 @@ void AddNode(StickBody& body, Vec2 center, float radius, BodyPart part) {
     n.center = center;
     n.radius = radius;
     n.part = static_cast<uint8_t>(part);
+    n.limb = limb;
+    n.side = static_cast<int8_t>(side);
+    n.along = along;
+}
+
+// 手臂双摆接触信息：法向速度雅可比 j、广义逆质量与接触点旋转速度。
+struct ArmContactInfo {
+    Vec2 minvJ{};    // M^{-1} * j
+    float effInv = 0.0f; // j^T M^{-1} j
+    float rotNormal = 0.0f; // 肢体旋转造成的接触点法向速度
+};
+
+// 计算接触法向 n 下某手臂节点的双摆冲量响应参数（与 stickman.cpp 的双摆质量矩阵一致）。
+ArmContactInfo ComputeArmContact(const Tuning& t, const StickPose& pose, int side, uint8_t limb,
+                                 float along, Vec2 normal) {
+    ArmContactInfo out{};
+    if (limb != LIMB_ARM_UPPER && limb != LIMB_ARM_FORE) {
+        return out;
+    }
+    const float armLen = std::max(4.0f, t.armLen);
+    const float L = armLen * 0.5f;
+    const float m = std::max(0.01f, t.armMass);
+    const float m1 = m * 0.5f;
+    const float m2 = m * 0.5f;
+    const float a = pose.armUpperAngle[side];
+    const float b = pose.armForeAngle[side];
+    const Vec2 tangA{-std::sin(a), std::cos(a)};
+    const Vec2 tangB{-std::sin(b), std::cos(b)};
+
+    float jA = 0.0f;
+    float jB = 0.0f;
+    if (limb == LIMB_ARM_UPPER) {
+        jA = along * L * Dot(tangA, normal);
+        out.rotNormal = jA * pose.armUpperVel[side];
+    } else {
+        jA = L * Dot(tangA, normal);
+        jB = along * L * Dot(tangB, normal);
+        out.rotNormal = jA * pose.armUpperVel[side] + jB * pose.armForeVel[side];
+    }
+
+    const float A = (m1 + m2) * L * L;
+    const float C = m2 * L * L;
+    const float B = m2 * L * L * std::cos(a - b);
+    const float det = A * C - B * B;
+    if (std::fabs(det) < 1e-6f) {
+        return out;
+    }
+    out.minvJ = {(C * jA - B * jB) / det, (-B * jA + A * jB) / det};
+    out.effInv = jA * out.minvJ.x + jB * out.minvJ.y;
+    return out;
+}
+
+void AddArmImpulse(StickPose& pose, int side, const ArmContactInfo& info, float impulseAlongNormal) {
+    pose.armUpperVel[side] =
+        Clamp(pose.armUpperVel[side] + info.minvJ.x * impulseAlongNormal, -80.0f, 80.0f);
+    pose.armForeVel[side] =
+        Clamp(pose.armForeVel[side] + info.minvJ.y * impulseAlongNormal, -80.0f, 80.0f);
 }
 
 // Circle vs tile box contact. Returns true on overlap.
@@ -77,19 +135,34 @@ bool CircleTileContact(Vec2 center, float radius, int tx, int ty, Vec2& outNorma
     return true;
 }
 
+// Distributes a world impulse applied to an actor between root velocity and torso spring.
+// `impulseOnActor` is the total impulse normalized by actor total mass (so COM velocity
+// changes by impulseOnActor). The opposite impulse must be applied to the other entity.
+void ApplyActorSplitImpulse(Actor& actor, Vec2 impulseOnActor, Vec2 contactPoint, uint8_t part,
+                            const Tuning& t) {
+    const float s = Clamp(t.torsoMassRatio, 0.05f, 0.8f);
+    const float torsoShare = Clamp(t.torsoCollisionGain, 0.0f, 0.95f);
+    const float limbShare = 0.12f;
+    const float alpha = (part == BODY_TORSO || part == BODY_HEAD) ? torsoShare : limbShare;
+    const float rootScale = (1.0f - alpha) / (1.0f - s);
+    const float torsoScale = alpha / s;
+    actor.vel += impulseOnActor * rootScale;
+    ApplyTorsoImpulse(actor.pose, t, impulseOnActor * (torsoScale - rootScale), contactPoint);
+}
+
 } // namespace
 
 void BuildStickBody(const World& world, const Actor& actor, Vec2 offset, StickBody& out) {
     out = StickBody{};
 
     const Tuning& t = world.tune;
-    const StickPose& pose = actor.pose;
-    const Vec2 hip = pose.hip + offset;
-    const Vec2 footL = pose.footL + offset;
-    const Vec2 footR = pose.footR + offset;
+    StickPose localPose = actor.pose;
+    localPose.hip += offset;
+    localPose.footL += offset;
+    localPose.footR += offset;
 
     StickSkeleton skel{};
-    SolveStickSkeleton(hip, footL, footR, pose.torsoLean, pose.kneeMode, t, skel);
+    SolveStickSkeleton(t, localPose, skel);
 
     const float headR = std::max(1.5f, t.headRadius);
     const float torsoR = std::max(1.5f, t.torsoLen * 0.17f);
@@ -104,29 +177,29 @@ void BuildStickBody(const World& world, const Actor& actor, Vec2 offset, StickBo
         AddNode(out, Lerp(skel.hip, skel.neck, k), torsoR, BODY_TORSO);
     }
 
-    // Arms: upper arm + forearm, ending at the hand.
-    AddNode(out, Lerp(skel.shoulder, skel.elbowL, 0.55f), limbR, BODY_ARM);
-    AddNode(out, skel.elbowL, limbR, BODY_ARM);
-    AddNode(out, Lerp(skel.elbowL, skel.handL, 0.55f), limbR, BODY_ARM);
-    AddNode(out, skel.handL, limbR, BODY_ARM);
-    AddNode(out, Lerp(skel.shoulder, skel.elbowR, 0.55f), limbR, BODY_ARM);
-    AddNode(out, skel.elbowR, limbR, BODY_ARM);
-    AddNode(out, Lerp(skel.elbowR, skel.handR, 0.55f), limbR, BODY_ARM);
-    AddNode(out, skel.handR, limbR, BODY_ARM);
+    // Arms: upper arm + forearm, ending at the hand (independent physics segments).
+    AddNode(out, Lerp(skel.shoulderL, skel.elbowL, 0.55f), limbR, BODY_ARM, LIMB_ARM_UPPER, 0, 0.55f);
+    AddNode(out, skel.elbowL, limbR, BODY_ARM, LIMB_ARM_UPPER, 0, 1.0f);
+    AddNode(out, Lerp(skel.elbowL, skel.handL, 0.55f), limbR, BODY_ARM, LIMB_ARM_FORE, 0, 0.55f);
+    AddNode(out, skel.handL, limbR, BODY_ARM, LIMB_ARM_FORE, 0, 1.0f);
+    AddNode(out, Lerp(skel.shoulderR, skel.elbowR, 0.55f), limbR, BODY_ARM, LIMB_ARM_UPPER, 1, 0.55f);
+    AddNode(out, skel.elbowR, limbR, BODY_ARM, LIMB_ARM_UPPER, 1, 1.0f);
+    AddNode(out, Lerp(skel.elbowR, skel.handR, 0.55f), limbR, BODY_ARM, LIMB_ARM_FORE, 1, 0.55f);
+    AddNode(out, skel.handR, limbR, BODY_ARM, LIMB_ARM_FORE, 1, 1.0f);
 
     // Legs: thigh + shin. Foot nodes rest on the pose foot point, but never above the
     // root foot line (pos.y - ACTOR_HALF_H + limbR) so air tuck does not shift ground contact.
     const float rootFootY = actor.pos.y - ACTOR_HALF_H;
     const Vec2 ankleL = {skel.footL.x, std::min(skel.footL.y, rootFootY) + limbR};
     const Vec2 ankleR = {skel.footR.x, std::min(skel.footR.y, rootFootY) + limbR};
-    AddNode(out, Lerp(skel.hip, skel.kneeL, 0.55f), limbR, BODY_LEG);
-    AddNode(out, skel.kneeL, limbR, BODY_LEG);
-    AddNode(out, Lerp(skel.kneeL, ankleL, 0.55f), limbR, BODY_LEG);
-    AddNode(out, ankleL, limbR, BODY_LEG);
-    AddNode(out, Lerp(skel.hip, skel.kneeR, 0.55f), limbR, BODY_LEG);
-    AddNode(out, skel.kneeR, limbR, BODY_LEG);
-    AddNode(out, Lerp(skel.kneeR, ankleR, 0.55f), limbR, BODY_LEG);
-    AddNode(out, ankleR, limbR, BODY_LEG);
+    AddNode(out, Lerp(skel.hip, skel.kneeL, 0.55f), limbR, BODY_LEG, LIMB_LEG_THIGH, 0, 0.55f);
+    AddNode(out, skel.kneeL, limbR, BODY_LEG, LIMB_LEG_THIGH, 0, 1.0f);
+    AddNode(out, Lerp(skel.kneeL, ankleL, 0.55f), limbR, BODY_LEG, LIMB_LEG_SHIN, 0, 0.55f);
+    AddNode(out, ankleL, limbR, BODY_LEG, LIMB_LEG_SHIN, 0, 1.0f);
+    AddNode(out, Lerp(skel.hip, skel.kneeR, 0.55f), limbR, BODY_LEG, LIMB_LEG_THIGH, 1, 0.55f);
+    AddNode(out, skel.kneeR, limbR, BODY_LEG, LIMB_LEG_THIGH, 1, 1.0f);
+    AddNode(out, Lerp(skel.kneeR, ankleR, 0.55f), limbR, BODY_LEG, LIMB_LEG_SHIN, 1, 0.55f);
+    AddNode(out, ankleR, limbR, BODY_LEG, LIMB_LEG_SHIN, 1, 1.0f);
 }
 
 bool BodyTouchingSolidTiles(const World& world, const StickBody& body, float pad) {
@@ -179,6 +252,11 @@ BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
         bool found = false;
         float bestDepth = 0.0f;
         Vec2 bestNormal{};
+        Vec2 bestCenter{};
+        uint8_t bestPart = BODY_TORSO;
+        uint8_t bestLimb = LIMB_NONE;
+        int bestSide = 0;
+        float bestAlong = 0.0f;
         for (int i = 0; i < body.count; ++i) {
             const BodyNode& n = body.nodes[i];
             const float r = n.radius;
@@ -200,12 +278,51 @@ BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
                         found = true;
                         bestDepth = depth;
                         bestNormal = normal;
+                        bestCenter = n.center;
+                        bestPart = n.part;
+                        bestLimb = n.limb;
+                        bestSide = n.side;
+                        bestAlong = n.along;
                     }
                 }
             }
         }
         if (!found) {
             break;
+        }
+
+        // 躯干/头部撞击平台等实体：把反作用冲量转入躯干弹簧与倾斜摆动。
+        if (bestPart == BODY_TORSO || bestPart == BODY_HEAD) {
+            const float vn = Dot(actor.vel, bestNormal);
+            if (vn < 0.0f) {
+                const float gain = Clamp(world.tune.torsoCollisionGain, 0.0f, 1.0f);
+                ApplyTorsoImpulse(actor.pose, world.tune, bestNormal * (-vn * gain), bestCenter);
+            }
+        }
+        // 手臂撞击实体：用动量定理/双摆广义冲量把反作用转成上臂/小臂角速度反弹。
+        if (bestPart == BODY_ARM && (bestLimb == LIMB_ARM_UPPER || bestLimb == LIMB_ARM_FORE)) {
+            const Tuning& t = world.tune;
+            const ArmContactInfo info =
+                ComputeArmContact(t, actor.pose, bestSide, bestLimb, bestAlong, bestNormal);
+            if (info.effInv > 1e-6f && info.rotNormal < 0.0f) {
+                const float restitution = Clamp(t.limbRestitution, 0.0f, 1.0f);
+                const float impulse = -(1.0f + restitution) * info.rotNormal / info.effInv;
+                AddArmImpulse(actor.pose, bestSide, info, impulse);
+            }
+        }
+        // 腿部撞击墙壁/天花板等非地面实体：空中脚获得冲量反弹，落地脚被推开触发让步。
+        if (bestPart == BODY_LEG && (bestNormal.y < -0.45f || std::fabs(bestNormal.x) > 0.45f)) {
+            const Tuning& t = world.tune;
+            const float restitution = Clamp(t.limbRestitution, 0.0f, 1.0f);
+            Vec2& foot = (bestSide == 0) ? actor.pose.footL : actor.pose.footR;
+            Vec2& footVel = (bestSide == 0) ? actor.pose.footVelL : actor.pose.footVelR;
+            foot += bestNormal * (bestDepth * 0.5f);
+            if (actor.onGround == 0) {
+                const float vn = Dot(footVel, bestNormal);
+                if (vn < 0.0f) {
+                    footVel -= bestNormal * ((1.0f + restitution) * vn);
+                }
+            }
         }
 
         actor.pos += bestNormal * bestDepth;
@@ -256,6 +373,16 @@ void ResolveActorBodyCollisions(World& world) {
                 bool found = false;
                 float bestDepth = 0.0f;
                 Vec2 bestNormal{};
+                Vec2 contactA{};
+                Vec2 contactB{};
+                uint8_t partA = BODY_TORSO;
+                uint8_t partB = BODY_TORSO;
+                uint8_t limbA = LIMB_NONE;
+                uint8_t limbB = LIMB_NONE;
+                int sideA = 0;
+                int sideB = 0;
+                float alongA = 0.0f;
+                float alongB = 0.0f;
                 for (int ni = 0; ni < bodyA.count; ++ni) {
                     for (int nj = 0; nj < bodyB.count; ++nj) {
                         const BodyNode& na = bodyA.nodes[ni];
@@ -273,6 +400,16 @@ void ResolveActorBodyCollisions(World& world) {
                             found = true;
                             bestDepth = depth;
                             bestNormal = normal;
+                            contactA = na.center;
+                            contactB = nb.center;
+                            partA = na.part;
+                            partB = nb.part;
+                            limbA = na.limb;
+                            limbB = nb.limb;
+                            sideA = na.side;
+                            sideB = nb.side;
+                            alongA = na.along;
+                            alongB = nb.along;
                         }
                     }
                 }
@@ -285,12 +422,50 @@ void ResolveActorBodyCollisions(World& world) {
                 a.pos -= bestNormal * half;
                 b.pos += bestNormal * half;
 
-                // Equal-mass elastic response along the contact normal.
-                const float va = Dot(a.vel, bestNormal);
-                const float vb = Dot(b.vel, bestNormal);
+                // 用质心速度 + 肢体旋转速度做等质量弹性碰撞；冲量按质量比例分配到根节点、
+                // 躯干弹簧和手臂双摆角速度，双方受到等大反向冲量，总动量守恒。
+                const Tuning& t = world.tune;
+                const float s = Clamp(t.torsoMassRatio, 0.05f, 0.8f);
+                const Vec2 comA = a.vel + a.pose.hipVel * s;
+                const Vec2 comB = b.vel + b.pose.hipVel * s;
+                ArmContactInfo armA{};
+                ArmContactInfo armB{};
+                if (partA == BODY_ARM) {
+                    armA = ComputeArmContact(t, a.pose, sideA, limbA, alongA, bestNormal);
+                }
+                if (partB == BODY_ARM) {
+                    armB = ComputeArmContact(t, b.pose, sideB, limbB, alongB, bestNormal);
+                }
+                const float invA = 1.0f + armA.effInv;
+                const float invB = 1.0f + armB.effInv;
+                const float va = Dot(comA, bestNormal) + armA.rotNormal;
+                const float vb = Dot(comB, bestNormal) + armB.rotNormal;
                 if (vb - va < 0.0f) {
-                    a.vel += bestNormal * (vb - va);
-                    b.vel += bestNormal * (va - vb);
+                    const float impulseMag = -(1.0f + 1.0f) * (vb - va) / (invA + invB);
+                    ApplyActorSplitImpulse(a, bestNormal * (-impulseMag), contactA, partA, t);
+                    ApplyActorSplitImpulse(b, bestNormal * impulseMag, contactB, partB, t);
+                    if (partA == BODY_ARM) {
+                        AddArmImpulse(a.pose, sideA, armA, -impulseMag);
+                    } else if (partA == BODY_LEG) {
+                        if (a.onGround == 0) {
+                            Vec2& fv = (sideA == 0) ? a.pose.footVelL : a.pose.footVelR;
+                            fv -= bestNormal * (impulseMag * 0.5f);
+                        } else {
+                            Vec2& foot = (sideA == 0) ? a.pose.footL : a.pose.footR;
+                            foot -= bestNormal * (half * 0.5f);
+                        }
+                    }
+                    if (partB == BODY_ARM) {
+                        AddArmImpulse(b.pose, sideB, armB, impulseMag);
+                    } else if (partB == BODY_LEG) {
+                        if (b.onGround == 0) {
+                            Vec2& fv = (sideB == 0) ? b.pose.footVelL : b.pose.footVelR;
+                            fv += bestNormal * (impulseMag * 0.5f);
+                        } else {
+                            Vec2& foot = (sideB == 0) ? b.pose.footL : b.pose.footR;
+                            foot += bestNormal * (half * 0.5f);
+                        }
+                    }
                 }
             }
         }
@@ -313,6 +488,95 @@ void ResolveActorBodyCollisions(World& world) {
             a.landingImpact = r.landImpact;
         }
     }
+}
+
+bool ResolveActorVsCircleEntity(World& world, int actorIndex, Vec2& entityPos, float entityRadius,
+                                Vec2& entityVel, float entityMass) {
+    if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
+        return false;
+    }
+    Actor& actor = world.actors[actorIndex];
+    if (actor.active == 0) {
+        return false;
+    }
+
+    StickBody body;
+    BuildStickBody(world, actor, {0.0f, 0.0f}, body);
+
+    bool found = false;
+    float bestDepth = 0.0f;
+    Vec2 bestNormal{};
+    Vec2 bestContact{};
+    uint8_t bestPart = BODY_TORSO;
+    uint8_t bestLimb = LIMB_NONE;
+    int bestSide = 0;
+    float bestAlong = 0.0f;
+    for (int i = 0; i < body.count; ++i) {
+        const BodyNode& n = body.nodes[i];
+        const Vec2 delta = entityPos - n.center;
+        const float rSum = n.radius + entityRadius;
+        const float distSq = LengthSq(delta);
+        if (distSq >= rSum * rSum) {
+            continue;
+        }
+        const float dist = std::sqrt(distSq);
+        const Vec2 normal = (dist > 1e-4f) ? (delta / dist) : Vec2{0.0f, 1.0f};
+        const float depth = rSum - dist;
+        if (!found || depth > bestDepth) {
+            found = true;
+            bestDepth = depth;
+            bestNormal = normal; // from actor toward entity
+            bestContact = n.center;
+            bestPart = n.part;
+            bestLimb = n.limb;
+            bestSide = n.side;
+            bestAlong = n.along;
+        }
+    }
+    if (!found) {
+        return false;
+    }
+
+    const Tuning& t = world.tune;
+    const bool finiteMass = entityMass > 1e-4f;
+    const float invEntityMass = finiteMass ? (1.0f / entityMass) : 0.0f;
+    // Positional separation weighted by inverse mass (actor total mass = 1).
+    const float invActorMass = 1.0f;
+    const float totalInv = invActorMass + invEntityMass;
+    const float actorShare = invActorMass / totalInv;
+    const float entityShare = invEntityMass / totalInv;
+    actor.pos -= bestNormal * (bestDepth * actorShare);
+    entityPos += bestNormal * (bestDepth * entityShare);
+
+    const float s = Clamp(t.torsoMassRatio, 0.05f, 0.8f);
+    const Vec2 comActor = actor.vel + actor.pose.hipVel * s;
+    ArmContactInfo armInfo{};
+    if (bestPart == BODY_ARM) {
+        armInfo = ComputeArmContact(t, actor.pose, bestSide, bestLimb, bestAlong, bestNormal);
+    }
+    const float relVel = Dot(entityVel - comActor, bestNormal) - armInfo.rotNormal;
+    if (relVel < 0.0f) {
+        const float invActor = 1.0f + armInfo.effInv;
+        const float impulseMag = -(1.0f + 1.0f) * relVel / (invActor + invEntityMass);
+        const Vec2 impulseOnActor = bestNormal * (-impulseMag);
+        ApplyActorSplitImpulse(actor, impulseOnActor, bestContact, bestPart, t);
+        if (bestPart == BODY_ARM) {
+            AddArmImpulse(actor.pose, bestSide, armInfo, -impulseMag);
+        } else if (bestPart == BODY_LEG) {
+            // 腿部被动态实体撞击：空中脚得到冲量，落地脚被推开。
+            if (actor.onGround == 0) {
+                Vec2& footVel = (bestSide == 0) ? actor.pose.footVelL : actor.pose.footVelR;
+                footVel += impulseOnActor * 0.5f;
+            } else {
+                Vec2& foot = (bestSide == 0) ? actor.pose.footL : actor.pose.footR;
+                foot += bestNormal * (-bestDepth * 0.5f);
+            }
+        }
+        if (finiteMass) {
+            entityVel += bestNormal * (impulseMag * invEntityMass);
+        }
+    }
+    return true;
 }
 
 } // namespace sf

@@ -31,7 +31,7 @@ struct UiActions {
 
 // Draws the ImGui debug/tuning panel. Must be called between rlImGuiBegin/rlImGuiEnd.
 // Only available in Debug configuration (SF_DEBUG_UI); no-op otherwise.
-void DrawUi(const World& world, Tuning& liveTune, const WeaponDB& weapons, const AbilityDB& abilities,
+void DrawUi(World& world, Tuning& liveTune, const WeaponDB& weapons, const AbilityDB& abilities,
             UiState& state, UiActions& actions, float uiScale);
 
 } // namespace sf::front

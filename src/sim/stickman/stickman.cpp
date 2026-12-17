@@ -17,9 +17,6 @@ constexpr float kMaxHorizontalLagRatio = 0.5f;
 // 落地速度低于该阈值时不触发 squash（站立时每帧的微小接地冲击忽略）。
 constexpr float kMinLandImpactSpeed = 60.0f;
 
-// 躯干前倾跟随速度的平滑系数（0..1，每帧）。
-constexpr float kTorsoLeanFollow = 0.18f;
-
 // 空中自然腿型：只比站立姿态张开角度略大一点；按 S 才收腿。
 constexpr float kAirNaturalSpreadMul = 1.08f; // 相对静止脚间距略大
 constexpr float kAirNaturalDropExtra = 0.02f; // 比静止时髋高比例略伸直一点
@@ -74,6 +71,232 @@ void EnforceThighSpreadLimit(const Tuning& t, StickPose& p, float maxHipY) {
         p.hipVel.y = 0.0f;
     }
 }
+
+// 手臂静止姿态：上臂固定在躯干上、向外张开（沿用 D3 的张开角度），随躯干倾斜一起旋转。
+// outAngle[0] = 左臂，outAngle[1] = 右臂。
+void ArmRestUpperAngles(const Tuning& t, float torsoLean, float outAngle[2]) {
+    const float armLen = std::max(4.0f, t.armLen);
+    const float upperLen = armLen * 0.5f;
+    const float outX = armLen * 0.32f; // 上臂外张幅度（与之前静止姿态一致）
+    const float upperY = std::sqrt(std::max(0.0f, upperLen * upperLen - outX * outX));
+    const float c = std::cos(torsoLean);
+    const float s = std::sin(torsoLean);
+    // 与躯干 up=(sin,cos) 相同的顺时针旋转。
+    auto Rot = [&](float x, float y) -> Vec2 {
+        return {x * c + y * s, -x * s + y * c};
+    };
+    const Vec2 l = Rot(-outX, -upperY);
+    const Vec2 r = Rot(outX, -upperY);
+    outAngle[0] = std::atan2(l.y, l.x);
+    outAngle[1] = std::atan2(r.y, r.x);
+}
+
+// 瞄准时肘部弯曲方向：横向瞄准时双肘朝下；垂直瞄准时双肘向外。
+float ElbowSignForAim(Vec2 aimDir, int side) {
+    if (std::fabs(aimDir.x) > 0.35f) {
+        return (aimDir.x > 0.0f) ? -1.0f : 1.0f;
+    }
+    const float sideOut = (side == 0) ? 1.0f : -1.0f;
+    return sideOut * ((aimDir.y >= 0.0f) ? 1.0f : -1.0f);
+}
+
+// 手臂物理（D5）：
+// - 上臂与小臂组成双摆（各段质量各占一半，不含武器前端附加质量），两段绝对角度独立积分，
+//   受重力、阻尼、肩部加速度耦合与科氏项影响，无硬性角度限制。
+// - 放松时靠上臂姿态弹簧（含重力补偿）最终收敛到静止姿态：上臂向外张开（随躯干倾斜），
+//   小臂竖直向下；运动过程中仍是完整的双摆摆动。
+// - WASD 指向：单手武器只有持握手上臂+小臂被 IK 弹簧驱动，另一只手保持双摆物理（自然向后飘）；
+//   双手武器两只手分别握在平行于指向的握点上，保持固定的上臂夹角且手连线平行于指向。
+void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p) {
+    const bool left = Held(actor.prevButtons, BTN_LEFT);
+    const bool right = Held(actor.prevButtons, BTN_RIGHT);
+    const bool up = Held(actor.prevButtons, BTN_UP);
+    const bool down = Held(actor.prevButtons, BTN_DOWN);
+    const int aimX = (right ? 1 : 0) - (left ? 1 : 0);
+    const int aimY = (up ? 1 : 0) - (down ? 1 : 0);
+    const bool aiming = (aimX != 0 || aimY != 0);
+
+    if (aiming) {
+        p.armAimAngle = std::atan2(static_cast<float>(aimY), static_cast<float>(aimX));
+        p.armHold = MoveToward(p.armHold, 1.0f, DT / 0.08f); // ~80ms 上升
+    } else {
+        p.armHold = MoveToward(p.armHold, 0.0f, DT / 0.20f); // ~200ms 衰减
+    }
+    // 非持武器手臂只跟水平方向(A/D)联动，不响应 W/S 的上下指向。
+    if (aimX != 0) {
+        p.armOffhandHold = MoveToward(p.armOffhandHold, 1.0f, DT / 0.10f);
+    } else {
+        p.armOffhandHold = MoveToward(p.armOffhandHold, 0.0f, DT / 0.20f);
+    }
+
+    const float armLen = std::max(4.0f, t.armLen);
+    const float segLen = armLen * 0.5f;
+    const float m = std::max(0.01f, t.armMass);
+    const float m1 = m * 0.5f; // 上臂等效质量（肘部质点）
+    const float m2 = m * 0.5f; // 小臂等效质量（手部质点），没有额外武器前端质量
+    const float g = std::max(0.0f, t.gravity);
+    const float kAim = std::max(0.0f, t.armAimStiffness);
+    const float cAim = std::max(0.0f, t.armDamping);
+    const float cIdle = std::max(0.0f, t.armIdleDamping);      // 自然摆动阻尼
+    const float kRest = std::max(0.0f, t.armRestStiffness);   // 上臂回静止张开角的姿态刚度
+
+    // 肩部加速度：由角色速度变化估计；限幅避免落地/起跳瞬间把手臂甩飞。
+    Vec2 shoulderAccel = (actor.vel - p.lastActorVel) / DT;
+    p.lastActorVel = actor.vel;
+    const float accelLen = Length(shoulderAccel);
+    constexpr float kMaxShoulderAccel = 3000.0f;
+    if (accelLen > kMaxShoulderAccel && accelLen > 1e-4f) {
+        shoulderAccel *= kMaxShoulderAccel / accelLen;
+    }
+
+    // 上臂从躯干肩点出发：左右臂共用躯干上的同一个肩点，保证上臂与躯干连接。
+    const Vec2 upVec = {std::sin(p.torsoLean), std::cos(p.torsoLean)};
+    const Vec2 shoulderCenter = p.hip + upVec * (std::max(4.0f, t.torsoLen) * 0.86f);
+    const Vec2 aimDir = {std::cos(p.armAimAngle), std::sin(p.armAimAngle)};
+
+    float restUpper[2] = {};
+    ArmRestUpperAngles(t, p.torsoLean, restUpper);
+
+    // 基础目标姿态：静止时上臂张开、小臂竖直；指向时持武器手用 IK 指向，
+    // 另一只手上臂与持武器手上臂关于躯干轴对称，小臂向上抬起，再叠加双摆物理。
+    float targetUpper[2] = {restUpper[0], restUpper[1]};
+    float targetFore[2] = {-kPi * 0.5f, -kPi * 0.5f};
+    float aimWeight[2] = {0.0f, 0.0f};
+    if (p.armHold > 0.0f) {
+        const int weaponHand = (actor.weaponHand != 0) ? 1 : 0;
+        const bool twoHand = (actor.weaponGrip == WEAPON_GRIP_TWO_HAND);
+        if (twoHand) {
+            // 双手武器：两手握点沿指向排列，手连线与指向平行；上臂夹角由握距/前伸比例固定。
+            const float reach = Clamp(t.twoHandReach, 0.20f, 0.90f) * armLen;
+            const float span = Clamp(t.twoHandSpan, 0.05f, 0.60f) * armLen;
+            for (int s = 0; s < 2; ++s) {
+                const float along = (s == weaponHand) ? (reach + span * 0.5f) : (reach - span * 0.5f);
+                const Vec2 handTarget = shoulderCenter + aimDir * along;
+                Vec2 elbow{};
+                // 双肘始终位于指向线的同一侧：整个双手姿态随指向刚性旋转，上臂夹角保持恒定。
+                SolveKnee(shoulderCenter, handTarget, segLen, segLen, -1.0f, &elbow);
+                targetUpper[s] = std::atan2(elbow.y - shoulderCenter.y, elbow.x - shoulderCenter.x);
+                targetFore[s] = std::atan2(handTarget.y - elbow.y, handTarget.x - elbow.x);
+                aimWeight[s] = p.armHold;
+            }
+        } else {
+            // 单手武器：持握手指向接近伸直的瞄准点。
+            const float aimReach = Clamp(t.armAimReach, 0.50f, 0.999f) * armLen;
+            const Vec2 handTarget = shoulderCenter + aimDir * aimReach;
+            Vec2 elbow{};
+            SolveKnee(shoulderCenter, handTarget, segLen, segLen, ElbowSignForAim(aimDir, weaponHand), &elbow);
+            targetUpper[weaponHand] = std::atan2(elbow.y - shoulderCenter.y, elbow.x - shoulderCenter.x);
+            targetFore[weaponHand] = std::atan2(handTarget.y - elbow.y, handTarget.x - elbow.x);
+            aimWeight[weaponHand] = p.armHold;
+
+            // 另一只手：上臂与水平持武器时的手上臂关于躯干轴对称（不受 W/S 上下指向影响）；
+            // 小臂向上抬起，作为基础姿态，其上再叠加双摆物理。
+            const int freeHand = 1 - weaponHand;
+            const float torsoAxis = kPi * 0.5f - p.torsoLean; // 躯干向上轴的角度
+            const float faceDir = (actor.facing >= 0) ? 0.0f : kPi;
+            const Vec2 horizTarget = shoulderCenter + Vec2{std::cos(faceDir), std::sin(faceDir)} * aimReach;
+            Vec2 horizElbow{};
+            SolveKnee(shoulderCenter, horizTarget, segLen, segLen,
+                      ElbowSignForAim({std::cos(faceDir), std::sin(faceDir)}, weaponHand), &horizElbow);
+            const float horizUpper =
+                std::atan2(horizElbow.y - shoulderCenter.y, horizElbow.x - shoulderCenter.x);
+            const float symUpper = 2.0f * torsoAxis - horizUpper;
+            const float bend = Clamp(t.armOffhandBend, 0.0f, 2.2f);
+            // 小臂向上抬起：在左右两个弯曲方向中取更朝上（y 更大）的那个。
+            const float bendA = WrapAngle(symUpper + bend);
+            const float bendB = WrapAngle(symUpper - bend);
+            const float symFore = (std::sin(bendA) >= std::sin(bendB)) ? bendA : bendB;
+            const float w = p.armHold * p.armOffhandHold;
+            targetUpper[freeHand] = WrapAngle(restUpper[freeHand] + WrapAngle(symUpper - restUpper[freeHand]) * w);
+            targetFore[freeHand] = WrapAngle(-kPi * 0.5f + WrapAngle(symFore + kPi * 0.5f) * w);
+        }
+    }
+
+    const int kSubSteps = 16;
+    const float subDt = DT / static_cast<float>(kSubSteps);
+    const float mA = m1 + m2;
+    const float A = mA * segLen * segLen;
+    const float C = m2 * segLen * segLen;
+
+    for (int s = 0; s < 2; ++s) {
+        float a = p.armUpperAngle[s];
+        float b = p.armForeAngle[s];
+        float va = p.armUpperVel[s];
+        float vb = p.armForeVel[s];
+        const float aw = aimWeight[s];
+        const float restW = 1.0f - aw;
+        const float restTargetA = targetUpper[s];
+        const float restTargetB = targetFore[s];
+        // 在肩部参考系下按等效重力补偿基础姿态（含肩部加速度带来的惯性力），
+        // 使目标姿态是精确平衡；运动的瞬态摆荡仍作为物理效果叠加。
+        const float gEff = g + shoulderAccel.y;
+        const float compA = mA * segLen * (gEff * std::cos(restTargetA) - shoulderAccel.x * std::sin(restTargetA));
+        const float compB = m2 * segLen * (gEff * std::cos(restTargetB) - shoulderAccel.x * std::sin(restTargetB));
+
+        for (int step = 0; step < kSubSteps; ++step) {
+            const float sinA = std::sin(a);
+            const float cosA = std::cos(a);
+            const float sinB = std::sin(b);
+            const float cosB = std::cos(b);
+            const float sinRel = std::sin(a - b);
+            const float cosRel = std::cos(a - b);
+            const Vec2 tangA{-sinA, cosA};
+            const Vec2 tangB{-sinB, cosB};
+
+            const float qgA = -g * mA * segLen * cosA;
+            const float qgB = -g * m2 * segLen * cosB;
+            float qa = qgA - mA * segLen * Dot(shoulderAccel, tangA);
+            float qb = qgB - m2 * segLen * Dot(shoulderAccel, tangB);
+
+            // 基础姿态弹簧：上下臂都收敛到目标姿态（静止张开/竖直，或指向时的对称抬臂姿态），
+            // 双摆惯性与动量耦合作为物理效果叠加在其上。
+            if (restW > 0.0f) {
+                const float restDeltaA = WrapAngle(a - restTargetA);
+                const float restDeltaB = WrapAngle(b - restTargetB);
+                qa += restW * (-kRest * restDeltaA + compA);
+                qb += restW * (-kRest * restDeltaB + compB);
+                // 倒立顶点不稳定平衡：给一点扰动让它落下。
+                if (std::fabs(WrapAngle(a - kPi * 0.5f)) < 0.25f) qa += restW * 40.0f;
+                if (std::fabs(WrapAngle(b - kPi * 0.5f)) < 0.25f) qb += restW * 40.0f;
+            }
+            qa -= cIdle * va;
+            qb -= cIdle * vb;
+
+            // WASD 指向弹簧（只作用于正在瞄准的手）。
+            // 站在地面时抵消重力；空中自由落体由肩部加速度耦合自然抵消重力，
+            // 因此保留方向键/移动造成的动量效果作为唯一扰动。
+            if (aw > 0.0f) {
+                const float gravFeedA = (actor.onGround != 0) ? qgA : 0.0f;
+                const float gravFeedB = (actor.onGround != 0) ? qgB : 0.0f;
+                qa += aw * (kAim * WrapAngle(targetUpper[s] - a) - cAim * va - gravFeedA);
+                qb += aw * (kAim * WrapAngle(targetFore[s] - b) - cAim * vb - gravFeedB);
+            }
+
+            // 双摆质量矩阵与科氏项。
+            const float B = m2 * segLen * segLen * cosRel;
+            const float coriolis = m2 * segLen * segLen * sinRel;
+            const float rhsA = qa - coriolis * vb * vb;
+            const float rhsB = qb + coriolis * va * va;
+            const float det = A * C - B * B;
+            if (std::fabs(det) < 1e-6f) {
+                break;
+            }
+            const float aAcc = (C * rhsA - B * rhsB) / det;
+            const float bAcc = (A * rhsB - B * rhsA) / det;
+            va += aAcc * subDt;
+            vb += bAcc * subDt;
+            a += va * subDt;
+            b += vb * subDt;
+        }
+
+        p.armUpperAngle[s] = WrapAngle(a);
+        p.armForeAngle[s] = WrapAngle(b);
+        p.armUpperVel[s] = va;
+        p.armForeVel[s] = vb;
+    }
+}
+
+
 
 // 落地后本帧只贴地，不做闲立归位迈步。
 void UpdateGroundedFeet(const Tuning& t, const Actor& actor, StickPose& p, float groundY, bool justLanded) {
@@ -268,38 +491,53 @@ void UpdateAirFeet(const Tuning& t, const Actor& actor, StickPose& p, float legL
 
 } // namespace
 
-void SolveStickSkeleton(Vec2 hip, Vec2 footL, Vec2 footR, float torsoLean, int8_t kneeMode,
-                        const Tuning& tune, StickSkeleton& out) {
+// 躯干物理：把冲量转成髋部偏移速度（弹簧）与躯干倾斜角速度。
+void ApplyTorsoImpulse(StickPose& pose, const Tuning& tune, Vec2 impulse, Vec2 contactPoint) {
+    pose.hipVel += impulse;
+    const float torsoLen = std::max(4.0f, tune.torsoLen);
+    const float massRatio = Clamp(tune.torsoMassRatio, 0.05f, 0.8f);
+    const float inertia = std::max(1.0f, massRatio * torsoLen * torsoLen / 3.0f);
+    const Vec2 lever = contactPoint - pose.hip;
+    const float torqueImpulse = lever.x * impulse.y - lever.y * impulse.x;
+    // 正 tilt 朝 +x（顺时针），二维叉积为逆时针，所以取负号。
+    pose.torsoLeanVel = Clamp(pose.torsoLeanVel - torqueImpulse / inertia, -6.0f, 6.0f);
+}
+
+void SolveStickSkeleton(const Tuning& tune, const StickPose& pose, StickSkeleton& out) {
+    const Vec2 hip = pose.hip;
     out.hip = hip;
-    out.footL = footL;
-    out.footR = footR;
+    out.footL = pose.footL;
+    out.footR = pose.footR;
 
     // 静止：双腿正面对称（左膝朝左、右膝朝右）。
     // 行走：平面侧视，双膝都朝前进方向弯曲，不做螃蟹式左右外张。
     const float legLen = std::max(4.0f, tune.legLen);
     const float legSeg = legLen * 0.5f;
-    const float signL = (kneeMode == 0) ? -1.0f : static_cast<float>(kneeMode);
-    const float signR = (kneeMode == 0) ? +1.0f : static_cast<float>(kneeMode);
-    out.kneeL = SolveKnee(hip, footL, legSeg, legSeg, signL, nullptr);
-    out.kneeR = SolveKnee(hip, footR, legSeg, legSeg, signR, nullptr);
+    const float signL = (pose.kneeMode == 0) ? -1.0f : static_cast<float>(pose.kneeMode);
+    const float signR = (pose.kneeMode == 0) ? +1.0f : static_cast<float>(pose.kneeMode);
+    out.kneeL = SolveKnee(hip, pose.footL, legSeg, legSeg, signL, nullptr);
+    out.kneeR = SolveKnee(hip, pose.footR, legSeg, legSeg, signR, nullptr);
 
     const float torsoLen = std::max(4.0f, tune.torsoLen);
     const float headRadius = std::max(1.0f, tune.headRadius);
-    const Vec2 up = {std::sin(torsoLean), std::cos(torsoLean)};
+    const Vec2 up = {std::sin(pose.torsoLean), std::cos(pose.torsoLean)};
     out.neck = hip + up * torsoLen;
     out.head = out.neck + up * (headRadius * 0.82f);
     out.shoulder = hip + up * (torsoLen * 0.86f);
+    // 双臂共用躯干上的肩点：上臂直接连在躯干上（不再向两侧偏移形成空隙）。
+    out.shoulderL = out.shoulder;
+    out.shoulderR = out.shoulder;
 
-    // 双臂对称：上臂向外张开，小臂竖直向下。
-    const float armLen = std::max(4.0f, tune.armLen);
-    const float upperArm = armLen * 0.5f;
-    const float lowerArm = armLen * 0.5f;
-    const float outX = armLen * 0.32f; // 上臂外张幅度（越大张得越开）
-    const float upperY = std::sqrt(std::max(0.0f, upperArm * upperArm - outX * outX));
-    out.elbowL = out.shoulder + Vec2{-outX, -upperY};
-    out.handL = out.elbowL + Vec2{0.0f, -lowerArm};
-    out.elbowR = out.shoulder + Vec2{outX, -upperY};
-    out.handR = out.elbowR + Vec2{0.0f, -lowerArm};
+    // 双臂：上臂与小臂按双摆模拟的绝对角度绘制。
+    const float armSeg = std::max(4.0f, tune.armLen) * 0.5f;
+    const Vec2 upperL = {std::cos(pose.armUpperAngle[0]), std::sin(pose.armUpperAngle[0])};
+    const Vec2 foreL = {std::cos(pose.armForeAngle[0]), std::sin(pose.armForeAngle[0])};
+    const Vec2 upperR = {std::cos(pose.armUpperAngle[1]), std::sin(pose.armUpperAngle[1])};
+    const Vec2 foreR = {std::cos(pose.armForeAngle[1]), std::sin(pose.armForeAngle[1])};
+    out.elbowL = out.shoulderL + upperL * armSeg;
+    out.handL = out.elbowL + foreL * armSeg;
+    out.elbowR = out.shoulderR + upperR * armSeg;
+    out.handR = out.elbowR + foreR * armSeg;
 }
 
 void InitStickPose(const World& world, Actor& actor) {
@@ -319,7 +557,22 @@ void InitStickPose(const World& world, Actor& actor) {
     p.prevFootL = p.footL;
     p.prevFootR = p.footR;
     p.prevTorsoLean = 0.0f;
+    p.torsoLeanVel = 0.0f;
     p.groundedLast = 0;
+    float restUpper[2] = {};
+    ArmRestUpperAngles(t, 0.0f, restUpper);
+    for (int s = 0; s < 2; ++s) {
+        p.armUpperAngle[s] = restUpper[s];
+        p.prevArmUpperAngle[s] = p.armUpperAngle[s];
+        p.armUpperVel[s] = 0.0f;
+        p.armForeAngle[s] = -kPi * 0.5f; // 小臂竖直向下
+        p.prevArmForeAngle[s] = p.armForeAngle[s];
+        p.armForeVel[s] = 0.0f;
+    }
+    p.armHold = 0.0f;
+    p.armOffhandHold = 0.0f;
+    p.armAimAngle = -kPi * 0.5f;
+    p.lastActorVel = {};
 }
 
 void HoldStickPose(Actor& actor) {
@@ -328,6 +581,11 @@ void HoldStickPose(Actor& actor) {
     p.prevFootL = p.footL;
     p.prevFootR = p.footR;
     p.prevTorsoLean = p.torsoLean;
+    for (int s = 0; s < 2; ++s) {
+        p.prevArmUpperAngle[s] = p.armUpperAngle[s];
+        p.prevArmForeAngle[s] = p.armForeAngle[s];
+    }
+    p.lastActorVel = actor.vel;
 }
 
 void StepStickPose(World& world, int actorIndex) {
@@ -347,6 +605,10 @@ void StepStickPose(World& world, int actorIndex) {
     p.prevFootL = p.footL;
     p.prevFootR = p.footR;
     p.prevTorsoLean = p.torsoLean;
+    for (int s = 0; s < 2; ++s) {
+        p.prevArmUpperAngle[s] = p.armUpperAngle[s];
+        p.prevArmForeAngle[s] = p.armForeAngle[s];
+    }
 
     // 髋部弹簧在角色局部坐标系内处理 squash/偏移；世界位移直接跟随根节点。
     // 双脚不跟随根位移：落地脚锁在世界坐标，空中脚由弹簧物理驱动。
@@ -434,10 +696,18 @@ void StepStickPose(World& world, int actorIndex) {
         EnforceThighSpreadLimit(t, p, p.hip.y + legLen * 0.25f);
     }
 
-    // 躯干轻微前倾：由水平速度决定，平滑跟随。
+    // 躯干物理：弹簧阻尼回正 + 速度前倾目标；碰撞冲量会直接改写 torsoLeanVel。
     const float maxLean = std::fabs(t.maxTorsoLean);
     const float targetLean = Clamp(actor.vel.x * t.torsoLeanGain, -maxLean, maxLean);
-    p.torsoLean += (targetLean - p.torsoLean) * kTorsoLeanFollow;
+    const float leanK = std::max(0.0f, t.torsoLeanStiffness);
+    const float leanC = std::max(0.0f, t.torsoLeanDamping);
+    p.torsoLeanVel += (leanK * (targetLean - p.torsoLean) - leanC * p.torsoLeanVel) * DT;
+    p.torsoLean += p.torsoLeanVel * DT;
+    p.torsoLean = Clamp(p.torsoLean, -1.2f, 1.2f);
+    if (p.torsoLean >= 1.2f && p.torsoLeanVel > 0.0f) p.torsoLeanVel = 0.0f;
+    if (p.torsoLean <= -1.2f && p.torsoLeanVel < 0.0f) p.torsoLeanVel = 0.0f;
+
+    UpdateArmPhysics(t, actor, p);
 
     p.groundedLast = grounded ? 1 : 0;
     actor.landingImpact = 0.0f;

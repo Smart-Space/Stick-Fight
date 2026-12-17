@@ -27,7 +27,7 @@ const char* WeaponClassName(WeaponClass cls) {
 
 } // namespace
 
-void DrawUi(const World& world, Tuning& liveTune, const WeaponDB& weapons, const AbilityDB& abilities,
+void DrawUi(World& world, Tuning& liveTune, const WeaponDB& weapons, const AbilityDB& abilities,
             UiState& state, UiActions& actions, float uiScale) {
     if (!state.showDebug) {
         return;
@@ -105,6 +105,26 @@ void DrawUi(const World& world, Tuning& liveTune, const WeaponDB& weapons, const
     ImGui::DragFloat("Air foot spring k", &liveTune.airFootSpringK, 5.0f, 0.0f, 1500.0f, "%.0f");
     ImGui::DragFloat("Air foot damping", &liveTune.airFootSpringDamping, 0.5f, 0.0f, 120.0f, "%.0f");
 
+    ImGui::Separator();
+    ImGui::TextUnformatted("Arm pendulum (D5)");
+    ImGui::DragFloat("Arm aim stiffness", &liveTune.armAimStiffness, 1000.0f, 0.0f, 600000.0f, "%.0f");
+    ImGui::DragFloat("Arm aim damping", &liveTune.armDamping, 100.0f, 0.0f, 60000.0f, "%.0f");
+    ImGui::DragFloat("Arm idle damping", &liveTune.armIdleDamping, 10.0f, 0.0f, 5000.0f, "%.0f");
+    ImGui::DragFloat("Arm mass", &liveTune.armMass, 0.05f, 0.05f, 5.0f, "%.2f");
+    ImGui::DragFloat("Arm rest stiffness", &liveTune.armRestStiffness, 100.0f, 0.0f, 200000.0f, "%.0f");
+    ImGui::SliderFloat("One-hand aim reach", &liveTune.armAimReach, 0.50f, 0.999f, "%.3f");
+    ImGui::SliderFloat("Off-hand forearm bend", &liveTune.armOffhandBend, 0.0f, 2.2f, "%.2f");
+    ImGui::SliderFloat("Two-hand reach", &liveTune.twoHandReach, 0.20f, 0.90f, "%.2f");
+    ImGui::SliderFloat("Two-hand span", &liveTune.twoHandSpan, 0.05f, 0.60f, "%.2f");
+    ImGui::SliderFloat("Limb restitution", &liveTune.limbRestitution, 0.0f, 1.0f, "%.2f");
+
+    ImGui::Separator();
+    ImGui::TextUnformatted("Torso physics (D5)");
+    ImGui::SliderFloat("Torso mass ratio", &liveTune.torsoMassRatio, 0.05f, 0.8f, "%.2f");
+    ImGui::DragFloat("Torso lean stiffness", &liveTune.torsoLeanStiffness, 5.0f, 0.0f, 2000.0f, "%.0f");
+    ImGui::DragFloat("Torso lean damping", &liveTune.torsoLeanDamping, 1.0f, 0.0f, 500.0f, "%.0f");
+    ImGui::SliderFloat("Torso collision gain", &liveTune.torsoCollisionGain, 0.0f, 0.95f, "%.2f");
+
     ImGui::PopItemWidth();
     if (ImGui::Button("Save tuning")) {
         actions.saveTuning = true;
@@ -117,7 +137,15 @@ void DrawUi(const World& world, Tuning& liveTune, const WeaponDB& weapons, const
     ImGui::Separator();
 
     if (ImGui::CollapsingHeader("Actor 0 state", ImGuiTreeNodeFlags_DefaultOpen)) {
-        const Actor& a = world.actors[0];
+        Actor& a = world.actors[0];
+        bool twoHand = (a.weaponGrip == WEAPON_GRIP_TWO_HAND);
+        if (ImGui::Checkbox("Two-handed weapon (preview)", &twoHand)) {
+            a.weaponGrip = twoHand ? WEAPON_GRIP_TWO_HAND : WEAPON_GRIP_ONE_HAND;
+        }
+        bool rightHand = (a.weaponHand != 0);
+        if (ImGui::Checkbox("Weapon in right hand", &rightHand)) {
+            a.weaponHand = rightHand ? 1 : 0;
+        }
         ImGui::Text("pos   %.1f, %.1f", a.pos.x, a.pos.y);
         ImGui::Text("vel   %.1f, %.1f", a.vel.x, a.vel.y);
         ImGui::Text("ground %d  facing %d  charge %d/%d", static_cast<int>(a.onGround),
@@ -128,6 +156,9 @@ void DrawUi(const World& world, Tuning& liveTune, const WeaponDB& weapons, const
                     a.pose.hipVel.y);
         ImGui::Text("feet  L(%.1f, %.1f)  R(%.1f, %.1f)  lean %.2f", a.pose.footL.x, a.pose.footL.y,
                     a.pose.footR.x, a.pose.footR.y, a.pose.torsoLean);
+        ImGui::Text("arm   upper %.2f/%.2f  fore %.2f/%.2f  hold %.2f", a.pose.armUpperAngle[0],
+                    a.pose.armUpperAngle[1], a.pose.armForeAngle[0], a.pose.armForeAngle[1], a.pose.armHold);
+        ImGui::Text("torso lean %.2f rad  vel %.2f", a.pose.torsoLean, a.pose.torsoLeanVel);
         ImGui::Text("freezeTicks %d", world.freezeTicks);
     }
 
@@ -157,7 +188,7 @@ void DrawUi(const World& world, Tuning& liveTune, const WeaponDB& weapons, const
 
 namespace sf::front {
 
-void DrawUi(const World&, Tuning&, const WeaponDB&, const AbilityDB&, UiState&, UiActions&, float) {}
+void DrawUi(World&, Tuning&, const WeaponDB&, const AbilityDB&, UiState&, UiActions&, float) {}
 
 } // namespace sf::front
 
