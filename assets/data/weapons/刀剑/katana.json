@@ -1,0 +1,26 @@
+{
+  "id": "katana",
+  "name": "Katana",
+  "class": "swing",
+  "dmg": 18,
+  "range": 58,
+  "arc": 1.6,
+  "windup": 5,
+  "active": 4,
+  "recovery": 9,
+  "knock": 420,
+  "weight": 1.2,
+  "moveMul": 0.95,
+  "pendulum": {
+    "length": 42.0,
+    "weight": 1.2,
+    "force": 1.0,
+    "followStiffness": 120000.0,
+    "followDamping": 6000.0,
+    "aimFollowMul": 4.0,
+    "gravityScale": 1.0,
+    "accelCoupling": 1.0,
+    "collisionRadius": 4.0,
+    "restitution": 0.35
+  }
+}

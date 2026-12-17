@@ -27,7 +27,7 @@ const char* WeaponClassName(WeaponClass cls) {
 
 } // namespace
 
-void DrawUi(World& world, Tuning& liveTune, const WeaponDB& weapons, const AbilityDB& abilities,
+void DrawUi(World& world, Tuning& liveTune, WeaponDB& weapons, const AbilityDB& abilities,
             UiState& state, UiActions& actions, float uiScale) {
     if (!state.showDebug) {
         return;
@@ -119,6 +119,45 @@ void DrawUi(World& world, Tuning& liveTune, const WeaponDB& weapons, const Abili
     ImGui::SliderFloat("Limb restitution", &liveTune.limbRestitution, 0.0f, 1.0f, "%.2f");
 
     ImGui::Separator();
+    ImGui::TextUnformatted("Weapon secondary pendulum (D5)");
+    if (!weapons.weapons.empty()) {
+        const int count = static_cast<int>(weapons.weapons.size());
+        if (state.selectedWeapon < 0) {
+            state.selectedWeapon = 0;
+        } else if (state.selectedWeapon >= count) {
+            state.selectedWeapon = count - 1;
+        }
+        const WeaponDef& selected = weapons.weapons[static_cast<size_t>(state.selectedWeapon)];
+        if (ImGui::BeginCombo("Preview weapon", selected.id.c_str())) {
+            for (int i = 0; i < count; ++i) {
+                const WeaponDef& w = weapons.weapons[static_cast<size_t>(i)];
+                const bool isSelected = (i == state.selectedWeapon);
+                if (ImGui::Selectable(w.id.c_str(), isSelected)) {
+                    state.selectedWeapon = i;
+                }
+                if (isSelected) {
+                    ImGui::SetItemDefaultFocus();
+                }
+            }
+            ImGui::EndCombo();
+        }
+        WeaponDef& editable = weapons.weapons[static_cast<size_t>(state.selectedWeapon)];
+        WeaponTuning& wt = editable.pendulum;
+        ImGui::DragFloat("Weapon length", &wt.length, 0.2f, 8.0f, 120.0f, "%.1f");
+        ImGui::SliderFloat("Weapon weight", &wt.weight, 0.2f, 4.0f, "%.2f");
+        ImGui::SliderFloat("Weapon force", &wt.force, 0.0f, 5.0f, "%.2f");
+        ImGui::DragFloat("Weapon follow stiffness", &wt.followStiffness, 2000.0f, 0.0f, 1500000.0f, "%.0f");
+        ImGui::DragFloat("Weapon follow damping", &wt.followDamping, 100.0f, 0.0f, 150000.0f, "%.0f");
+        ImGui::SliderFloat("Weapon aim follow x", &wt.aimFollowMul, 1.0f, 10.0f, "%.2f");
+        ImGui::SliderFloat("Weapon gravity x", &wt.gravityScale, 0.0f, 3.0f, "%.2f");
+        ImGui::SliderFloat("Weapon accel coupling", &wt.accelCoupling, 0.0f, 3.0f, "%.2f");
+        ImGui::SliderFloat("Weapon collision radius", &wt.collisionRadius, 0.0f, 16.0f, "%.1f");
+        ImGui::SliderFloat("Weapon restitution", &wt.restitution, 0.0f, 1.0f, "%.2f");
+    } else {
+        ImGui::TextDisabled("No weapons loaded");
+    }
+
+    ImGui::Separator();
     ImGui::TextUnformatted("Torso physics (D5)");
     ImGui::SliderFloat("Torso mass ratio", &liveTune.torsoMassRatio, 0.05f, 0.8f, "%.2f");
     ImGui::DragFloat("Torso lean stiffness", &liveTune.torsoLeanStiffness, 5.0f, 0.0f, 2000.0f, "%.0f");
@@ -158,6 +197,8 @@ void DrawUi(World& world, Tuning& liveTune, const WeaponDB& weapons, const Abili
                     a.pose.footR.x, a.pose.footR.y, a.pose.torsoLean);
         ImGui::Text("arm   upper %.2f/%.2f  fore %.2f/%.2f  hold %.2f", a.pose.armUpperAngle[0],
                     a.pose.armUpperAngle[1], a.pose.armForeAngle[0], a.pose.armForeAngle[1], a.pose.armHold);
+        ImGui::Text("weapon grip (%.1f, %.1f)  angle %.2f  vel %.2f", a.weaponPose.grip.x,
+                    a.weaponPose.grip.y, a.weaponPose.angle, a.weaponPose.angularVel);
         ImGui::Text("torso lean %.2f rad  vel %.2f", a.pose.torsoLean, a.pose.torsoLeanVel);
         ImGui::Text("freezeTicks %d", world.freezeTicks);
     }
@@ -188,7 +229,7 @@ void DrawUi(World& world, Tuning& liveTune, const WeaponDB& weapons, const Abili
 
 namespace sf::front {
 
-void DrawUi(World&, Tuning&, const WeaponDB&, const AbilityDB&, UiState&, UiActions&, float) {}
+void DrawUi(World&, Tuning&, WeaponDB&, const AbilityDB&, UiState&, UiActions&, float) {}
 
 } // namespace sf::front
 

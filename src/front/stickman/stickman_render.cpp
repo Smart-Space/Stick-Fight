@@ -4,6 +4,7 @@
 #include <raylib.h>
 
 #include "front/stickman/stickman_render.h"
+#include "front/weapon/weapon_render.h"
 #include "sim/math.h"
 #include "sim/stickman/stickman.h"
 
@@ -119,6 +120,9 @@ void DrawStickman(const World& world, const Actor& actor, int actorIndex, float 
     DrawBone(cam, skel.elbowL, skel.handL, armW, look.body);
     DrawBone(cam, skel.shoulderR, skel.elbowR, armW, look.body);
     DrawBone(cam, skel.elbowR, skel.handR, armW, look.body);
+
+    // Weapon secondary pendulum (attached to the holding hand).
+    DrawWeapon(world, actor, skel, a, cam);
 
     // Head (no eyes).
     DrawCircleV(cam.ToScreen(skel.head), headScreenR, look.body);

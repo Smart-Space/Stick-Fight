@@ -1,0 +1,493 @@
+#include <algorithm>
+#include <cmath>
+
+#include "sim/math.h"
+#include "sim/stickman/body_collision.h"
+#include "sim/stickman/stickman.h"
+#include "sim/types.h"
+#include "sim/weapon/weapon_swing.h"
+#include "sim/world.h"
+
+namespace sf {
+
+namespace {
+
+// 武器碰撞采样节点数（沿握点到尖端分布）。
+constexpr int kWeaponCollisionSamples = 6;
+constexpr int kCollisionIterationsPerSubStep = 2;
+constexpr int kWeaponSubSteps = 12;
+
+// 握点加速度限幅，避免指向 IK 瞬间甩手把武器弹飞。
+constexpr float kMaxGripAccel = 4000.0f;
+constexpr float kMaxWeaponAngularSpeed = 60.0f;
+
+float Cross2(Vec2 a, Vec2 b) {
+    return a.x * b.y - a.y * b.x;
+}
+
+float WeaponInertia(const WeaponTuning& wt) {
+    const float length = std::max(4.0f, wt.length);
+    const float weight = std::max(0.05f, wt.weight);
+    return std::max(1.0f, weight * length * length / 3.0f);
+}
+
+float WeaponSampleAlong(float length, int sampleIndex) {
+    const float u = static_cast<float>(sampleIndex) / static_cast<float>(kWeaponCollisionSamples - 1);
+    return length * (0.25f + 0.75f * u);
+}
+
+// 用当前角色根位移修正姿势后求骨架，使武器握点紧跟当前帧位置（即使 StepStickPose 尚未运行）。
+void SolveActorSkeletonForWeapon(const World& world, const Actor& actor, StickSkeleton& out) {
+    StickPose local = actor.pose;
+    const Vec2 offset = actor.pos - actor.prevPos;
+    local.hip += offset;
+    local.footL += offset;
+    local.footR += offset;
+    SolveStickSkeleton(world.tune, local, out);
+}
+
+int WeaponHandIndex(const Actor& actor) {
+    return (actor.weaponHand != 0) ? 1 : 0;
+}
+
+// 武器追随的目标角度：默认跟随持握手的绝对角度；双手武器指向时对齐到双手中线方向。
+float WeaponTargetAngle(const Actor& actor) {
+    const StickPose& p = actor.pose;
+    if (actor.weaponGrip == WEAPON_GRIP_TWO_HAND && p.armHold > 0.0f) {
+        return p.armAimAngle;
+    }
+    return p.armForeAngle[WeaponHandIndex(actor)];
+}
+
+// 单把武器在当前子步内的碰撞解算：
+// - 与其他角色身体节点碰撞（不碰持有者自身，不碰地形格子）
+// - 与其他角色的武器碰撞（双方各用自己的 pendulum 参数）
+// 只在步进子步内调用，避免高速扫掠穿透到错误一侧。
+void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACTORS],
+                           int iterations) {
+    const Tuning& t = world.tune;
+    Actor& owner = world.actors[ownerIndex];
+    WeaponPose& wp = owner.weaponPose;
+    const WeaponTuning& wtA = owner.weaponTuning;
+    const float lengthA = std::max(4.0f, wtA.length);
+    const float inertiaA = WeaponInertia(wtA);
+    const float radiusA = std::max(0.0f, wtA.collisionRadius);
+    const float restA = Clamp(wtA.restitution, 0.0f, 1.0f);
+    const float forceA = std::max(0.0f, wtA.force);
+    const float torsoMassRatio = Clamp(t.torsoMassRatio, 0.05f, 0.8f);
+
+    for (int iter = 0; iter < iterations; ++iter) {
+        bool anyContact = false;
+
+        // --- 1) 武器 vs 其他角色身体 ---
+        for (int otherIndex = 0; otherIndex < MAX_ACTORS; ++otherIndex) {
+            if (otherIndex == ownerIndex) {
+                continue; // 武器不与持有者自身碰撞
+            }
+            Actor& other = world.actors[otherIndex];
+            if (other.active == 0) {
+                continue;
+            }
+
+            const Vec2 dir = {std::cos(wp.angle), std::sin(wp.angle)};
+            StickBody body{};
+            BuildStickBody(world, other, other.pos - other.prevPos, body);
+            if (body.count <= 0) {
+                continue;
+            }
+
+            // 找当前最深穿透的武器节点-身体节点对。
+            bool found = false;
+            float bestDepth = 0.0f;
+            Vec2 bestNormal{0.0f, 1.0f};
+            Vec2 bestContact{};
+            float bestAlong = 0.0f;
+            BodyNode bestBodyNode{};
+            for (int si = 0; si < kWeaponCollisionSamples; ++si) {
+                const float s = WeaponSampleAlong(lengthA, si);
+                const Vec2 point = wp.grip + dir * s;
+                for (int ni = 0; ni < body.count; ++ni) {
+                    const BodyNode& node = body.nodes[ni];
+                    const Vec2 delta = node.center - point;
+                    const float rSum = node.radius + radiusA;
+                    const float distSq = LengthSq(delta);
+                    if (distSq >= rSum * rSum) {
+                        continue;
+                    }
+                    const float dist = std::sqrt(distSq);
+                    const Vec2 normal = (dist > 1e-4f) ? (delta / dist) : Vec2{1.0f, 0.0f};
+                    const float depth = rSum - dist;
+                    if (!found || depth > bestDepth) {
+                        found = true;
+                        bestDepth = depth;
+                        bestNormal = normal; // 从武器指向对方身体
+                        bestContact = node.center;
+                        bestAlong = s;
+                        bestBodyNode = node;
+                    }
+                }
+            }
+            if (!found) {
+                continue;
+            }
+
+            anyContact = true;
+            touched[otherIndex] = true;
+
+            const Vec2 r = dir * bestAlong;
+            const float j = Cross2(r, bestNormal); // r x n，旋转对法向速度的力臂
+            const float invWeapon = (j * j) / inertiaA;
+            const float invOther = 1.0f; // 角色总质量视为 1
+            const float totalInv = invOther + invWeapon;
+            if (totalInv <= 1e-8f) {
+                continue;
+            }
+
+            // 位置修正：对方根节点平移 + 武器绕握点旋转，按逆质量分配。
+            const float actorShare = invOther / totalInv;
+            other.pos += bestNormal * (bestDepth * actorShare);
+            const float deltaAngle = -(bestDepth / totalInv) * (j / inertiaA);
+            wp.angle = WrapAngle(wp.angle + deltaAngle);
+
+            // 速度冲量：力道放大击飞冲量；对方获得 +n 冲量，武器获得绕握点的反作用力矩。
+            const Vec2 comOther = other.vel + other.pose.hipVel * torsoMassRatio;
+            const Vec2 perpR = {-r.y, r.x};
+            const Vec2 weaponPointVel = wp.gripVel + perpR * wp.angularVel;
+            const float relVel = Dot(comOther - weaponPointVel, bestNormal);
+            if (relVel < 0.0f) {
+                const float impulseMag = -(1.0f + restA) * relVel / totalInv * forceA;
+                if (impulseMag > 0.0f) {
+                    const Vec2 impulseOnOther = bestNormal * impulseMag;
+                    ApplyActorBodyImpulse(world, otherIndex, impulseOnOther, bestContact,
+                                          bestBodyNode.part, bestBodyNode.limb, bestBodyNode.side,
+                                          bestBodyNode.along, bestNormal);
+                    wp.angularVel = Clamp(wp.angularVel - (impulseMag * j) / inertiaA,
+                                          -kMaxWeaponAngularSpeed, kMaxWeaponAngularSpeed);
+                }
+            }
+        }
+
+        // --- 2) 武器 vs 其他武器 ---
+        for (int otherIndex = 0; otherIndex < MAX_ACTORS; ++otherIndex) {
+            if (otherIndex == ownerIndex) {
+                continue;
+            }
+            Actor& other = world.actors[otherIndex];
+            if (other.active == 0) {
+                continue;
+            }
+            const WeaponTuning& wtB = other.weaponTuning;
+            const float radiusB = std::max(0.0f, wtB.collisionRadius);
+            const float rSum = radiusA + radiusB;
+            if (rSum <= 0.0f) {
+                continue;
+            }
+            const float lengthB = std::max(4.0f, wtB.length);
+            const float inertiaB = WeaponInertia(wtB);
+            const float rest = 0.5f * (restA + Clamp(wtB.restitution, 0.0f, 1.0f));
+            const float forceB = std::max(0.0f, wtB.force);
+
+            WeaponPose& owp = other.weaponPose;
+            const Vec2 dirA = {std::cos(wp.angle), std::sin(wp.angle)};
+            const Vec2 dirB = {std::cos(owp.angle), std::sin(owp.angle)};
+
+            bool found = false;
+            float bestDepth = 0.0f;
+            Vec2 bestNormal{1.0f, 0.0f};
+            float bestSA = 0.0f;
+            float bestSB = 0.0f;
+            for (int si = 0; si < kWeaponCollisionSamples; ++si) {
+                const float sa = WeaponSampleAlong(lengthA, si);
+                const Vec2 pa = wp.grip + dirA * sa;
+                for (int sj = 0; sj < kWeaponCollisionSamples; ++sj) {
+                    const float sb = WeaponSampleAlong(lengthB, sj);
+                    const Vec2 pb = owp.grip + dirB * sb;
+                    const Vec2 delta = pb - pa;
+                    const float distSq = LengthSq(delta);
+                    if (distSq >= rSum * rSum) {
+                        continue;
+                    }
+                    const float dist = std::sqrt(distSq);
+                    const Vec2 normal = (dist > 1e-4f) ? (delta / dist) : Vec2{1.0f, 0.0f};
+                    const float depth = rSum - dist;
+                    if (!found || depth > bestDepth) {
+                        found = true;
+                        bestDepth = depth;
+                        bestNormal = normal; // 从武器 A 指向武器 B
+                        bestSA = sa;
+                        bestSB = sb;
+                    }
+                }
+            }
+            if (!found) {
+                continue;
+            }
+
+            anyContact = true;
+
+            const Vec2 rA = dirA * bestSA;
+            const Vec2 rB = dirB * bestSB;
+            const float jA = Cross2(rA, bestNormal);
+            const float jB = Cross2(rB, bestNormal);
+            const float invA = (jA * jA) / inertiaA;
+            const float invB = (jB * jB) / inertiaB;
+            const float totalInv = invA + invB;
+
+            const Vec2 perpA = {-rA.y, rA.x};
+            const Vec2 perpB = {-rB.y, rB.x};
+            const Vec2 vA = wp.gripVel + perpA * wp.angularVel;
+            const Vec2 vB = owp.gripVel + perpB * owp.angularVel;
+
+            if (totalInv <= 1e-8f) {
+                // 两把武器几乎共线顶住时旋转无法分离：退回推持有者根节点。
+                const Vec2 pushA = bestNormal * (-bestDepth * 0.5f);
+                const Vec2 pushB = bestNormal * (bestDepth * 0.5f);
+                owner.pos += pushA;
+                other.pos += pushB;
+                wp.grip += pushA;
+                owp.grip += pushB;
+                touched[ownerIndex] = true;
+                touched[otherIndex] = true;
+
+                const float relVel = Dot(vB - vA, bestNormal);
+                if (relVel < 0.0f) {
+                    const float intoA = Dot(vA, bestNormal);
+                    const float intoB = -Dot(vB, bestNormal);
+                    const float forceScale = (intoA >= intoB) ? forceA : forceB;
+                    const float impulseMag = -(1.0f + rest) * relVel / 2.0f * forceScale;
+                    if (impulseMag > 0.0f) {
+                        owner.vel -= bestNormal * impulseMag;
+                        other.vel += bestNormal * impulseMag;
+                        wp.gripVel -= bestNormal * impulseMag;
+                        owp.gripVel += bestNormal * impulseMag;
+                    }
+                }
+                continue;
+            }
+
+            // 位置修正：两把武器按各自转动惯量分配角度修正。
+            const float lambda = bestDepth / totalInv;
+            wp.angle = WrapAngle(wp.angle - lambda * (jA / inertiaA));
+            owp.angle = WrapAngle(owp.angle + lambda * (jB / inertiaB));
+
+            // 速度冲量：武器 B 得 +n 冲量，武器 A 得 -n 反作用；
+            // 推撞更主动的一方用其力道放大冲量。
+            const float relVel = Dot(vB - vA, bestNormal);
+            if (relVel < 0.0f) {
+                const float intoA = Dot(vA, bestNormal);
+                const float intoB = -Dot(vB, bestNormal);
+                const float forceScale = (intoA >= intoB) ? forceA : forceB;
+                const float impulseMag = -(1.0f + rest) * relVel / totalInv * forceScale;
+                if (impulseMag > 0.0f) {
+                    wp.angularVel = Clamp(wp.angularVel - (impulseMag * jA) / inertiaA,
+                                          -kMaxWeaponAngularSpeed, kMaxWeaponAngularSpeed);
+                    owp.angularVel = Clamp(owp.angularVel + (impulseMag * jB) / inertiaB,
+                                           -kMaxWeaponAngularSpeed, kMaxWeaponAngularSpeed);
+                }
+            }
+        }
+
+        if (!anyContact) {
+            break;
+        }
+    }
+}
+
+} // namespace
+
+void SolveWeaponSkeleton(const WeaponTuning& wt, const WeaponPose& pose, Vec2 grip,
+                         WeaponSkeleton& out) {
+    const float length = std::max(4.0f, wt.length);
+    const Vec2 dir = {std::cos(pose.angle), std::sin(pose.angle)};
+    out.grip = grip;
+    out.angle = pose.angle;
+    out.tip = grip + dir * length;
+}
+
+void InitWeaponPose(const World& world, Actor& actor) {
+    WeaponPose& wp = actor.weaponPose;
+    wp = WeaponPose{};
+
+    StickSkeleton skel{};
+    SolveActorSkeletonForWeapon(world, actor, skel);
+    const int hand = WeaponHandIndex(actor);
+    wp.grip = (hand == 0) ? skel.handL : skel.handR;
+    wp.prevGrip = wp.grip;
+    wp.gripVel = {};
+
+    const float target = WeaponTargetAngle(actor);
+    wp.angle = WrapAngle(target);
+    wp.prevAngle = wp.angle;
+    wp.angularVel = 0.0f;
+}
+
+void StepWeapon(World& world, int actorIndex) {
+    if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
+        return;
+    }
+    Actor& actor = world.actors[actorIndex];
+    if (actor.active == 0) {
+        return;
+    }
+
+    const Tuning& t = world.tune;
+    const WeaponTuning& wt = actor.weaponTuning;
+    const StickPose& sp = actor.pose;
+    WeaponPose& wp = actor.weaponPose;
+
+    wp.prevAngle = wp.angle;
+
+    // 更新握点世界位置与速度/加速度估计。
+    StickSkeleton skel{};
+    SolveActorSkeletonForWeapon(world, actor, skel);
+    const int hand = WeaponHandIndex(actor);
+    const Vec2 newGrip = (hand == 0) ? skel.handL : skel.handR;
+    const Vec2 newGripVel = (newGrip - wp.grip) / DT;
+    Vec2 gripAccel = (newGripVel - wp.gripVel) / DT;
+    const float accelLen = Length(gripAccel);
+    if (accelLen > kMaxGripAccel && accelLen > 1e-4f) {
+        gripAccel *= kMaxGripAccel / accelLen;
+    }
+    wp.prevGrip = wp.grip;
+    wp.grip = newGrip;
+    wp.gripVel = newGripVel;
+
+    const float length = std::max(4.0f, wt.length);
+    const float weight = std::max(0.05f, wt.weight);
+    const float leverCom = length * 0.5f; // 简化重心在武器中点
+    const float inertia = WeaponInertia(wt);
+
+    const float hold = Clamp(sp.armHold, 0.0f, 1.0f);
+    const float aimMul = std::max(0.0f, wt.aimFollowMul);
+    const float tight = 1.0f + (aimMul - 1.0f) * hold;
+    const float stiffness = std::max(0.0f, wt.followStiffness) * tight;
+    const float damping = std::max(0.0f, wt.followDamping) * tight;
+    const float gravityScale = std::max(0.0f, wt.gravityScale);
+    const float accelCoupling = std::max(0.0f, wt.accelCoupling);
+    const float g = std::max(0.0f, t.gravity);
+    const float target = WeaponTargetAngle(actor);
+
+    bool touched[MAX_ACTORS] = {};
+    const float subDt = DT / static_cast<float>(kWeaponSubSteps);
+    float phi = wp.angle;
+    float omega = wp.angularVel;
+    for (int step = 0; step < kWeaponSubSteps; ++step) {
+        const Vec2 tang = {-std::sin(phi), std::cos(phi)};
+        const float torque = stiffness * WrapAngle(target - phi) - damping * omega -
+                             weight * g * leverCom * gravityScale * std::cos(phi) -
+                             weight * leverCom * accelCoupling * Dot(gripAccel, tang);
+        omega += (torque / inertia) * subDt;
+        omega = Clamp(omega, -kMaxWeaponAngularSpeed, kMaxWeaponAngularSpeed);
+        phi = WrapAngle(phi + omega * subDt);
+
+        // 每个子步修正碰撞并同步被碰撞反弹修正后的角度与角速度。
+        wp.angle = phi;
+        wp.angularVel = omega;
+        if (world.freezeTicks == 0) {
+            ResolveWeaponContacts(world, actorIndex, touched, kCollisionIterationsPerSubStep);
+        }
+        phi = wp.angle;
+        omega = wp.angularVel;
+    }
+    wp.angle = WrapAngle(phi);
+    wp.angularVel = omega;
+
+    // 被武器推开的角色不能因此卡进平台。
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        if (!touched[i] || world.actors[i].active == 0) {
+            continue;
+        }
+        Actor& a = world.actors[i];
+        const BodyTileResult r = ResolveActorBodyTiles(world, a);
+        if (r.grounded) {
+            a.onGround = 1;
+        }
+        if (r.landImpact > a.landingImpact) {
+            a.landingImpact = r.landImpact;
+        }
+    }
+}
+
+bool ResolveWeaponVsCircleEntity(World& world, int ownerIndex, Vec2& entityPos, float entityRadius,
+                                 Vec2& entityVel, float entityMass) {
+    if (ownerIndex < 0 || ownerIndex >= MAX_ACTORS) {
+        return false;
+    }
+    Actor& owner = world.actors[ownerIndex];
+    if (owner.active == 0) {
+        return false;
+    }
+
+    const WeaponTuning& wt = owner.weaponTuning;
+    const float length = std::max(4.0f, wt.length);
+    const float inertia = WeaponInertia(wt);
+    const float weaponRadius = std::max(0.0f, wt.collisionRadius);
+    const float restitution = Clamp(wt.restitution, 0.0f, 1.0f);
+    const float forceScale = std::max(0.0f, wt.force);
+
+    WeaponPose& wp = owner.weaponPose;
+    const Vec2 dir = {std::cos(wp.angle), std::sin(wp.angle)};
+
+    bool found = false;
+    float bestDepth = 0.0f;
+    Vec2 bestNormal{1.0f, 0.0f};
+    float bestSA = 0.0f;
+    for (int si = 0; si < kWeaponCollisionSamples; ++si) {
+        const float s = WeaponSampleAlong(length, si);
+        const Vec2 point = wp.grip + dir * s;
+        const Vec2 delta = entityPos - point;
+        const float rSum = entityRadius + weaponRadius;
+        const float distSq = LengthSq(delta);
+        if (distSq >= rSum * rSum) {
+            continue;
+        }
+        const float dist = std::sqrt(distSq);
+        const Vec2 normal = (dist > 1e-4f) ? (delta / dist) : Vec2{1.0f, 0.0f};
+        const float depth = rSum - dist;
+        if (!found || depth > bestDepth) {
+            found = true;
+            bestDepth = depth;
+            bestNormal = normal; // 从武器指向实体
+            bestSA = s;
+        }
+    }
+    if (!found) {
+        return false;
+    }
+
+    const Vec2 r = dir * bestSA;
+    const float j = Cross2(r, bestNormal);
+    const float invWeapon = (j * j) / inertia;
+    const float invEntity = (entityMass > 1e-4f) ? (1.0f / entityMass) : 0.0f;
+    const float totalInv = invWeapon + invEntity;
+    if (totalInv <= 1e-8f) {
+        return true;
+    }
+
+    // 位置修正（静态实体只修正武器角度）。
+    entityPos += bestNormal * (bestDepth * (invEntity / totalInv));
+    wp.angle = WrapAngle(wp.angle - (bestDepth / totalInv) * (j / inertia));
+
+    // 速度冲量：力道放大对实体/技能特效的击飞，并给武器同等反作用。
+    const Vec2 perpR = {-r.y, r.x};
+    const Vec2 weaponPointVel = wp.gripVel + perpR * wp.angularVel;
+    const float relVel = Dot(entityVel - weaponPointVel, bestNormal);
+    if (relVel < 0.0f) {
+        const float impulseMag = -(1.0f + restitution) * relVel / totalInv * forceScale;
+        if (impulseMag > 0.0f) {
+            entityVel += bestNormal * (impulseMag * invEntity);
+            wp.angularVel = Clamp(wp.angularVel - (impulseMag * j) / inertia,
+                                  -kMaxWeaponAngularSpeed, kMaxWeaponAngularSpeed);
+        }
+    }
+    return true;
+}
+
+void HoldWeaponPose(Actor& actor) {
+    WeaponPose& wp = actor.weaponPose;
+    wp.prevAngle = wp.angle;
+    wp.prevGrip = wp.grip;
+    wp.gripVel = {};
+}
+
+} // namespace sf

@@ -29,6 +29,7 @@ void WorldInit(World& world, uint32_t seed, const Tuning& tune, const char* asci
         a.prevPos = a.pos;
         a.facing = 1;
         InitStickPose(world, a);
+        InitWeaponPose(world, a);
     }
 }
 
@@ -40,6 +41,7 @@ void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
             if (a.active != 0) {
                 a.prevPos = a.pos;
                 HoldStickPose(a);
+                HoldWeaponPose(a);
             }
         }
         ++world.tick;
@@ -56,6 +58,13 @@ void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
     }
 
     ResolveActorCollisions(world);
+
+    // 武器二级摆先用上一 tick 的手臂姿态推进，并在子步内与其他角色身体交换冲量，
+    // 然后统一推进 StickPose（使所有根位移和冲量在姿态中同步生效）。
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        StepWeapon(world, i);
+    }
+
     for (int i = 0; i < MAX_ACTORS; ++i) {
         StepStickPose(world, i);
     }

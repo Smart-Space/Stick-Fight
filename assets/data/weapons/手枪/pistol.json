@@ -1,0 +1,27 @@
+{
+  "id": "pistol",
+  "name": "Pistol",
+  "class": "hitscan",
+  "dmg": 14,
+  "range": 520,
+  "arc": 0.0,
+  "windup": 3,
+  "active": 1,
+  "recovery": 12,
+  "knock": 200,
+  "weight": 0.6,
+  "moveMul": 1.0,
+  "pierce": 0,
+  "pendulum": {
+    "length": 18.0,
+    "weight": 0.6,
+    "force": 0.8,
+    "followStiffness": 120000.0,
+    "followDamping": 6000.0,
+    "aimFollowMul": 4.0,
+    "gravityScale": 1.0,
+    "accelCoupling": 1.0,
+    "collisionRadius": 3.0,
+    "restitution": 0.35
+  }
+}

@@ -67,4 +67,10 @@ void ResolveActorBodyCollisions(World& world);
 bool ResolveActorVsCircleEntity(World& world, int actorIndex, Vec2& entityPos, float entityRadius,
                                 Vec2& entityVel, float entityMass);
 
+// Applies a world-space impulse to one body node of an actor (normalized by actor total
+// mass) and feeds the extra limb response into arms / legs as well as root + torso.
+// `normal` is the contact normal used to project the impulse onto limb generalized speeds.
+void ApplyActorBodyImpulse(World& world, int actorIndex, Vec2 impulseOnActor, Vec2 contactPoint,
+                           uint8_t part, uint8_t limb, int side, float along, Vec2 normal);
+
 } // namespace sf

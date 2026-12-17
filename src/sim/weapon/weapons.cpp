@@ -1,0 +1,215 @@
+﻿#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+#include "sim/weapon/weapons.h"
+
+namespace sf {
+
+namespace {
+
+using JsonW = nlohmann::json;
+namespace fs = std::filesystem;
+
+std::string Utf8FromPath(const fs::path& p) {
+    const std::u8string u8 = p.u8string();
+    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+}
+
+fs::path PathFromUtf8(const std::string& s) {
+    const std::u8string u8(reinterpret_cast<const char8_t*>(s.data()), s.size());
+    return fs::path(u8);
+}
+
+void ApplyPendulumJson(const JsonW& j, WeaponTuning& t) {
+    if (!j.is_object()) {
+        throw std::runtime_error("'pendulum' must be an object");
+    }
+    t.length = j.value("length", t.length);
+    t.weight = j.value("weight", t.weight);
+    t.force = j.value("force", t.force);
+    t.followStiffness = j.value("followStiffness", t.followStiffness);
+    t.followDamping = j.value("followDamping", t.followDamping);
+    t.aimFollowMul = j.value("aimFollowMul", t.aimFollowMul);
+    t.gravityScale = j.value("gravityScale", t.gravityScale);
+    t.accelCoupling = j.value("accelCoupling", t.accelCoupling);
+    t.collisionRadius = j.value("collisionRadius", t.collisionRadius);
+    t.restitution = j.value("restitution", t.restitution);
+}
+
+JsonW PendulumToJson(const WeaponTuning& t) {
+    JsonW j;
+    j["length"] = t.length;
+    j["weight"] = t.weight;
+    j["force"] = t.force;
+    j["followStiffness"] = t.followStiffness;
+    j["followDamping"] = t.followDamping;
+    j["aimFollowMul"] = t.aimFollowMul;
+    j["gravityScale"] = t.gravityScale;
+    j["accelCoupling"] = t.accelCoupling;
+    j["collisionRadius"] = t.collisionRadius;
+    j["restitution"] = t.restitution;
+    return j;
+}
+
+WeaponClass ParseWeaponClass(const std::string& cls) {
+    if (cls == "swing" || cls == "melee") {
+        return WeaponClass::MeleeSwing;
+    }
+    if (cls == "projectile") {
+        return WeaponClass::Projectile;
+    }
+    if (cls == "hitscan") {
+        return WeaponClass::Hitscan;
+    }
+    throw std::runtime_error("unknown weapon class: " + cls);
+}
+
+WeaponDef ParseWeaponFile(const fs::path& filePath, const std::string& type) {
+    std::ifstream file(filePath);
+    if (!file) {
+        throw std::runtime_error("cannot open " + Utf8FromPath(filePath));
+    }
+    const JsonW item = JsonW::parse(file);
+    if (!item.is_object()) {
+        throw std::runtime_error("weapon json root must be an object: " + Utf8FromPath(filePath));
+    }
+
+    WeaponDef def;
+    def.id = item.at("id").get<std::string>();
+    if (def.id.empty()) {
+        throw std::runtime_error("weapon with empty id: " + Utf8FromPath(filePath));
+    }
+    def.name = item.value("name", def.id);
+    def.type = type;
+    def.sourcePath = Utf8FromPath(filePath);
+    def.cls = ParseWeaponClass(item.value("class", std::string("swing")));
+    def.dmg = item.value("dmg", 0);
+    def.range = item.value("range", 0.0f);
+    def.arc = item.value("arc", 0.0f);
+    def.windup = item.value("windup", 0);
+    def.active = item.value("active", 0);
+    def.recovery = item.value("recovery", 0);
+    def.knock = item.value("knock", 0.0f);
+    def.weight = item.value("weight", 1.0f);
+    def.moveMul = item.value("moveMul", 1.0f);
+    def.pierce = item.value("pierce", 0);
+
+    if (item.contains("projectile")) {
+        const auto& proj = item.at("projectile");
+        def.projSpeed = proj.value("speed", 0.0f);
+        def.projGravity = proj.value("gravity", 0.0f);
+    }
+    if (item.contains("pendulum")) {
+        ApplyPendulumJson(item.at("pendulum"), def.pendulum);
+    }
+
+    if (def.windup < 0 || def.active <= 0 || def.recovery < 0) {
+        throw std::runtime_error("invalid tick counts for weapon: " + def.id);
+    }
+    return def;
+}
+
+} // namespace
+
+const WeaponDef* WeaponDB::Find(std::string_view id) const {
+    for (const WeaponDef& w : weapons) {
+        if (std::string_view(w.id) == id) {
+            return &w;
+        }
+    }
+    return nullptr;
+}
+
+bool LoadWeaponsDir(const char* dirPath, WeaponDB& outDb, std::string* outErr) {
+    try {
+        if (dirPath == nullptr || dirPath[0] == '\0') {
+            throw std::runtime_error("invalid weapons directory");
+        }
+        const fs::path root = PathFromUtf8(dirPath);
+        std::error_code ec;
+        if (!fs::exists(root, ec) || ec || !fs::is_directory(root, ec)) {
+            throw std::runtime_error(std::string("weapons directory not found: ") + dirPath);
+        }
+
+        struct Entry {
+            fs::path path;
+            std::string type;
+        };
+        std::vector<Entry> entries;
+        for (const fs::directory_entry& typeDir : fs::directory_iterator(root)) {
+            if (!typeDir.is_directory()) {
+                continue;
+            }
+            const std::string type = Utf8FromPath(typeDir.path().filename());
+            for (const fs::directory_entry& file : fs::directory_iterator(typeDir.path())) {
+                if (!file.is_regular_file() || file.path().extension() != ".json") {
+                    continue;
+                }
+                entries.push_back({file.path(), type});
+            }
+        }
+        if (entries.empty()) {
+            throw std::runtime_error(std::string("no weapon json found under ") + dirPath);
+        }
+        std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+            return Utf8FromPath(a.path) < Utf8FromPath(b.path);
+        });
+
+        WeaponDB db;
+        db.weapons.reserve(entries.size());
+        for (const Entry& entry : entries) {
+            db.weapons.push_back(ParseWeaponFile(entry.path, entry.type));
+        }
+
+        outDb = std::move(db);
+        return true;
+    } catch (const std::exception& e) {
+        if (outErr != nullptr) {
+            *outErr = e.what();
+        }
+        return false;
+    }
+}
+
+bool SaveWeaponPendulumFile(const WeaponDef& weapon, std::string* outErr) {
+    try {
+        if (weapon.sourcePath.empty()) {
+            throw std::runtime_error("weapon " + weapon.id + " has no source path");
+        }
+        const fs::path filePath = PathFromUtf8(weapon.sourcePath);
+        std::ifstream in(filePath);
+        if (!in) {
+            throw std::runtime_error("cannot open " + weapon.sourcePath);
+        }
+        JsonW root = JsonW::parse(in);
+        in.close();
+        if (!root.is_object()) {
+            throw std::runtime_error("weapon json root must be an object: " + weapon.sourcePath);
+        }
+        root["pendulum"] = PendulumToJson(weapon.pendulum);
+
+        std::ofstream out(filePath, std::ios::trunc);
+        if (!out) {
+            throw std::runtime_error("cannot write " + weapon.sourcePath);
+        }
+        out << root.dump(2) << '\n';
+        if (!out.good()) {
+            throw std::runtime_error("failed writing " + weapon.sourcePath);
+        }
+        return true;
+    } catch (const std::exception& e) {
+        if (outErr != nullptr) {
+            *outErr = e.what();
+        }
+        return false;
+    }
+}
+
+} // namespace sf

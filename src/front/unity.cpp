@@ -3,6 +3,7 @@
 #include "camera.cpp"
 #include "input.cpp"
 #include "stickman/stickman_render.cpp"
+#include "weapon/weapon_render.cpp"
 #include "render.cpp"
 #include "tuning_io.cpp"
 #include "ui.cpp"

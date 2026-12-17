@@ -16,7 +16,7 @@ C++20 火柴人武器格斗游戏。`docs/总规划.md` 是最初的路线图，
 - 模拟状态必须保持确定性和 POD：`InputCmd` 固定为 1 字节（有 `static_assert`），`Actor`/`World` 必须可平凡复制，模拟结构体中不得出现指针或 STL 容器。浮点编译保持 `/fp:precise`，禁止添加 `/fp:fast` 或 `-ffast-math`。
 - 固定 60Hz 时间步（`DT`、`TICK_RATE`）；模拟坐标 Y 轴向上，相机渲染时翻转 Y。当前渲染只使用 raylib 基础图形。
 - 调试界面只在 `SF_DEBUG_UI=1` 时存在（CMake 仅在 Debug 配置定义）。ImGui 头文件引用和面板/绘制调用都必须用 `#if defined(SF_DEBUG_UI) && SF_DEBUG_UI` 包裹；Release 不得显示 F1 提示，也不得执行任何 ImGui 代码。
-- 运行时资源查找先看当前工作目录，再看 exe 所在目录（`ResolveRoot`，位于 `src/front/app.cpp`）。Tuning 先加载 `config/default/tuning.json`，再用 `config/user/tuning.json` 覆盖（Debug 面板保存时写入用户配置）。
+- 运行时资源查找先看当前工作目录，再看 exe 所在目录（`ResolveRoot`，位于 `src/front/app.cpp`）。角色/姿态调参只加载 `config/default/tuning.json`（Debug 面板保存时写回该文件）；武器数据在 `assets/data/weapons/<武器类型>/<武器名>.json`，每把武器有自己的 `pendulum`（二级摆/力道）参数，Debug 面板保存时写回各武器文件；`config/user/` 预留给未来用户自身持久化信息，不参与调参覆盖。
 
 ## 非显而易见的约束 / 注意事项
 

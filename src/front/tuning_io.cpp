@@ -88,15 +88,8 @@ bool LoadOneTuningFile(const std::string& path, Tuning& tuning, std::string* out
 
 } // namespace
 
-bool LoadTuningFiles(Tuning& tuning, const std::string& defaultPath, const std::string& userPath,
-                     std::string* outErr) {
-    if (!LoadOneTuningFile(defaultPath, tuning, outErr)) {
-        return false;
-    }
-    if (!LoadOneTuningFile(userPath, tuning, outErr)) {
-        return false;
-    }
-    return true;
+bool LoadTuningFile(Tuning& tuning, const std::string& path, std::string* outErr) {
+    return LoadOneTuningFile(path, tuning, outErr);
 }
 
 bool SaveTuningFile(const Tuning& tuning, const std::string& path, std::string* outErr) {

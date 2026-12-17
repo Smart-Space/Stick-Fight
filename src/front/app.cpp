@@ -18,7 +18,7 @@
 #include "front/ui.h"
 #include "sim/ability.h"
 #include "sim/types.h"
-#include "sim/weapons.h"
+#include "sim/weapon/weapons.h"
 #include "sim/world.h"
 
 namespace sf {
@@ -41,7 +41,7 @@ std::string ResolveRoot() {
     namespace fs = std::filesystem;
     std::error_code ec;
 
-    if (fs::exists("assets/data/weapons.json", ec) && !ec) {
+    if (fs::is_directory("assets/data/weapons", ec) && !ec) {
         return "";
     }
 
@@ -49,7 +49,7 @@ std::string ResolveRoot() {
     if (appDir != nullptr) {
         std::string dir = EnsureTrailingSlash(appDir);
         ec.clear();
-        if (fs::exists(dir + "assets/data/weapons.json", ec) && !ec) {
+        if (fs::is_directory(dir + "assets/data/weapons", ec) && !ec) {
             return dir;
         }
     }
@@ -110,20 +110,20 @@ int RunApp() {
 
     const std::string root = ResolveRoot();
     const std::string mapPath = root + "assets/maps/arena.txt";
-    const std::string weaponPath = root + "assets/data/weapons.json";
+    const std::string weaponDirPath = root + "assets/data/weapons";
     const std::string abilityPath = root + "assets/data/abilities.json";
-    const std::string defaultTunePath = root + "config/default/tuning.json";
-    const std::string userTunePath = root + "config/user/tuning.json";
+    const std::string tunePath = root + "config/default/tuning.json";
 
     std::string statusMessage;
     std::string err;
 
     WeaponDB weapons;
-    if (!LoadWeaponsJson(weaponPath.c_str(), weapons, &err)) {
-        statusMessage = "weapons.json: " + err;
-        TraceLog(LOG_WARNING, "weapons.json: %s", err.c_str());
+    if (!LoadWeaponsDir(weaponDirPath.c_str(), weapons, &err)) {
+        statusMessage = "weapons dir: " + err;
+        TraceLog(LOG_WARNING, "weapons dir: %s", err.c_str());
     } else {
-        TraceLog(LOG_INFO, "Loaded %d weapons from %s", static_cast<int>(weapons.weapons.size()), weaponPath.c_str());
+        TraceLog(LOG_INFO, "Loaded %d weapons from %s", static_cast<int>(weapons.weapons.size()),
+                 weaponDirPath.c_str());
     }
 
     AbilityDB abilities;
@@ -136,7 +136,7 @@ int RunApp() {
     }
 
     Tuning liveTune = DefaultTuning();
-    if (!front::LoadTuningFiles(liveTune, defaultTunePath, userTunePath, &err)) {
+    if (!front::LoadTuningFile(liveTune, tunePath, &err)) {
         statusMessage = "tuning: " + err;
         TraceLog(LOG_WARNING, "tuning: %s", err.c_str());
     }
@@ -153,9 +153,35 @@ int RunApp() {
 #if defined(SF_DEBUG_UI) && SF_DEBUG_UI
     uiState.showDebug = true;
 #endif
+    // 默认预览刀剑类的 katana；找不到时用列表第一把。
+    for (size_t i = 0; i < weapons.weapons.size(); ++i) {
+        if (weapons.weapons[i].id == "katana") {
+            uiState.selectedWeapon = static_cast<int>(i);
+            break;
+        }
+    }
+
+    auto applyPreviewWeapon = [&]() {
+        if (weapons.weapons.empty()) {
+            return;
+        }
+        const int count = static_cast<int>(weapons.weapons.size());
+        if (uiState.selectedWeapon < 0) {
+            uiState.selectedWeapon = 0;
+        } else if (uiState.selectedWeapon >= count) {
+            uiState.selectedWeapon = count - 1;
+        }
+        const WeaponTuning& wt = weapons.weapons[static_cast<size_t>(uiState.selectedWeapon)].pendulum;
+        for (Actor& actor : world.actors) {
+            if (actor.active != 0) {
+                actor.weaponTuning = wt;
+            }
+        }
+    };
 
     auto resetToLive = [&]() {
         WorldInit(world, liveSeed, liveTune, mapPath.c_str());
+        applyPreviewWeapon();
         acc = 0.0;
         prevTime = GetTime();
         statusMessage = "Live run (seed " + std::to_string(liveSeed) + ")";
@@ -168,18 +194,37 @@ int RunApp() {
 
         if (a.saveTuning) {
             std::string tuneErr;
-            if (front::SaveTuningFile(liveTune, userTunePath, &tuneErr)) {
-                statusMessage = "Saved tuning -> " + userTunePath;
-            } else {
+            const bool tuneOk = front::SaveTuningFile(liveTune, tunePath, &tuneErr);
+            bool weaponsOk = true;
+            std::string weaponErr;
+            for (const WeaponDef& w : weapons.weapons) {
+                if (!SaveWeaponPendulumFile(w, &weaponErr)) {
+                    weaponsOk = false;
+                    break;
+                }
+            }
+            if (tuneOk && weaponsOk) {
+                statusMessage = "Saved tuning -> config/default/tuning.json ; all weapon files";
+            } else if (!tuneOk) {
                 statusMessage = "Failed to save tuning: " + tuneErr;
+            } else {
+                statusMessage = "Failed to save weapon pendulum: " + weaponErr;
             }
         }
         if (a.reloadTuning) {
             std::string tuneErr;
-            if (front::LoadTuningFiles(liveTune, defaultTunePath, userTunePath, &tuneErr)) {
-                statusMessage = "Reloaded tuning";
-            } else {
+            std::string weaponErr;
+            const bool tuneOk = front::LoadTuningFile(liveTune, tunePath, &tuneErr);
+            WeaponDB reloadedWeapons;
+            const bool weaponsOk = LoadWeaponsDir(weaponDirPath.c_str(), reloadedWeapons, &weaponErr);
+            if (tuneOk && weaponsOk) {
+                weapons = reloadedWeapons;
+                applyPreviewWeapon();
+                statusMessage = "Reloaded tuning and weapon files";
+            } else if (!tuneOk) {
                 statusMessage = "Failed to reload tuning: " + tuneErr;
+            } else {
+                statusMessage = "Failed to reload weapon files: " + weaponErr;
             }
         }
     };
@@ -211,6 +256,7 @@ int RunApp() {
         }
 
         const InputCmd liveCmd = front::SampleInput();
+        applyPreviewWeapon();
 
         int steps = 0;
         while (acc >= DT_D && steps < 64) {

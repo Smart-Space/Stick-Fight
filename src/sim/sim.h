@@ -6,7 +6,7 @@
 #include "sim/ability.h"
 #include "sim/pose.h"
 #include "sim/types.h"
-#include "sim/weapons.h"
+#include "sim/weapon/weapons.h"
 
 namespace sf {
 

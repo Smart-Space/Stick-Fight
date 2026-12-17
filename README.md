@@ -33,12 +33,16 @@ cmake --build --preset debug
   /sim      # 静态库，不 include raylib
     math.h  types.h  world.h  sim.h
     controller.cpp  map.cpp  world.cpp
-    pose.cpp  ragdoll.cpp  combat.cpp  weapons.cpp  ability.cpp  bot.cpp
+    pose.cpp  ragdoll.cpp  combat.cpp  ability.cpp  bot.cpp
+    /stickman # 姿态 / 身体碰撞
+    /weapon   # 武器数据 / 二级摆物理
   /front    # raylib 渲染 / 输入 / 相机 / ImGui（仅 Debug）/ 音频
+    /stickman # 火柴人渲染
+    /weapon   # 武器渲染
 /assets
-  /data     # weapons.json  abilities.json
+  /data     # abilities.json；weapons/<武器类型>/<武器名>.json（每把武器独立 pendulum 参数）
   /maps     # arena.txt（D10 换 Tiled .tmj）
 /config
-  /default  # tuning.json 默认值
-  /user     # tuning.json 用户覆盖（运行时生成）
+  /default  # tuning.json 角色/姿态调参默认值（Debug 面板保存到这里）
+  /user     # 预留给未来用户自身持久化信息（不参与调参）
 ```

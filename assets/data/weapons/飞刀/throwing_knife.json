@@ -1,0 +1,30 @@
+{
+  "id": "throwing_knife",
+  "name": "Throwing Knife",
+  "class": "projectile",
+  "dmg": 12,
+  "range": 420,
+  "arc": 0.0,
+  "windup": 4,
+  "active": 1,
+  "recovery": 10,
+  "knock": 180,
+  "weight": 0.4,
+  "moveMul": 1.05,
+  "projectile": {
+    "speed": 620,
+    "gravity": 900
+  },
+  "pendulum": {
+    "length": 20.0,
+    "weight": 0.4,
+    "force": 0.6,
+    "followStiffness": 120000.0,
+    "followDamping": 6000.0,
+    "aimFollowMul": 4.0,
+    "gravityScale": 1.0,
+    "accelCoupling": 1.0,
+    "collisionRadius": 3.0,
+    "restitution": 0.35
+  }
+}

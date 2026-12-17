@@ -5,6 +5,8 @@
 
 #include "sim/math.h"
 #include "sim/stickman/stickman.h"
+#include "sim/weapon/weapons.h"
+#include "sim/weapon/weapon_swing.h"
 
 namespace sf {
 
@@ -60,7 +62,7 @@ static_assert(sizeof(InputCmd) == 1, "InputCmd must stay a single byte");
 // Tunable movement parameters. Kept in the World so snapshots include them;
 // edited live by the debug ImGui panel.
 struct Tuning {
-    float moveSpeed = 270.0f;
+    float moveSpeed = 200.0f;
     float groundAccel = 2600.0f;
     float airAccel = 1600.0f;
     float groundFriction = 2800.0f;
@@ -73,7 +75,7 @@ struct Tuning {
 
     // 火柴人姿态（D3-D5）：腿部 IK + 髋部弹簧。
     float legLen = 31.0f;             // 整条腿长度（大腿 + 小腿）
-    float hipHeightRatio = 0.78f;     // 静止时髋部高度 = legLen * 该比例（越小蹲得越深）
+    float hipHeightRatio = 0.85f;     // 静止时髋部高度 = legLen * 该比例（越小蹲得越深）
     float hipSpringK = 700.0f;        // 髋部弹簧刚度（落地压缩/回弹）
     float hipSpringDamping = 14.0f;   // 髋部弹簧阻尼（越大回弹越少）
     float landSquashImpulse = 1.05f;  // 落地冲击速度转成向下冲量的比例
@@ -81,8 +83,8 @@ struct Tuning {
     float torsoLeanGain = 0.00045f;   // 水平速度 -> 躯干前倾角增益
     float maxTorsoLean = 0.28f;       // 躯干最大前倾角（弧度）
     float footSpread = 12.84f;        // 静止时双脚相对身体中心的半间距
-    float armLen = 23.0f;             // 手臂总长度（上臂 + 小臂）
-    float headRadius = 6.0f;          // 头部圆半径（渲染与头部碰撞共用）
+    float armLen = 24.0f;             // 手臂总长度（上臂 + 小臂）
+    float headRadius = 8.0f;          // 头部圆半径（渲染与头部碰撞共用）
 
     // 程序化行走（D4）：落地脚锁世界坐标 + 抛物线迈步。
     float walkStepThreshold = 9.0f;   // 移动时脚落后多少距离触发迈步
@@ -156,6 +158,10 @@ struct Actor {
 
     // Stickman pose state (hip spring + legs, see sim/stickman/).
     StickPose pose{};
+
+    // Weapon secondary pendulum state + that weapon's own pendulum parameters.
+    WeaponTuning weaponTuning{};
+    WeaponPose weaponPose{};
 
     // 本帧落地时的竖直速度（由 controller 记录，pose 消费后清零）。
     float landingImpact = 0.0f;

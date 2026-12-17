@@ -538,6 +538,27 @@ void ResolveActorBodyCollisions(World& world) {
     }
 }
 
+void ApplyActorBodyImpulse(World& world, int actorIndex, Vec2 impulseOnActor, Vec2 contactPoint,
+                           uint8_t part, uint8_t limb, int side, float along, Vec2 normal) {
+    if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
+        return;
+    }
+    Actor& actor = world.actors[actorIndex];
+    if (actor.active == 0) {
+        return;
+    }
+    const Tuning& t = world.tune;
+    ApplyActorSplitImpulse(actor, impulseOnActor, contactPoint, part, t);
+    const float impulseAlongNormal = Dot(impulseOnActor, normal);
+    if (part == BODY_ARM && (limb == LIMB_ARM_UPPER || limb == LIMB_ARM_FORE)) {
+        const ArmContactInfo info = ComputeArmContact(t, actor.pose, side, limb, along, normal);
+        AddArmImpulse(actor.pose, side, info, impulseAlongNormal);
+    } else if (part == BODY_LEG) {
+        Vec2& footVel = (side == 0) ? actor.pose.footVelL : actor.pose.footVelR;
+        footVel += impulseOnActor * (0.5f + 0.5f * Clamp(along, 0.0f, 1.0f));
+    }
+}
+
 bool ResolveActorVsCircleEntity(World& world, int actorIndex, Vec2& entityPos, float entityRadius,
                                 Vec2& entityVel, float entityMass) {
     if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
