@@ -335,15 +335,24 @@ void UpdateGroundedFeet(const Tuning& t, const Actor& actor, StickPose& p, float
         return Clamp(predictedLandingX + landOffset, 1.0f, worldW - 1.0f);
     };
 
-    p.footVelL = {};
-    p.footVelR = {};
-
     if (justLanded) {
         p.stepActive = 0;
         p.footL.y = groundY;
         p.footR.y = groundY;
+        p.footVelL = {};
+        p.footVelR = {};
         return;
     }
+
+    // 落地脚也能受到外力：把碰撞给脚的水平速度积分进脚位置并受地面摩擦衰减，
+    // 之后由正常站立/迈步逻辑把脚拉回站姿（外力可压弯双腿，最终站立收敛）。
+    const float footFriction = std::max(0.0f, t.groundFriction * 0.25f);
+    p.footVelL.x = MoveToward(p.footVelL.x, 0.0f, footFriction * DT);
+    p.footVelR.x = MoveToward(p.footVelR.x, 0.0f, footFriction * DT);
+    p.footL.x = Clamp(p.footL.x + p.footVelL.x * DT, 1.0f, worldW - 1.0f);
+    p.footR.x = Clamp(p.footR.x + p.footVelR.x * DT, 1.0f, worldW - 1.0f);
+    p.footVelL.y = 0.0f;
+    p.footVelR.y = 0.0f;
 
     if (p.stepActive != 0) {
         ++p.stepElapsed;

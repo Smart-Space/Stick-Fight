@@ -91,6 +91,18 @@ void AddArmImpulse(StickPose& pose, int side, const ArmContactInfo& info, float 
         Clamp(pose.armForeVel[side] + info.minvJ.y * impulseAlongNormal, -80.0f, 80.0f);
 }
 
+// 用双摆广义坐标修正把手臂节点沿接触法向推出 penetration（不移动角色根节点）。
+void CorrectArmAngle(StickPose& pose, int side, const ArmContactInfo& info, float penetration) {
+    if (info.effInv <= 1e-6f) {
+        return;
+    }
+    const float lambda = penetration / info.effInv;
+    const float da = Clamp(info.minvJ.x * lambda, -1.5f, 1.5f);
+    const float db = Clamp(info.minvJ.y * lambda, -1.5f, 1.5f);
+    pose.armUpperAngle[side] = WrapAngle(pose.armUpperAngle[side] + da);
+    pose.armForeAngle[side] = WrapAngle(pose.armForeAngle[side] + db);
+}
+
 // Circle vs tile box contact. Returns true on overlap.
 bool CircleTileContact(Vec2 center, float radius, int tx, int ty, Vec2& outNormal, float& outDepth) {
     const float minX = static_cast<float>(tx * TILE_SIZE);
@@ -257,6 +269,8 @@ BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
         uint8_t bestLimb = LIMB_NONE;
         int bestSide = 0;
         float bestAlong = 0.0f;
+        int bestTx = 0;
+        int bestTy = 0;
         for (int i = 0; i < body.count; ++i) {
             const BodyNode& n = body.nodes[i];
             const float r = n.radius;
@@ -274,6 +288,7 @@ BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
                     if (!CircleTileContact(n.center, r, tx, ty, normal, depth)) {
                         continue;
                     }
+                    // 平台/实体对任何身体节点都不可穿透。
                     if (!found || depth > bestDepth) {
                         found = true;
                         bestDepth = depth;
@@ -283,6 +298,8 @@ BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
                         bestLimb = n.limb;
                         bestSide = n.side;
                         bestAlong = n.along;
+                        bestTx = tx;
+                        bestTy = ty;
                     }
                 }
             }
@@ -299,33 +316,70 @@ BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
                 ApplyTorsoImpulse(actor.pose, world.tune, bestNormal * (-vn * gain), bestCenter);
             }
         }
-        // 手臂撞击实体：用动量定理/双摆广义冲量把反作用转成上臂/小臂角速度反弹。
+        // 手臂撞击实体：用动量定理/双摆广义冲量把反作用转成上臂/小臂角速度反弹，
+        // 并用双摆广义坐标做位置修正（手臂被实体顶弯/推开，外力可直接压过基础姿态）。
         if (bestPart == BODY_ARM && (bestLimb == LIMB_ARM_UPPER || bestLimb == LIMB_ARM_FORE)) {
             const Tuning& t = world.tune;
             const ArmContactInfo info =
                 ComputeArmContact(t, actor.pose, bestSide, bestLimb, bestAlong, bestNormal);
-            if (info.effInv > 1e-6f && info.rotNormal < 0.0f) {
-                const float restitution = Clamp(t.limbRestitution, 0.0f, 1.0f);
-                const float impulse = -(1.0f + restitution) * info.rotNormal / info.effInv;
-                AddArmImpulse(actor.pose, bestSide, info, impulse);
+            const bool topSupport = (bestNormal.y > 0.45f);
+            bool corrected = false;
+            if (info.effInv > 1e-6f) {
+                const float correction = topSupport ? bestDepth : (bestDepth * 0.5f);
+                CorrectArmAngle(actor.pose, bestSide, info, correction);
+                if (info.rotNormal < 0.0f) {
+                    const float restitution = Clamp(t.limbRestitution, 0.0f, 1.0f);
+                    const float impulse = -(1.0f + restitution) * info.rotNormal / info.effInv;
+                    AddArmImpulse(actor.pose, bestSide, info, impulse);
+                }
+                corrected = true;
+            }
+            if (topSupport) {
+                // 手臂搭在平台顶面：顶弯手臂、不置地、不清零竖直速度；
+                // 同时向最近的平台边缘滑动，模拟人体从平台边缘滑落（不能被手臂挂住）。
+                if (actor.onGround == 0) {
+                    const float tileMinX = static_cast<float>(bestTx * TILE_SIZE);
+                    const float tileMaxX = tileMinX + static_cast<float>(TILE_SIZE);
+                    const float dLeft = std::max(0.0f, bestCenter.x - tileMinX);
+                    const float dRight = std::max(0.0f, tileMaxX - bestCenter.x);
+                    const float slideDir = (dLeft <= dRight) ? -1.0f : 1.0f;
+                    actor.pos.x += slideDir * 45.0f * DT;
+                }
+                if (corrected) {
+                    // 手臂角度修正已负责消除穿透，根节点保持自由下落/滑动。
+                    continue;
+                }
+                // 极端径向卡住无法旋转修正时，退回根节点推出，保证绝不穿过平台。
             }
         }
-        // 腿部撞击墙壁/天花板等非地面实体：空中脚获得冲量反弹，落地脚被推开触发让步。
+        // 腿部撞击墙壁/天花板等非地面实体：脚获得冲量反弹/滑动（落地脚也响应外力），
+        // 腿角度由脚位置 IK 自然被压弯/甩动。
         if (bestPart == BODY_LEG && (bestNormal.y < -0.45f || std::fabs(bestNormal.x) > 0.45f)) {
             const Tuning& t = world.tune;
             const float restitution = Clamp(t.limbRestitution, 0.0f, 1.0f);
             Vec2& foot = (bestSide == 0) ? actor.pose.footL : actor.pose.footR;
             Vec2& footVel = (bestSide == 0) ? actor.pose.footVelL : actor.pose.footVelR;
-            foot += bestNormal * (bestDepth * 0.5f);
-            if (actor.onGround == 0) {
-                const float vn = Dot(footVel, bestNormal);
-                if (vn < 0.0f) {
-                    footVel -= bestNormal * ((1.0f + restitution) * vn);
-                }
+            foot += bestNormal * (bestDepth * 0.35f);
+            const float vn = Dot(footVel, bestNormal);
+            if (vn < 0.0f) {
+                footVel -= bestNormal * ((1.0f + restitution) * vn);
+            }
+            // 根节点撞入实体的速度也通过腿部接触传给脚，使腿被实体顶开。
+            const float avn = Dot(actor.vel, bestNormal);
+            if (avn < 0.0f) {
+                footVel -= bestNormal * (avn * 0.6f);
             }
         }
 
-        actor.pos += bestNormal * bestDepth;
+        // 手臂侧面/底面接触时一半由角度修正、一半由根节点推出（人物被挤压）。
+        float rootPush = 1.0f;
+        if (bestPart == BODY_ARM && bestNormal.y <= 0.45f) {
+            const Tuning& t = world.tune;
+            const ArmContactInfo info =
+                ComputeArmContact(t, actor.pose, bestSide, bestLimb, bestAlong, bestNormal);
+            rootPush = (info.effInv > 1e-6f) ? 0.5f : 1.0f;
+        }
+        actor.pos += bestNormal * (bestDepth * rootPush);
 
         if (bestNormal.y > 0.45f) {
             result.grounded = true;
@@ -447,24 +501,18 @@ void ResolveActorBodyCollisions(World& world) {
                     if (partA == BODY_ARM) {
                         AddArmImpulse(a.pose, sideA, armA, -impulseMag);
                     } else if (partA == BODY_LEG) {
-                        if (a.onGround == 0) {
-                            Vec2& fv = (sideA == 0) ? a.pose.footVelL : a.pose.footVelR;
-                            fv -= bestNormal * (impulseMag * 0.5f);
-                        } else {
-                            Vec2& foot = (sideA == 0) ? a.pose.footL : a.pose.footR;
-                            foot -= bestNormal * (half * 0.5f);
-                        }
+                        Vec2& fv = (sideA == 0) ? a.pose.footVelL : a.pose.footVelR;
+                        fv -= bestNormal * (impulseMag * (0.5f + 0.5f * alongA));
+                        Vec2& foot = (sideA == 0) ? a.pose.footL : a.pose.footR;
+                        foot -= bestNormal * (half * 0.35f);
                     }
                     if (partB == BODY_ARM) {
                         AddArmImpulse(b.pose, sideB, armB, impulseMag);
                     } else if (partB == BODY_LEG) {
-                        if (b.onGround == 0) {
-                            Vec2& fv = (sideB == 0) ? b.pose.footVelL : b.pose.footVelR;
-                            fv += bestNormal * (impulseMag * 0.5f);
-                        } else {
-                            Vec2& foot = (sideB == 0) ? b.pose.footL : b.pose.footR;
-                            foot += bestNormal * (half * 0.5f);
-                        }
+                        Vec2& fv = (sideB == 0) ? b.pose.footVelL : b.pose.footVelR;
+                        fv += bestNormal * (impulseMag * (0.5f + 0.5f * alongB));
+                        Vec2& foot = (sideB == 0) ? b.pose.footL : b.pose.footR;
+                        foot += bestNormal * (half * 0.35f);
                     }
                 }
             }
@@ -563,14 +611,11 @@ bool ResolveActorVsCircleEntity(World& world, int actorIndex, Vec2& entityPos, f
         if (bestPart == BODY_ARM) {
             AddArmImpulse(actor.pose, bestSide, armInfo, -impulseMag);
         } else if (bestPart == BODY_LEG) {
-            // 腿部被动态实体撞击：空中脚得到冲量，落地脚被推开。
-            if (actor.onGround == 0) {
-                Vec2& footVel = (bestSide == 0) ? actor.pose.footVelL : actor.pose.footVelR;
-                footVel += impulseOnActor * 0.5f;
-            } else {
-                Vec2& foot = (bestSide == 0) ? actor.pose.footL : actor.pose.footR;
-                foot += bestNormal * (-bestDepth * 0.5f);
-            }
+            // 腿部被动态实体撞击：脚获得冲量（落地脚会滑步/压弯，空中脚会甩动）。
+            Vec2& footVel = (bestSide == 0) ? actor.pose.footVelL : actor.pose.footVelR;
+            footVel += impulseOnActor * (0.5f + 0.5f * bestAlong);
+            Vec2& foot = (bestSide == 0) ? actor.pose.footL : actor.pose.footR;
+            foot += bestNormal * (-bestDepth * 0.35f);
         }
         if (finiteMass) {
             entityVel += bestNormal * (impulseMag * invEntityMass);

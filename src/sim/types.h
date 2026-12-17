@@ -96,11 +96,11 @@ struct Tuning {
     float airFootSpringDamping = 14.0f; // 空中自然腿型的脚部阻尼
 
     // 手臂物理（D5）：上臂 + 小臂双摆；放松时收敛到上臂张开、小臂竖直。
-    float armAimStiffness = 300000.0f; // WASD 指向弹簧刚度（力矩/弧度）
-    float armDamping = 16000.0f;       // WASD 指向时的阻尼（随 hold 生效，较高抑制抖动）
-    float armIdleDamping = 1800.0f;    // 平时自然摆动阻尼（较高，保证基础姿态稳定、不乱摆）
+    float armAimStiffness = 300000.0f; // WASD 指向弹簧刚度（力矩/弧度，高刚度保持接近伸直）
+    float armDamping = 4000.0f;        // WASD 指向时的阻尼（随 hold 生效，受击后能回弹收敛）
+    float armIdleDamping = 900.0f;     // 平时自然摆动阻尼（外部冲量后可见摆动并逐渐收敛）
     float armMass = 1.0f;              // 整条手臂质量（上臂/小臂各一半，无武器前端附加质量）
-    float armRestStiffness = 22000.0f; // 基础姿态弹簧刚度（含等效重力补偿，叠加双摆物理）
+    float armRestStiffness = 18000.0f; // 基础姿态弹簧刚度（含等效重力补偿，叠加双摆物理与外力）
     float armAimReach = 0.997f;        // 单手武器指向时手距肩部的比例（*armLen，接近伸直）
     float armOffhandBend = 1.15f;      // 单手武器指向时另一只小臂向上抬起的弯曲角（弧度）
     float twoHandReach = 0.72f;        // 双手武器：握点中心沿指向距肩部的比例（*armLen）
