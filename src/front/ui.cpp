@@ -95,6 +95,16 @@ void DrawUi(const World& world, Tuning& liveTune, const WeaponDB& weapons, const
     ImGui::DragFloat("Arm length", &liveTune.armLen, 0.2f, 6.0f, 40.0f, "%.1f");
     ImGui::DragFloat("Head radius", &liveTune.headRadius, 0.1f, 2.0f, 12.0f, "%.1f");
 
+    ImGui::Separator();
+    ImGui::TextUnformatted("Procedural walk / air legs (D4)");
+    ImGui::DragFloat("Walk step threshold", &liveTune.walkStepThreshold, 0.2f, 1.0f, 40.0f, "%.1f");
+    ImGui::DragFloat("Idle step threshold", &liveTune.idleStepThreshold, 0.1f, 0.2f, 10.0f, "%.1f");
+    ImGui::SliderInt("Step duration ticks", &liveTune.stepDurationTicks, 2, 30);
+    ImGui::DragFloat("Step lift", &liveTune.stepLift, 0.2f, 0.0f, 30.0f, "%.1f");
+    ImGui::SliderFloat("Walk hip height ratio", &liveTune.walkHipHeightRatio, 0.3f, 0.95f, "%.2f");
+    ImGui::DragFloat("Air foot spring k", &liveTune.airFootSpringK, 5.0f, 0.0f, 1500.0f, "%.0f");
+    ImGui::DragFloat("Air foot damping", &liveTune.airFootSpringDamping, 0.5f, 0.0f, 120.0f, "%.0f");
+
     ImGui::PopItemWidth();
     if (ImGui::Button("Save tuning")) {
         actions.saveTuning = true;

@@ -14,8 +14,14 @@ namespace {
 constexpr float kBodyThickness = 4.2f;
 constexpr float kArmThickness = 3.4f;
 
+// Rounded-cap segment: the end caps blend into the line (no visible joint dots).
 void DrawBone(const Camera& cam, Vec2 a, Vec2 b, float thickness, Color color) {
-    DrawLineEx(cam.ToScreen(a), cam.ToScreen(b), thickness, color);
+    const Vector2 sa = cam.ToScreen(a);
+    const Vector2 sb = cam.ToScreen(b);
+    DrawLineEx(sa, sb, thickness, color);
+    const float r = thickness * 0.5f;
+    DrawCircleV(sa, r, color);
+    DrawCircleV(sb, r, color);
 }
 
 // Reserved headgear hook: add new cases here without touching the simulation.
@@ -82,7 +88,7 @@ void DrawStickman(const World& world, const Actor& actor, int actorIndex, float 
     const float facing = (actor.facing >= 0) ? 1.0f : -1.0f;
 
     StickSkeleton skel{};
-    SolveStickSkeleton(hip, footL, footR, lean, t, skel);
+    SolveStickSkeleton(hip, footL, footR, lean, pose.kneeMode, t, skel);
 
     const float bodyW = std::max(2.0f, kBodyThickness * cam.zoom);
     const float armW = std::max(1.6f, kArmThickness * cam.zoom);

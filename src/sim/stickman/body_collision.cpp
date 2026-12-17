@@ -89,7 +89,7 @@ void BuildStickBody(const World& world, const Actor& actor, Vec2 offset, StickBo
     const Vec2 footR = pose.footR + offset;
 
     StickSkeleton skel{};
-    SolveStickSkeleton(hip, footL, footR, pose.torsoLean, t, skel);
+    SolveStickSkeleton(hip, footL, footR, pose.torsoLean, pose.kneeMode, t, skel);
 
     const float headR = std::max(1.5f, t.headRadius);
     const float torsoR = std::max(1.5f, t.torsoLen * 0.17f);

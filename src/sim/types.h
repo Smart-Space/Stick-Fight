@@ -71,18 +71,29 @@ struct Tuning {
     int coyoteTicks = 6;
     int jumpBufferTicks = 8;
 
-    // Stickman pose (D3-D5): leg IK + hip spring.
-    float legLen = 31.0f;
-    float hipHeightRatio = 0.78f;
-    float hipSpringK = 900.0f;
-    float hipSpringDamping = 34.0f;
-    float landSquashImpulse = 0.35f;
-    float torsoLen = 22.0f;
-    float torsoLeanGain = 0.00045f;
-    float maxTorsoLean = 0.28f;
-    float footSpread = 12.84f;
-    float armLen = 23.0f;
-    float headRadius = 6.0f;
+    // 火柴人姿态（D3-D5）：腿部 IK + 髋部弹簧。
+    float legLen = 31.0f;             // 整条腿长度（大腿 + 小腿）
+    float hipHeightRatio = 0.78f;     // 静止时髋部高度 = legLen * 该比例（越小蹲得越深）
+    float hipSpringK = 700.0f;        // 髋部弹簧刚度（落地压缩/回弹）
+    float hipSpringDamping = 14.0f;   // 髋部弹簧阻尼（越大回弹越少）
+    float landSquashImpulse = 1.05f;  // 落地冲击速度转成向下冲量的比例
+    float torsoLen = 22.0f;           // 躯干长度（髋部到颈部）
+    float torsoLeanGain = 0.00045f;   // 水平速度 -> 躯干前倾角增益
+    float maxTorsoLean = 0.28f;       // 躯干最大前倾角（弧度）
+    float footSpread = 12.84f;        // 静止时双脚相对身体中心的半间距
+    float armLen = 23.0f;             // 手臂总长度（上臂 + 小臂）
+    float headRadius = 6.0f;          // 头部圆半径（渲染与头部碰撞共用）
+
+    // 程序化行走（D4）：落地脚锁世界坐标 + 抛物线迈步。
+    float walkStepThreshold = 9.0f;   // 移动时脚落后多少距离触发迈步
+    float idleStepThreshold = 1.5f;   // 停下后脚偏离站姿多少距离触发归位迈步
+    int stepDurationTicks = 12;       // 单次迈步时长（帧）；高速时会自动缩短以防腿拉脱
+    float stepLift = 9.0f;            // 迈步时的最大抬脚高度
+    float walkHipHeightRatio = 0.72f; // 行走时髋部高度比例（略下蹲以增大步幅、放慢步频）
+
+    // 空中腿部（D4）：弹簧阻尼模拟；按 S 才收腿。
+    float airFootSpringK = 90.0f;       // 空中自然腿型的脚部弹簧刚度
+    float airFootSpringDamping = 14.0f; // 空中自然腿型的脚部阻尼
 };
 static_assert(std::is_trivially_copyable_v<Tuning>, "Tuning must be POD-like");
 

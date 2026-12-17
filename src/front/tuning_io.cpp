@@ -39,6 +39,13 @@ bool ApplyTuningJson(const Json& j, Tuning& t) {
     t.footSpread = j.value("footSpread", t.footSpread);
     t.armLen = j.value("armLen", t.armLen);
     t.headRadius = j.value("headRadius", t.headRadius);
+    t.walkStepThreshold = j.value("walkStepThreshold", t.walkStepThreshold);
+    t.idleStepThreshold = j.value("idleStepThreshold", t.idleStepThreshold);
+    t.stepDurationTicks = j.value("stepDurationTicks", t.stepDurationTicks);
+    t.stepLift = j.value("stepLift", t.stepLift);
+    t.walkHipHeightRatio = j.value("walkHipHeightRatio", t.walkHipHeightRatio);
+    t.airFootSpringK = j.value("airFootSpringK", t.airFootSpringK);
+    t.airFootSpringDamping = j.value("airFootSpringDamping", t.airFootSpringDamping);
     return true;
 }
 
@@ -108,6 +115,13 @@ bool SaveTuningFile(const Tuning& tuning, const std::string& path, std::string* 
         j["footSpread"] = tuning.footSpread;
         j["armLen"] = tuning.armLen;
         j["headRadius"] = tuning.headRadius;
+        j["walkStepThreshold"] = tuning.walkStepThreshold;
+        j["idleStepThreshold"] = tuning.idleStepThreshold;
+        j["stepDurationTicks"] = tuning.stepDurationTicks;
+        j["stepLift"] = tuning.stepLift;
+        j["walkHipHeightRatio"] = tuning.walkHipHeightRatio;
+        j["airFootSpringK"] = tuning.airFootSpringK;
+        j["airFootSpringDamping"] = tuning.airFootSpringDamping;
 
         std::ofstream file(path, std::ios::trunc);
         if (!file) {
