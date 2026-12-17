@@ -108,6 +108,8 @@ void DrawUi(World& world, Tuning& liveTune, WeaponDB& weapons, const AbilityDB& 
     ImGui::Separator();
     ImGui::TextUnformatted("Arm pendulum (D5)");
     ImGui::DragFloat("Arm aim stiffness", &liveTune.armAimStiffness, 1000.0f, 0.0f, 600000.0f, "%.0f");
+    ImGui::DragFloat("Arm aim tremor (rad)", &liveTune.armAimTremor, 0.005f, 0.0f, 0.5f, "%.3f");
+    ImGui::DragFloat("Arm aim tremor Hz", &liveTune.armAimTremorHz, 0.5f, 1.0f, 20.0f, "%.1f");
     ImGui::DragFloat("Arm aim damping", &liveTune.armDamping, 100.0f, 0.0f, 60000.0f, "%.0f");
     ImGui::DragFloat("Arm idle damping", &liveTune.armIdleDamping, 10.0f, 0.0f, 5000.0f, "%.0f");
     ImGui::DragFloat("Arm mass", &liveTune.armMass, 0.05f, 0.05f, 5.0f, "%.2f");
@@ -195,8 +197,9 @@ void DrawUi(World& world, Tuning& liveTune, WeaponDB& weapons, const AbilityDB& 
                     a.pose.hipVel.y);
         ImGui::Text("feet  L(%.1f, %.1f)  R(%.1f, %.1f)  lean %.2f", a.pose.footL.x, a.pose.footL.y,
                     a.pose.footR.x, a.pose.footR.y, a.pose.torsoLean);
-        ImGui::Text("arm   upper %.2f/%.2f  fore %.2f/%.2f  hold %.2f", a.pose.armUpperAngle[0],
-                    a.pose.armUpperAngle[1], a.pose.armForeAngle[0], a.pose.armForeAngle[1], a.pose.armHold);
+        ImGui::Text("arm   upper %.2f/%.2f  fore %.2f/%.2f  hold %.2f  tremor %.3f",
+                    a.pose.armUpperAngle[0], a.pose.armUpperAngle[1], a.pose.armForeAngle[0],
+                    a.pose.armForeAngle[1], a.pose.armHold, a.pose.aimTremor);
         ImGui::Text("weapon grip (%.1f, %.1f)  angle %.2f  vel %.2f", a.weaponPose.grip.x,
                     a.weaponPose.grip.y, a.weaponPose.angle, a.weaponPose.angularVel);
         ImGui::Text("torso lean %.2f rad  vel %.2f", a.pose.torsoLean, a.pose.torsoLeanVel);

@@ -28,6 +28,8 @@ namespace {
 constexpr double DT_D = 1.0 / static_cast<double>(TICK_RATE);
 constexpr uint32_t kDefaultSeed = 1337u;
 
+namespace fs = std::filesystem;
+
 std::string EnsureTrailingSlash(std::string s) {
     if (!s.empty() && s.back() != '/' && s.back() != '\\') {
         s.push_back('/');
@@ -35,21 +37,75 @@ std::string EnsureTrailingSlash(std::string s) {
     return s;
 }
 
-// Prefer the current working directory (repo root), then the executable
-// directory (copied assets/config next to the exe by CMake).
-std::string ResolveRoot() {
-    namespace fs = std::filesystem;
+auto IsDir = [](const fs::path& p) {
     std::error_code ec;
+    return fs::is_directory(p, ec) && !ec;
+};
 
-    if (fs::is_directory("assets/data/weapons", ec) && !ec) {
+#if defined(SF_DEBUG_UI) && SF_DEBUG_UI
+std::string Utf8FromPath(const fs::path& p) {
+    const std::u8string u8 = p.u8string();
+    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+}
+
+fs::path PathFromUtf8(const std::string& s) {
+    const std::u8string u8(reinterpret_cast<const char8_t*>(s.data()), s.size());
+    return fs::path(u8);
+}
+
+auto PathExists = [](const fs::path& p) {
+    std::error_code ec;
+    return fs::exists(p, ec) && !ec;
+};
+
+// 从起点向上找真正的项目根目录（带 .git，且有 config/ 与 assets/）。
+// 仅 Debug 构建使用：调参面板保存时必须写回项目内的配置文件，
+// 而不是 exe 旁由 CMake 复制的副本。
+fs::path FindProjectRoot(const fs::path& start) {
+    fs::path cur = start;
+    for (int i = 0; i < 12; ++i) {
+        if (PathExists(cur / ".git") && IsDir(cur / "assets/data/weapons") &&
+            PathExists(cur / "config/default/tuning.json")) {
+            return cur;
+        }
+        if (!cur.has_parent_path()) {
+            break;
+        }
+        const fs::path parent = cur.parent_path();
+        if (parent == cur) {
+            break;
+        }
+        cur = parent;
+    }
+    return {};
+}
+#endif
+
+// Debug：优先定位源码仓库根目录，让 F1 面板保存写回项目文件；
+// Release：始终以文件所在目录为准（当前工作目录优先，其次 exe 旁的副本）。
+std::string ResolveRoot() {
+#if defined(SF_DEBUG_UI) && SF_DEBUG_UI
+    std::error_code ec;
+    const fs::path fromCwd = FindProjectRoot(fs::current_path(ec));
+    if (!fromCwd.empty()) {
+        return Utf8FromPath(fromCwd) + "/";
+    }
+    const char* debugAppDir = GetApplicationDirectory();
+    if (debugAppDir != nullptr) {
+        const fs::path fromExe = FindProjectRoot(PathFromUtf8(debugAppDir));
+        if (!fromExe.empty()) {
+            return Utf8FromPath(fromExe) + "/";
+        }
+    }
+#endif
+
+    if (IsDir("assets/data/weapons")) {
         return "";
     }
-
     const char* appDir = GetApplicationDirectory();
     if (appDir != nullptr) {
         std::string dir = EnsureTrailingSlash(appDir);
-        ec.clear();
-        if (fs::is_directory(dir + "assets/data/weapons", ec) && !ec) {
+        if (IsDir(dir + "assets/data/weapons")) {
             return dir;
         }
     }
@@ -204,7 +260,7 @@ int RunApp() {
                 }
             }
             if (tuneOk && weaponsOk) {
-                statusMessage = "Saved tuning -> config/default/tuning.json ; all weapon files";
+                statusMessage = "Saved tuning -> " + root + "config/default/tuning.json ; all weapon files";
             } else if (!tuneOk) {
                 statusMessage = "Failed to save tuning: " + tuneErr;
             } else {

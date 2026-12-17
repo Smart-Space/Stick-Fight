@@ -212,6 +212,36 @@ void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p) {
         }
     }
 
+    // 指向时持武器手的持续颤抖：
+    // - 自激项 sin(phase) 以振荡器固有频率驱动，静止站立时也持续抖动（可控且明显）；
+    // - 肩部加速度、髋部速度与躯干角速度作为身体物理激励，跑动/落地/受击时抖动更大；
+    // - 结果作为角度偏移叠加到持武器手的目标角，再交给原有双摆弹簧积分，
+    //   因此跟随手部角度的武器也会一起抖。相位按固定 tick 累加，保持模拟确定性。
+    const float tremorAmp = std::max(0.0f, t.armAimTremor);
+    if (tremorAmp > 0.0f && p.armHold > 0.0f) {
+        const int hand = (actor.weaponHand != 0) ? 1 : 0;
+        const float hz = Clamp(t.armAimTremorHz, 1.0f, 20.0f);
+        const float omega = 2.0f * kPi * hz;
+        p.aimTremorPhase = WrapAngle(p.aimTremorPhase + omega * DT);
+
+        // 身体物理激励量（肩部加速度已在上面按限幅算出）。
+        const float bodyDrive = shoulderAccel.x * 0.0006f + p.hipVel.x * 0.0015f + p.torsoLeanVel * 0.05f;
+        const float drive = omega * omega * (0.7f * tremorAmp * std::sin(p.aimTremorPhase) + bodyDrive * 0.02f);
+        // ζ = 0.5 的轻阻尼振荡器：共振稳态幅度约等于 tremorAmp。
+        const float acc = drive - omega * omega * p.aimTremor - omega * p.aimTremorVel;
+        p.aimTremorVel += acc * DT;
+        p.aimTremor += p.aimTremorVel * DT;
+        const float limit = 2.0f * tremorAmp;
+        p.aimTremor = Clamp(p.aimTremor, -limit, limit);
+
+        const float w = Clamp(p.armHold, 0.0f, 1.0f);
+        targetUpper[hand] = WrapAngle(targetUpper[hand] + 0.5f * w * p.aimTremor);
+        targetFore[hand] = WrapAngle(targetFore[hand] + w * p.aimTremor);
+    } else {
+        p.aimTremor = 0.0f;
+        p.aimTremorVel = 0.0f;
+    }
+
     const int kSubSteps = 16;
     const float subDt = DT / static_cast<float>(kSubSteps);
     const float mA = m1 + m2;
@@ -582,6 +612,9 @@ void InitStickPose(const World& world, Actor& actor) {
     p.armOffhandHold = 0.0f;
     p.armAimAngle = -kPi * 0.5f;
     p.lastActorVel = {};
+    p.aimTremor = 0.0f;
+    p.aimTremorVel = 0.0f;
+    p.aimTremorPhase = 0.0f;
 }
 
 void HoldStickPose(Actor& actor) {

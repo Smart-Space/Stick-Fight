@@ -54,7 +54,8 @@ int WeaponHandIndex(const Actor& actor) {
 float WeaponTargetAngle(const Actor& actor) {
     const StickPose& p = actor.pose;
     if (actor.weaponGrip == WEAPON_GRIP_TWO_HAND && p.armHold > 0.0f) {
-        return p.armAimAngle;
+        // 双手武器对齐双手中线；叠加持手颤抖，让武器本体也跟着抖。
+        return WrapAngle(p.armAimAngle + p.armHold * p.aimTremor);
     }
     return p.armForeAngle[WeaponHandIndex(actor)];
 }

@@ -47,6 +47,8 @@ bool ApplyTuningJson(const Json& j, Tuning& t) {
     t.airFootSpringK = j.value("airFootSpringK", t.airFootSpringK);
     t.airFootSpringDamping = j.value("airFootSpringDamping", t.airFootSpringDamping);
     t.armAimStiffness = j.value("armAimStiffness", t.armAimStiffness);
+    t.armAimTremor = j.value("armAimTremor", t.armAimTremor);
+    t.armAimTremorHz = j.value("armAimTremorHz", t.armAimTremorHz);
     t.armDamping = j.value("armDamping", t.armDamping);
     t.armIdleDamping = j.value("armIdleDamping", t.armIdleDamping);
     t.armMass = j.value("armMass", t.armMass);
@@ -130,6 +132,8 @@ bool SaveTuningFile(const Tuning& tuning, const std::string& path, std::string* 
         j["airFootSpringK"] = tuning.airFootSpringK;
         j["airFootSpringDamping"] = tuning.airFootSpringDamping;
         j["armAimStiffness"] = tuning.armAimStiffness;
+        j["armAimTremor"] = tuning.armAimTremor;
+        j["armAimTremorHz"] = tuning.armAimTremorHz;
         j["armDamping"] = tuning.armDamping;
         j["armIdleDamping"] = tuning.armIdleDamping;
         j["armMass"] = tuning.armMass;

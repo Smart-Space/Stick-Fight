@@ -62,14 +62,14 @@ static_assert(sizeof(InputCmd) == 1, "InputCmd must stay a single byte");
 // Tunable movement parameters. Kept in the World so snapshots include them;
 // edited live by the debug ImGui panel.
 struct Tuning {
-    float moveSpeed = 200.0f;
+    float moveSpeed = 150.0f;
     float groundAccel = 2600.0f;
     float airAccel = 1600.0f;
     float groundFriction = 2800.0f;
-    float gravity = 1500.0f;
-    float jumpVel = 560.0f;
+    float gravity = 1200.0f;
+    float jumpVel = 505.0f;
     float jumpHoldGravityMul = 0.45f;
-    float maxFallSpeed = 900.0f;
+    float maxFallSpeed = 700.0f;
     int coyoteTicks = 6;
     int jumpBufferTicks = 8;
 
@@ -98,8 +98,8 @@ struct Tuning {
     float airFootSpringDamping = 14.0f; // 空中自然腿型的脚部阻尼
 
     // 手臂物理（D5）：上臂 + 小臂双摆；放松时收敛到上臂张开、小臂竖直。
-    float armAimStiffness = 300000.0f; // WASD 指向弹簧刚度（力矩/弧度，高刚度保持接近伸直）
-    float armDamping = 4000.0f;        // WASD 指向时的阻尼（随 hold 生效，受击后能回弹收敛）
+    float armAimStiffness = 150000.0f; // WASD 指向弹簧刚度（力矩/弧度，高刚度保持接近伸直）
+    float armDamping = 10000.0f;       // WASD 指向时的阻尼（随 hold 生效，受击后能回弹收敛）
     float armIdleDamping = 900.0f;     // 平时自然摆动阻尼（外部冲量后可见摆动并逐渐收敛）
     float armMass = 1.0f;              // 整条手臂质量（上臂/小臂各一半，无武器前端附加质量）
     float armRestStiffness = 18000.0f; // 基础姿态弹簧刚度（含等效重力补偿，叠加双摆物理与外力）
@@ -108,6 +108,12 @@ struct Tuning {
     float twoHandReach = 0.72f;        // 双手武器：握点中心沿指向距肩部的比例（*armLen）
     float twoHandSpan = 0.32f;         // 双手武器：两手沿指向的间距比例（*armLen），手连线平行指向
     float limbRestitution = 0.35f;     // 四肢撞击平台/实体时的动量冲量恢复系数（0..1）
+
+    // 指向时持武器手的持续颤抖：一个轻阻尼振荡器叠加到瞄准目标角。
+    // 自激项让静止站立时也持续抖动；肩部加速度、髋部/躯干速度作为身体物理激励，
+    // 跑动、落地和受击时抖动会更明显。0 = 关闭。
+    float armAimTremor = 0.2f;   // 振荡幅度（弧度，目标角偏移）
+    float armAimTremorHz = 3.0f;  // 振荡频率（Hz）
 
     // 躯干物理（D5）：躯干弹簧 + 碰撞冲量（动量守恒分配）。
     float torsoMassRatio = 0.35f;       // 躯干占角色总质量比例（其余为腿部/根节点）

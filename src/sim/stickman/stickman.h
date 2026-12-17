@@ -57,6 +57,11 @@ struct StickPose {
     float armOffhandHold = 0.0f;      // 0..1，仅水平指向(A/D)时非持武器手臂进入对称抬臂姿态
     float armAimAngle = -kPi * 0.5f;  // 最后一次 WASD 指向角度
     Vec2 lastActorVel{};
+
+    // 指向时持武器手的持续颤抖：轻阻尼振荡器（自激 + 身体物理激励），全部为 POD。
+    float aimTremor = 0.0f;       // 当前振荡角（弧度），叠加到持武器手的目标角
+    float aimTremorVel = 0.0f;    // 振荡角速度
+    float aimTremorPhase = 0.0f;  // 自激相位，按固定 tick 累加保证确定性
 };
 static_assert(std::is_trivially_copyable_v<StickPose>, "StickPose must stay trivially copyable");
 
