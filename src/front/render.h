@@ -14,7 +14,7 @@ struct HudInfo {
 };
 
 // World-space drawing only (no ImGui, no simulation state mutation).
-void DrawWorld(const World& world, float alpha, const Camera& cam, bool debugDraw);
+void DrawWorld(const World& world, float alpha, const Camera& cam);
 
 // Lightweight raylib HUD (always visible, independent from the ImGui toggle).
 // All sizes are authored in logical pixels and multiplied by uiScale (host DPI).

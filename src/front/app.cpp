@@ -253,11 +253,7 @@ int RunApp() {
 
         BeginDrawing();
         ClearBackground(Color{236, 244, 252, 255}); // 明亮的浅蓝背景
-#if defined(SF_DEBUG_UI) && SF_DEBUG_UI
-        front::DrawWorld(world, alpha, cam, uiState.showDebug);
-#else
-        front::DrawWorld(world, alpha, cam, false);
-#endif
+        front::DrawWorld(world, alpha, cam);
         front::DrawHud(hud, cam, uiScale);
 #if defined(SF_DEBUG_UI) && SF_DEBUG_UI
         if (uiState.showDebug) {

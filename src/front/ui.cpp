@@ -81,6 +81,20 @@ void DrawUi(const World& world, Tuning& liveTune, const WeaponDB& weapons, const
     ImGui::SliderInt("Coyote ticks", &liveTune.coyoteTicks, 0, 12);
     ImGui::SliderInt("Jump buffer ticks", &liveTune.jumpBufferTicks, 0, 16);
 
+    ImGui::Separator();
+    ImGui::TextUnformatted("Stickman pose (D3)");
+    ImGui::DragFloat("Leg length", &liveTune.legLen, 0.2f, 10.0f, 60.0f, "%.1f");
+    ImGui::SliderFloat("Hip height ratio", &liveTune.hipHeightRatio, 0.3f, 0.95f, "%.2f");
+    ImGui::DragFloat("Hip spring k", &liveTune.hipSpringK, 10.0f, 0.0f, 4000.0f, "%.0f");
+    ImGui::DragFloat("Hip spring damping", &liveTune.hipSpringDamping, 1.0f, 0.0f, 200.0f, "%.0f");
+    ImGui::DragFloat("Land squash impulse", &liveTune.landSquashImpulse, 0.01f, 0.0f, 1.5f, "%.2f");
+    ImGui::DragFloat("Torso length", &liveTune.torsoLen, 0.2f, 6.0f, 40.0f, "%.1f");
+    ImGui::DragFloat("Torso lean gain", &liveTune.torsoLeanGain, 0.00002f, 0.0f, 0.004f, "%.5f");
+    ImGui::SliderFloat("Max torso lean", &liveTune.maxTorsoLean, 0.0f, 1.0f, "%.2f");
+    ImGui::DragFloat("Foot spread", &liveTune.footSpread, 0.1f, 0.0f, 24.0f, "%.1f");
+    ImGui::DragFloat("Arm length", &liveTune.armLen, 0.2f, 6.0f, 40.0f, "%.1f");
+    ImGui::DragFloat("Head radius", &liveTune.headRadius, 0.1f, 2.0f, 12.0f, "%.1f");
+
     ImGui::PopItemWidth();
     if (ImGui::Button("Save tuning")) {
         actions.saveTuning = true;
@@ -100,6 +114,10 @@ void DrawUi(const World& world, Tuning& liveTune, const WeaponDB& weapons, const
                     static_cast<int>(a.facing), a.jumpCharge, JUMP_CHARGE_TICKS);
         ImGui::Text("coyote %d  jumpBuf %d  dashCd %d", a.coyoteTicks, a.jumpBufferTicks, a.dashCooldown);
         ImGui::Text("buttons 0x%02X", static_cast<unsigned>(a.prevButtons));
+        ImGui::Text("hip   %.1f, %.1f  vel %.1f, %.1f", a.pose.hip.x, a.pose.hip.y, a.pose.hipVel.x,
+                    a.pose.hipVel.y);
+        ImGui::Text("feet  L(%.1f, %.1f)  R(%.1f, %.1f)  lean %.2f", a.pose.footL.x, a.pose.footL.y,
+                    a.pose.footR.x, a.pose.footR.y, a.pose.torsoLean);
         ImGui::Text("freezeTicks %d", world.freezeTicks);
     }
 

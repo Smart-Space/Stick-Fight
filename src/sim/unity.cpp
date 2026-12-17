@@ -4,6 +4,8 @@
 #include "map.cpp"
 #include "world.cpp"
 #include "pose.cpp"
+#include "stickman/stickman.cpp"
+#include "stickman/body_collision.cpp"
 #include "ragdoll.cpp"
 #include "combat.cpp"
 #include "weapons.cpp"

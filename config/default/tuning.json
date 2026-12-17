@@ -8,5 +8,16 @@
   "jumpHoldGravityMul": 0.45,
   "maxFallSpeed": 900.0,
   "coyoteTicks": 6,
-  "jumpBufferTicks": 8
+  "jumpBufferTicks": 8,
+  "legLen": 31.0,
+  "hipHeightRatio": 0.85,
+  "hipSpringK": 900.0,
+  "hipSpringDamping": 34.0,
+  "landSquashImpulse": 0.35,
+  "torsoLen": 22.0,
+  "torsoLeanGain": 0.00045,
+  "maxTorsoLean": 0.28,
+  "footSpread": 12.84,
+  "armLen": 24.0,
+  "headRadius": 8.0
 }

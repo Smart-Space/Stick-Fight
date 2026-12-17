@@ -1,9 +1,10 @@
-﻿#pragma once
+#pragma once
 
 #include <cstdint>
 #include <type_traits>
 
 #include "sim/math.h"
+#include "sim/stickman/stickman.h"
 
 namespace sf {
 
@@ -25,9 +26,11 @@ constexpr int MAP_W = 40;
 constexpr int MAP_H = 22;
 constexpr int TILE_SIZE = 32;
 
-// Actor collision box (world units, sim Y axis points up).
-constexpr float ACTOR_HALF_W = 12.0f;
-constexpr float ACTOR_HALF_H = 24.0f;
+// Actor root reference extent (world units, sim Y axis points up).
+// ACTOR_HALF_H is the distance from actor.pos down to the feet; body collisions
+// themselves use head/torso/limb body nodes instead of this box.
+constexpr float ACTOR_HALF_W = 15.0f;
+constexpr float ACTOR_HALF_H = 29.0f;
 
 enum TileType : uint8_t {
     TILE_EMPTY = 0,
@@ -67,6 +70,19 @@ struct Tuning {
     float maxFallSpeed = 900.0f;
     int coyoteTicks = 6;
     int jumpBufferTicks = 8;
+
+    // Stickman pose (D3-D5): leg IK + hip spring.
+    float legLen = 31.0f;
+    float hipHeightRatio = 0.78f;
+    float hipSpringK = 900.0f;
+    float hipSpringDamping = 34.0f;
+    float landSquashImpulse = 0.35f;
+    float torsoLen = 22.0f;
+    float torsoLeanGain = 0.00045f;
+    float maxTorsoLean = 0.28f;
+    float footSpread = 12.84f;
+    float armLen = 23.0f;
+    float headRadius = 6.0f;
 };
 static_assert(std::is_trivially_copyable_v<Tuning>, "Tuning must be POD-like");
 
@@ -99,7 +115,13 @@ struct Actor {
     int hp = 100;
     int maxHp = 100;
 
-    // Pose state (unused until D3-D5).
+    // Stickman pose state (hip spring + legs, see sim/stickman/).
+    StickPose pose{};
+
+    // 本帧落地时的竖直速度（由 controller 记录，pose 消费后清零）。
+    float landingImpact = 0.0f;
+
+    // Arm pendulum state (D5).
     float armAngle = -kPi * 0.5f; // sim Y up: -kPi/2 points straight down
     float armAngVel = 0.0f;
 };

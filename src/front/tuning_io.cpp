@@ -28,6 +28,17 @@ bool ApplyTuningJson(const Json& j, Tuning& t) {
     t.maxFallSpeed = j.value("maxFallSpeed", t.maxFallSpeed);
     t.coyoteTicks = j.value("coyoteTicks", t.coyoteTicks);
     t.jumpBufferTicks = j.value("jumpBufferTicks", t.jumpBufferTicks);
+    t.legLen = j.value("legLen", t.legLen);
+    t.hipHeightRatio = j.value("hipHeightRatio", t.hipHeightRatio);
+    t.hipSpringK = j.value("hipSpringK", t.hipSpringK);
+    t.hipSpringDamping = j.value("hipSpringDamping", t.hipSpringDamping);
+    t.landSquashImpulse = j.value("landSquashImpulse", t.landSquashImpulse);
+    t.torsoLen = j.value("torsoLen", t.torsoLen);
+    t.torsoLeanGain = j.value("torsoLeanGain", t.torsoLeanGain);
+    t.maxTorsoLean = j.value("maxTorsoLean", t.maxTorsoLean);
+    t.footSpread = j.value("footSpread", t.footSpread);
+    t.armLen = j.value("armLen", t.armLen);
+    t.headRadius = j.value("headRadius", t.headRadius);
     return true;
 }
 
@@ -86,6 +97,17 @@ bool SaveTuningFile(const Tuning& tuning, const std::string& path, std::string* 
         j["maxFallSpeed"] = tuning.maxFallSpeed;
         j["coyoteTicks"] = tuning.coyoteTicks;
         j["jumpBufferTicks"] = tuning.jumpBufferTicks;
+        j["legLen"] = tuning.legLen;
+        j["hipHeightRatio"] = tuning.hipHeightRatio;
+        j["hipSpringK"] = tuning.hipSpringK;
+        j["hipSpringDamping"] = tuning.hipSpringDamping;
+        j["landSquashImpulse"] = tuning.landSquashImpulse;
+        j["torsoLen"] = tuning.torsoLen;
+        j["torsoLeanGain"] = tuning.torsoLeanGain;
+        j["maxTorsoLean"] = tuning.maxTorsoLean;
+        j["footSpread"] = tuning.footSpread;
+        j["armLen"] = tuning.armLen;
+        j["headRadius"] = tuning.headRadius;
 
         std::ofstream file(path, std::ios::trunc);
         if (!file) {

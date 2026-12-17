@@ -1,4 +1,4 @@
-﻿#include "sim/sim.h"
+#include "sim/sim.h"
 #include "sim/world.h"
 
 namespace sf {
@@ -29,6 +29,7 @@ void WorldInit(World& world, uint32_t seed, const Tuning& tune, const char* asci
         a.prevPos = a.pos;
         a.facing = 1;
         a.armAngle = -kPi * 0.5f;
+        InitStickPose(world, a);
     }
 }
 
@@ -39,6 +40,7 @@ void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
         for (Actor& a : world.actors) {
             if (a.active != 0) {
                 a.prevPos = a.pos;
+                HoldStickPose(a);
             }
         }
         ++world.tick;
@@ -55,6 +57,9 @@ void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
     }
 
     ResolveActorCollisions(world);
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        StepStickPose(world, i);
+    }
     StepCombat(world);
     ++world.tick;
 }

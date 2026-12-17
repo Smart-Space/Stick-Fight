@@ -5,6 +5,7 @@
 #include <raylib.h>
 
 #include "front/render.h"
+#include "front/stickman/stickman_render.h"
 #include "sim/math.h"
 #include "sim/types.h"
 
@@ -22,26 +23,12 @@ constexpr Color kBackdrop{228, 239, 250, 255};
 constexpr Color kBorder{150, 190, 230, 255};
 constexpr Color kSolidTile{144, 182, 228, 255};
 constexpr Color kPlatformTile{92, 201, 176, 255};
-constexpr Color kEye{28, 36, 48, 255};
 constexpr Color kTextPrimary{36, 48, 68, 255};
 constexpr Color kTextSecondary{90, 106, 132, 255};
 
-Color ActorColor(int index) {
-    switch (index) {
-    case 0:
-        return {255, 150, 60, 255}; // player - vivid orange
-    case 1:
-        return {232, 92, 108, 255}; // vivid red
-    case 2:
-        return {86, 142, 240, 255}; // vivid blue
-    default:
-        return {86, 196, 112, 255}; // vivid green
-    }
-}
-
 } // namespace
 
-void DrawWorld(const World& world, float alpha, const Camera& cam, bool debugDraw) {
+void DrawWorld(const World& world, float alpha, const Camera& cam) {
     // 背景铺满整个窗口，使边框贴着窗口边缘，而不是在地图范围周围留白。
     const float screenW = static_cast<float>(cam.screenW);
     const float screenH = static_cast<float>(cam.screenH);
@@ -76,17 +63,9 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, bool debugDra
         }
 
         const sf::Vec2 p = sf::Lerp(actor.prevPos, actor.pos, a);
-        const Rectangle body = WorldRectToScreen(cam, p, ACTOR_HALF_W * 2.0f, ACTOR_HALF_H * 2.0f);
-        const Color color = ActorColor(i);
 
-        // 无描边的身体。
-        DrawRectangleRec(body, color);
-
-        // Facing eyes so direction is obvious.
-        const float eyeOffsetX = static_cast<float>(actor.facing) * 5.0f;
-        const sf::Vec2 eye = {p.x + eyeOffsetX, p.y + 10.0f};
-        const Vector2 eyeScreen = cam.ToScreen(eye);
-        DrawCircleV(eyeScreen, std::max(1.5f, 2.6f * cam.zoom), kEye);
+        // Stickman body (IK legs, hip spring pose, reserved colors/headgear).
+        DrawStickman(world, actor, i, a, cam);
 
         // 蓄力时在头顶显示白色进度条。
         if (actor.jumpCharge > 0) {
@@ -97,14 +76,6 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, bool debugDra
             const Rectangle track = {barCenter.x - barW * 0.5f, barCenter.y - barH * 0.5f, barW, barH};
             DrawRectangleRec(track, Color{210, 220, 235, 255});
             DrawRectangleRec({track.x, track.y, track.width * ratio, track.height}, Color{255, 255, 255, 255});
-        }
-
-        if (debugDraw) {
-            const Vector2 foot = cam.ToScreen({p.x, p.y - ACTOR_HALF_H});
-            DrawCircleV(foot, std::max(1.5f, 2.0f * cam.zoom), Color{40, 120, 220, 200});
-            const Vector2 velEnd = cam.ToScreen({p.x + actor.vel.x * 0.12f, p.y + actor.vel.y * 0.12f});
-            const Vector2 center = cam.ToScreen(p);
-            DrawLineEx(center, velEnd, 2.0f, Color{230, 120, 40, 220});
         }
     }
 
@@ -122,7 +93,7 @@ void DrawHud(const HudInfo& hud, const Camera& cam, float uiScale) {
     char line2[200];
     char line3[200];
 
-    std::snprintf(line1, sizeof(line1), "StickFight - D1 skeleton | FPS %d | tick %d", hud.fps, hud.tick);
+    std::snprintf(line1, sizeof(line1), "StickFight - D3 stickman | FPS %d | tick %d", hud.fps, hud.tick);
     std::snprintf(line2, sizeof(line2),
                   "A/D move  W charge jump  S fast fall  E dash  Space ult");
 #if defined(SF_DEBUG_UI) && SF_DEBUG_UI
