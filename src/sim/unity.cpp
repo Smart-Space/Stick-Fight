@@ -17,6 +17,7 @@
 #include "skill/skill.cpp"
 #include "skill/刀剑/katana.cpp"
 #include "skill/刀剑/lightsaber.cpp"
+#include "skill/飞刀/throwing_knife.cpp"
 #include "skill/手枪/pistol.cpp"
 #include "ragdoll.cpp"
 #include "combat.cpp"

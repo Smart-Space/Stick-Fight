@@ -60,6 +60,8 @@ bool ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& 
 bool ActivateLightsaberUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivatePistolSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivatePistolUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivateThrowingKnifeSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivateThrowingKnifeUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
 
 } // namespace skill
 

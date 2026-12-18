@@ -22,11 +22,11 @@ constexpr float kLightsaberOrbKnockback = 1000.0f;          // 光球命中击�
 // 光剑小技能：60% 掷出光剑并飞回（E）。
 constexpr int kLightsaberThrowDamageFallback = 7;       // JSON 未配置时的飞剑伤害
 constexpr float kLightsaberThrowSpeed = 520.0f;         // 掷出初速度（世界单位/秒）
-constexpr float kLightsaberThrowMaxDistance = 270.0f;   // 掷出最大距离（世界单位）
+constexpr float kLightsaberThrowMaxDistance = 340.0f;   // 掷出最大距离（世界单位）
 constexpr float kLightsaberThrowReturnSpeed = 600.0f;   // 飞回速度（世界单位/秒）
 constexpr float kLightsaberThrowCatchRadius = 16.0f;    // 回到手心的捕获半径（世界单位）
 constexpr int kLightsaberThrowHitstopTicks = 3;         // 飞剑命中停帧 tick
-constexpr int kLightsaberThrowMaxLifeTicks = 360;       // 飞出+飞回总存活上限（6 秒保护）
+constexpr int kLightsaberThrowMaxLifeTicks = 450;       // 飞出+飞回总存活上限（）
 constexpr float kLightsaberThrowBladeRadiusMin = 2.0f;  // 刃部碰撞半径下限（世界单位）
 constexpr float kLightsaberWeaponLengthMin = 4.0f;      // 武器长度下限（世界单位）
 
@@ -37,6 +37,7 @@ constexpr float kLightsaberThrowAngularSpeedLimit = 24.0f; // 投掷光剑角速
 constexpr float kLightsaberThrowReturnSteerAccel = 2600.0f; // 飞回阶段追手转向加速度（世界单位/秒²）
 constexpr float kLightsaberThrowRestitution = 0.45f;       // 撞角色/武器时的速度恢复系数（0..1）
 constexpr float kLightsaberThrowCollisionSpin = 0.0025f;   // 碰撞接触力转旋转的响应系数（rad/s per impulse）
+constexpr float kLightsaberThrowKnockMass = 4.0f;          // 动量定理击退用的等效质量（角色总质量记为 1）
 
 // 光剑大招：三个新月冲击波（Space），基础参数共用 skill.cpp。
 constexpr int kLightsaberUltDamageFallback = 20; // JSON 未配置 ultimate_dmg 时的默认大招伤害
@@ -97,7 +98,7 @@ bool ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& 
     if (actor.active == 0 || actor.dead != 0) {
         return false;
     }
-    if (actor.lightsaberThrown != 0) {
+    if (actor.weaponThrown != 0) {
         return false; // 光剑离手飞行期间不重复触发，等飞回手中后再按 E
     }
 
@@ -160,7 +161,7 @@ bool ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& 
     const float throwLength = std::max(kLightsaberWeaponLengthMin, actor.weaponTuning.length);
     const float releaseSwordAngle = WrapAngle(actor.weaponPose.angle); // 出手时的光剑角度
     const Vec2 releaseSwordDir = {std::cos(releaseSwordAngle), std::sin(releaseSwordAngle)};
-    entity->kind = SKILL_ENTITY_THROWN_LIGHTSABER;
+    entity->kind = SKILL_ENTITY_THROWN_WEAPON;
     entity->ownerIndex = static_cast<uint8_t>(actorIndex);
     entity->weaponKind = static_cast<uint8_t>(WeaponKind::Lightsaber);
     entity->phase = 0; // 0 = 飞出
@@ -187,6 +188,7 @@ bool ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& 
     entity->returnSteerAccel = kLightsaberThrowReturnSteerAccel;
     entity->restitution = kLightsaberThrowRestitution;
     entity->collisionSpin = kLightsaberThrowCollisionSpin;
+    entity->knockMass = kLightsaberThrowKnockMass;
     entity->radius = 0.0f;
     entity->length = throwLength;
     entity->bladeRadius = std::max(kLightsaberThrowBladeRadiusMin, actor.weaponTuning.collisionRadius);
@@ -194,7 +196,7 @@ bool ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& 
     entity->maxDistance = kLightsaberThrowMaxDistance;
     entity->returnSpeed = kLightsaberThrowReturnSpeed;
     entity->catchRadius = kLightsaberThrowCatchRadius;
-    actor.lightsaberThrown = 1; // 离手期间隐藏手持武器并禁用普通刃部接触
+    actor.weaponThrown = 1; // 离手期间隐藏手持武器并禁用普通刃部接触
     return true;
 }
 
@@ -216,10 +218,10 @@ bool ActivateLightsaberUltimate(World& world, int actorIndex, const StickSkeleto
     const float swordLength = std::max(kLightsaberWeaponLengthMin, actor.weaponTuning.length);
     Vec2 origin{};
     bool resolved = false;
-    if (actor.lightsaberThrown != 0) {
+    if (actor.weaponThrown != 0) {
         for (int i = 0; i < MAX_SKILL_ENTITIES; ++i) {
             const SkillEntity& entity = world.skillEntities[i];
-            if (entity.active != 0 && entity.kind == SKILL_ENTITY_THROWN_LIGHTSABER &&
+            if (entity.active != 0 && entity.kind == SKILL_ENTITY_THROWN_WEAPON &&
                 entity.ownerIndex == static_cast<uint8_t>(actorIndex)) {
                 origin = entity.pos; // 起点：飞行中的光剑位置
                 resolved = true;

@@ -34,12 +34,14 @@ constexpr float kCrescentWavePushSpeed = 140.0f;          // 新月推开其他�
 constexpr float kThrownWeaponClashRecoil = 4.0f;          // 投掷光剑撞到其他手持武器时给武器的角速度反冲（rad/s）
 constexpr float kThrownWeaponClashSpinKick = 3.0f;        // 投掷光剑撞到其他手持武器时自身的角速度扰动（rad/s）
 constexpr float kThrownAngularSpeedFallback = 60.0f;      // 未设置角速度上限时的统一上限（rad/s）
-constexpr float kThrownLightsaberMass = 4.0f;             // 投掷光剑质量（角色总质量记为 1，用于动量定理击退）
+constexpr float kThrownWeaponMassFallback = 1.0f;        // 投掷武器未配置等效质量时的默认值（角色总质量记为 1）
 constexpr float kSkillPistolBulletGravity = 420.0f; // 手枪普通子弹重力加速度（世界单位/秒²）
 constexpr float kSkillPistolGrenadeGravity = 260.0f; // 手枪榴弹重力加速度（世界单位/秒²）
 constexpr float kSkillPistolExplosionRadius = 42.0f; // 手枪榴弹爆炸伤害半径（世界单位）
 constexpr float kPistolProjectileMass = 0.1f; // 武器挡弹解算的投射物质量
 constexpr float kPistolSweepStep = 2.0f; // 子弹连续碰撞采样间距（世界单位）
+constexpr float kPistolBounceRestitution = 0.9f; // 手枪小技能子弹撞地形反弹的速度保留系数
+constexpr int kPistolMaxBounces = 5; // 小技能子弹最大反弹次数（超过后消散）
 
 float SkillCross2(Vec2 a, Vec2 b) {
     return a.x * b.y - a.y * b.x;
@@ -58,28 +60,6 @@ void ClampThrownAngularSpeed(SkillEntity& entity) {
     const float limit =
         (entity.angularSpeedLimit > 0.0f) ? entity.angularSpeedLimit : kThrownAngularSpeedFallback;
     entity.angularVel = Clamp(entity.angularVel, -limit, limit);
-}
-
-// 物理碰撞响应：只改变被撞的投掷光剑速度与角速度（不额外推动角色，避免命中滑动）。
-// normalToTarget 从投掷光剑指向被撞目标；只有正在靠近目标时才反弹。
-void ApplyThrownBounce(SkillEntity& entity, Vec2 contactPoint, Vec2 normalToTarget, Vec2 targetVel) {
-    const float nLen = Length(normalToTarget);
-    if (nLen <= 1e-4f) {
-        return;
-    }
-    const Vec2 normal = normalToTarget / nLen;
-    const Vec2 relVel = entity.vel - targetVel;
-    const float vn = Dot(relVel, normal);
-    if (vn <= 0.0f) {
-        return; // 已在远离/平行目标，不重复施加反弹
-    }
-    const float restitution = Clamp(entity.restitution, 0.0f, 1.0f);
-    const Vec2 impulseOnEntity = normal * (-(1.0f + restitution) * vn);
-    entity.vel += impulseOnEntity;
-    const Vec2 lever = contactPoint - entity.pos;
-    const float torque = SkillCross2(lever, impulseOnEntity);
-    entity.angularVel += torque * entity.collisionSpin;
-    ClampThrownAngularSpeed(entity);
 }
 
 bool IsValidActorIndex(int index) {
@@ -169,11 +149,11 @@ bool FindSpinningBladeBodyOverlap(const World& world, const Actor& actor, Vec2 c
 
 // 把掷出的光剑收回持有者手里（或超时消失）：恢复手持状态并同步捕获瞬间的旋转，
 // 使重新出现的武器延续滚动角速度而不是瞬间跳角。
-void FinishThrownLightsaber(World& world, SkillEntity& entity, bool caught) {
+void FinishThrownWeapon(World& world, SkillEntity& entity, bool caught) {
     if (IsValidActorIndex(entity.ownerIndex)) {
         Actor& owner = world.actors[entity.ownerIndex];
-        if (owner.lightsaberThrown != 0) {
-            owner.lightsaberThrown = 0;
+        if (owner.weaponThrown != 0) {
+            owner.weaponThrown = 0;
             if (caught) {
                 // 捕获瞬间把武器握点同步到当前手心，避免二级摆握点速度产生跳变。
                 StickSkeleton skel{};
@@ -289,6 +269,7 @@ enum PistolCollisionKind : uint8_t {
     PISTOL_COLLISION_ACTOR = 1,
     PISTOL_COLLISION_WEAPON = 2,
     PISTOL_COLLISION_TERRAIN = 3,
+    PISTOL_COLLISION_SKILL_ENTITY = 4,
 };
 
 struct PistolCollision {
@@ -298,6 +279,87 @@ struct PistolCollision {
     Vec2 point{};
     Vec2 normal{};
 };
+
+// 地形接触外法向（用于连射射线反弹）：实体格子取重叠最深的一面，单向平台按顶面向上。
+void SolveTerrainContactNormal(const World& world, Vec2 center, float radius, Vec2& outNormal) {
+    const float worldWidth = static_cast<float>(MAP_W * TILE_SIZE);
+    outNormal = {0.0f, 1.0f};
+    if (center.x - radius < 0.0f) {
+        outNormal = {1.0f, 0.0f};
+        return;
+    }
+    if (center.x + radius > worldWidth) {
+        outNormal = {-1.0f, 0.0f};
+        return;
+    }
+    if (center.y - radius < 0.0f) {
+        outNormal = {0.0f, 1.0f};
+        return;
+    }
+
+    bool found = false;
+    float bestDepth = 0.0f;
+    const int tx0 = std::max(0, static_cast<int>(std::floor((center.x - radius) / TILE_SIZE)));
+    const int tx1 = std::min(MAP_W - 1, static_cast<int>(std::floor((center.x + radius) / TILE_SIZE)));
+    const int ty0 = std::max(0, static_cast<int>(std::floor((center.y - radius) / TILE_SIZE)));
+    const int ty1 = std::min(MAP_H - 1, static_cast<int>(std::floor((center.y + radius) / TILE_SIZE)));
+    for (int ty = ty0; ty <= ty1; ++ty) {
+        for (int tx = tx0; tx <= tx1; ++tx) {
+            const float minX = static_cast<float>(tx * TILE_SIZE);
+            const float minY = static_cast<float>(ty * TILE_SIZE);
+            const float maxX = minX + static_cast<float>(TILE_SIZE);
+            const float maxY = minY + static_cast<float>(TILE_SIZE);
+            if (world.map.solid[ty][tx] != 0) {
+                const Vec2 closest{Clamp(center.x, minX, maxX), Clamp(center.y, minY, maxY)};
+                const Vec2 delta = center - closest;
+                const float distSq = LengthSq(delta);
+                if (distSq >= radius * radius) {
+                    continue;
+                }
+                Vec2 normal{0.0f, 1.0f};
+                float depth = 0.0f;
+                if (distSq > 1e-8f) {
+                    const float dist = std::sqrt(distSq);
+                    normal = delta / dist;
+                    depth = radius - dist;
+                } else {
+                    // 圆心在格子内部：取最近的一面。
+                    const float dl = center.x - minX;
+                    const float dr = maxX - center.x;
+                    const float db = center.y - minY;
+                    const float dt = maxY - center.y;
+                    const float m = std::min(std::min(dl, dr), std::min(db, dt));
+                    if (m == dt) {
+                        normal = {0.0f, 1.0f};
+                    } else if (m == db) {
+                        normal = {0.0f, -1.0f};
+                    } else if (m == dl) {
+                        normal = {-1.0f, 0.0f};
+                    } else {
+                        normal = {1.0f, 0.0f};
+                    }
+                    depth = radius + m;
+                }
+                if (!found || depth > bestDepth) {
+                    found = true;
+                    bestDepth = depth;
+                    outNormal = normal;
+                }
+            } else if (world.map.oneWay[ty][tx] != 0) {
+                const float platformTop = maxY;
+                if (center.y >= platformTop - radius && center.y <= platformTop + radius &&
+                    center.x + radius >= minX && center.x - radius <= maxX) {
+                    const float depth = platformTop + radius - center.y;
+                    if (!found || depth > bestDepth) {
+                        found = true;
+                        bestDepth = depth;
+                        outNormal = {0.0f, 1.0f};
+                    }
+                }
+            }
+        }
+    }
+}
 
 bool FindPistolTerrainHit(const World& world, const SkillEntity& entity, Vec2 start, Vec2 end,
                           PistolCollision& result) {
@@ -332,6 +394,7 @@ bool FindPistolTerrainHit(const World& world, const SkillEntity& entity, Vec2 st
             result.kind = PISTOL_COLLISION_TERRAIN;
             result.fraction = fraction;
             result.point = pos;
+            SolveTerrainContactNormal(world, pos, entity.radius, result.normal);
             return true;
         }
     }
@@ -350,7 +413,7 @@ bool FindPistolWeaponHit(const World& world, const SkillEntity& entity, Vec2 sta
                 continue;
             }
             const Actor& owner = world.actors[ownerIndex];
-            if (owner.active == 0 || owner.dead != 0 || owner.lightsaberThrown != 0) {
+            if (owner.active == 0 || owner.dead != 0 || owner.weaponThrown != 0) {
                 continue;
             }
             const WeaponPose& pose = owner.weaponPose;
@@ -372,6 +435,58 @@ bool FindPistolWeaponHit(const World& world, const SkillEntity& entity, Vec2 sta
         }
     }
     return false;
+}
+
+// 连射射线/子弹 vs 其他技能实体：投掷武器按刃部采样，其他效果按中心圆近似。
+// weaponsOnly=true 时只把飞行中的投掷武器当作可挡子弹的武器（其他技能效果忽略）。
+// 自己的技能不挡自己的子弹。
+bool FindPistolSkillEntityHit(const World& world, const SkillEntity& entity, int selfIndex,
+                              Vec2 start, Vec2 end, bool weaponsOnly,
+                              PistolCollision& result) {
+    const Vec2 segment = end - start;
+    const float segmentLenSq = LengthSq(segment);
+    bool found = false;
+    for (int i = 0; i < MAX_SKILL_ENTITIES; ++i) {
+        if (i == selfIndex) {
+            continue;
+        }
+        const SkillEntity& other = world.skillEntities[i];
+        if (other.active == 0 || other.ownerIndex == entity.ownerIndex) {
+            continue;
+        }
+        const bool thrownWeapon = other.kind == SKILL_ENTITY_THROWN_WEAPON;
+        if (weaponsOnly && !thrownWeapon) {
+            continue;
+        }
+        const int samples = thrownWeapon ? kThrownBladeSamples : 1;
+        const float halfLen = thrownWeapon ? std::max(0.0f, other.length) * 0.5f : 0.0f;
+        const Vec2 bladeDir{std::cos(other.angle), std::sin(other.angle)};
+        const float otherRadius =
+            thrownWeapon ? std::max(0.5f, other.bladeRadius) : std::max(0.5f, other.radius);
+        const float sumRadius = entity.radius + otherRadius;
+        for (int si = 0; si < samples; ++si) {
+            const float u = (samples > 1) ? static_cast<float>(si) /
+                                               static_cast<float>(samples - 1)
+                                         : 0.5f;
+            const Vec2 sample = other.pos + bladeDir * ((2.0f * u - 1.0f) * halfLen);
+            const float fraction = (segmentLenSq > 1e-8f)
+                                       ? Clamp(Dot(sample - start, segment) / segmentLenSq, 0.0f,
+                                               1.0f)
+                                       : 0.0f;
+            const Vec2 closest = start + segment * fraction;
+            if (LengthSq(sample - closest) >= sumRadius * sumRadius) {
+                continue;
+            }
+            if (found && fraction >= result.fraction) {
+                continue;
+            }
+            found = true;
+            result.kind = PISTOL_COLLISION_SKILL_ENTITY;
+            result.fraction = fraction;
+            result.point = closest;
+        }
+    }
+    return found;
 }
 
 PistolCollision FindPistolProjectileCollision(const World& world, const SkillEntity& entity,
@@ -448,7 +563,7 @@ void ResolveCrescentWaveWeaponPush(World& world, SkillEntity& wave) {
             continue;
         }
         Actor& owner = world.actors[ownerIndex];
-        if (owner.active == 0 || owner.dead != 0 || owner.lightsaberThrown != 0) {
+        if (owner.active == 0 || owner.dead != 0 || owner.weaponThrown != 0) {
             continue;
         }
         const WeaponTuning& wt = owner.weaponTuning;
@@ -489,7 +604,7 @@ void ResolveCrescentWaveWeaponPush(World& world, SkillEntity& wave) {
     // 飞行中的投掷光剑也是武器本体：被冲击波推开并产生旋转扰动，冲击波继续前进。
     for (int ei = 0; ei < MAX_SKILL_ENTITIES; ++ei) {
         SkillEntity& thrown = world.skillEntities[ei];
-        if (thrown.active == 0 || thrown.kind != SKILL_ENTITY_THROWN_LIGHTSABER ||
+        if (thrown.active == 0 || thrown.kind != SKILL_ENTITY_THROWN_WEAPON ||
             thrown.ownerIndex == wave.ownerIndex) {
             continue;
         }
@@ -593,7 +708,7 @@ void ResolveCrescentWaveSkillEntityPush(World& world, int selfIndex, SkillEntity
 // 投掷光剑 vs 其他角色手中的武器：可以碰撞，影响投掷光剑与对方武器的速度/角速度。
 // 每个目标武器每次投掷只触发一次碰撞反应（weaponHitMask 去重）。
 void ResolveThrownVsHeldWeapons(World& world, SkillEntity& thrown) {
-    if (thrown.kind != SKILL_ENTITY_THROWN_LIGHTSABER) {
+    if (thrown.kind != SKILL_ENTITY_THROWN_WEAPON) {
         return;
     }
     const Vec2 thrownDir = {std::cos(thrown.angle), std::sin(thrown.angle)};
@@ -609,7 +724,7 @@ void ResolveThrownVsHeldWeapons(World& world, SkillEntity& thrown) {
             continue;
         }
         Actor& owner = world.actors[ownerIndex];
-        if (owner.active == 0 || owner.dead != 0 || owner.lightsaberThrown != 0) {
+        if (owner.active == 0 || owner.dead != 0 || owner.weaponThrown != 0) {
             continue;
         }
         const WeaponTuning& wt = owner.weaponTuning;
@@ -622,7 +737,6 @@ void ResolveThrownVsHeldWeapons(World& world, SkillEntity& thrown) {
         float bestDepth = 0.0f;
         Vec2 bestNormal{};
         Vec2 bestPoint{};
-        float bestHeldU = 0.0f;
         for (int si = 0; si < kThrownBladeSamples; ++si) {
             const float u = static_cast<float>(si) / static_cast<float>(kThrownBladeSamples - 1);
             const Vec2 thrownSample = thrown.pos + thrownDir * ((-1.0f + 2.0f * u) * halfLen);
@@ -642,7 +756,6 @@ void ResolveThrownVsHeldWeapons(World& world, SkillEntity& thrown) {
                     bestDepth = depth;
                     bestNormal = (dist > 1e-4f) ? (delta / dist) : Vec2{1.0f, 0.0f};
                     bestPoint = heldSample;
-                    bestHeldU = hu;
                 }
             }
         }
@@ -651,13 +764,7 @@ void ResolveThrownVsHeldWeapons(World& world, SkillEntity& thrown) {
         }
         thrown.weaponHitMask = static_cast<uint8_t>(thrown.weaponHitMask | ownerBit);
 
-        // 计算被撞武器采样点的近似速度（握点速度 + 角速度 x 力臂），用于反弹判定。
-        const Vec2 heldPerp = {-heldDir.y, heldDir.x};
-        const float heldLever = heldLength * bestHeldU;
-        const Vec2 heldSampleVel = wp.gripVel + heldPerp * (wp.angularVel * heldLever);
-        ApplyThrownBounce(thrown, bestPoint, bestNormal, heldSampleVel);
-
-        // 对方武器被撞得产生反作用角速度；投掷光剑同时有额外旋转扰动。
+        // 对方武器被撞得产生反作用角速度；投掷武器同时有额外旋转扰动。
         const Vec2 heldLeverVec = bestPoint - wp.grip;
         const float side = SkillCross2(heldLeverVec, bestNormal);
         const float sign = (side >= 0.0f) ? 1.0f : -1.0f;
@@ -691,7 +798,7 @@ void ResetActorSkillState(Actor& actor) {
     for (int i = 0; i < MAX_ACTORS; ++i) {
         actor.rushContacts[i] = WeaponContact{};
     }
-    actor.lightsaberThrown = 0;      // 恢复光剑在手状态
+    actor.weaponThrown = 0;      // 恢复光剑在手状态
     actor.skillCooldown = 0;         // 小技能开局即可用（不进入初始冷却）
     actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 大招从开局起按该武器时长完整冷却
 }
@@ -700,12 +807,12 @@ namespace skill {
 
 bool HasSmallSkill(WeaponKind kind) {
     return kind == WeaponKind::Katana || kind == WeaponKind::Lightsaber ||
-           kind == WeaponKind::Pistol;
+           kind == WeaponKind::Pistol || kind == WeaponKind::ThrowingKnife;
 }
 
 bool HasUltimate(WeaponKind kind) {
     return kind == WeaponKind::Katana || kind == WeaponKind::Lightsaber ||
-           kind == WeaponKind::Pistol;
+           kind == WeaponKind::Pistol || kind == WeaponKind::ThrowingKnife;
 }
 
 SkillEntity* SpawnSkillEntity(World& world) {
@@ -905,6 +1012,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 if (skill::ActivatePistolSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 手枪专属小技能冷却
                 }
+            } else if (actor.weaponKind == WeaponKind::ThrowingKnife && actor.skillCooldown == 0) {
+                if (skill::ActivateThrowingKnifeSmall(world, i, skel)) {
+                    actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 飞刀专属小技能冷却
+                }
             }
             // 其他武器尚未实现技能：E 仍走 controller 中旧的冲刺占位。
         }
@@ -923,6 +1034,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 } else if (actor.weaponKind == WeaponKind::Pistol) {
                     if (skill::ActivatePistolUltimate(world, i, skel)) {
                         actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 手枪专属大招冷却
+                    }
+                } else if (actor.weaponKind == WeaponKind::ThrowingKnife) {
+                    if (skill::ActivateThrowingKnifeUltimate(world, i, skel)) {
+                        actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 飞刀专属大招冷却
                     }
                 }
             }
@@ -960,7 +1075,8 @@ void StepSkillEntities(World& world) {
 
         if (entity.kind == SKILL_ENTITY_PISTOL_BULLET ||
             entity.kind == SKILL_ENTITY_PISTOL_RAY ||
-            entity.kind == SKILL_ENTITY_PISTOL_GRENADE) {
+            entity.kind == SKILL_ENTITY_PISTOL_GRENADE ||
+            entity.kind == SKILL_ENTITY_KNIFE_FAN) {
             if (entity.kind == SKILL_ENTITY_PISTOL_RAY &&
                 entity.ageTicks <= static_cast<int>(entity.phase)) {
                 continue; // 三连射按间隔依次出膛
@@ -974,44 +1090,21 @@ void StepSkillEntities(World& world) {
             const Vec2 start = entity.pos;
             const Vec2 end = start + entity.vel * DT;
             const bool grenade = entity.kind == SKILL_ENTITY_PISTOL_GRENADE;
-            const bool checkTerrain = grenade || entity.kind == SKILL_ENTITY_PISTOL_RAY;
+            const bool ray = entity.kind == SKILL_ENTITY_PISTOL_RAY;
+            const bool bullet = entity.kind == SKILL_ENTITY_PISTOL_BULLET;
+            const bool fan = entity.kind == SKILL_ENTITY_KNIFE_FAN; // 飞刀大招的扇形飞刀
+            const bool bounced = ray || bullet; // 小技能子弹撞地形反弹
+            const bool checkTerrain = !fan && (grenade || bounced); // 扇形飞刀无视地形
             PistolCollision collision =
                 FindPistolProjectileCollision(world, entity, start, end, checkTerrain);
-            if (entity.kind == SKILL_ENTITY_PISTOL_BULLET) {
-                const float groundTop = static_cast<float>(TILE_SIZE);
-                const bool landed = start.y > groundTop + entity.radius &&
-                                    end.y <= groundTop + entity.radius;
-                const float mapWidth = static_cast<float>(MAP_W * TILE_SIZE);
-                bool expiresAtBoundary = false;
-                float boundaryFraction = 1.0f;
-                if (landed) {
-                    boundaryFraction = (start.y - groundTop - entity.radius) /
-                                       std::max(1e-5f, start.y - end.y);
-                    expiresAtBoundary = true;
-                }
-                if (end.x - entity.radius < 0.0f) {
-                    const float fraction = (start.x - entity.radius) /
-                                           std::max(1e-5f, start.x - end.x);
-                    if (!expiresAtBoundary || fraction < boundaryFraction) {
-                        boundaryFraction = fraction;
-                    }
-                    expiresAtBoundary = true;
-                }
-                if (end.x + entity.radius > mapWidth) {
-                    const float fraction = (mapWidth - start.x - entity.radius) /
-                                           std::max(1e-5f, end.x - start.x);
-                    if (!expiresAtBoundary || fraction < boundaryFraction) {
-                        boundaryFraction = fraction;
-                    }
-                    expiresAtBoundary = true;
-                }
-                if (expiresAtBoundary &&
+            {
+                // 所有武器都能挡子弹：连射射线被任意技能实体挡下（含飞行中的投掷武器），
+                // 其他子弹只被飞行中的投掷武器（武器本体）挡下。
+                PistolCollision candidate{};
+                if (FindPistolSkillEntityHit(world, entity, ei, start, end, !ray, candidate) &&
                     (collision.kind == PISTOL_COLLISION_NONE ||
-                     boundaryFraction < collision.fraction)) {
-                    entity.pos = start + (end - start) * Clamp(boundaryFraction, 0.0f, 1.0f);
-                    EmitSkillEffectEvent(world, entity, HIT_EVENT_GENERIC_SMOKE);
-                    entity.active = 0;
-                    continue;
+                     candidate.fraction < collision.fraction)) {
+                    collision = candidate;
                 }
             }
             entity.pos = end;
@@ -1019,6 +1112,22 @@ void StepSkillEntities(World& world) {
 
             if (collision.kind != PISTOL_COLLISION_NONE) {
                 entity.pos = start + (end - start) * collision.fraction;
+                if (bounced && collision.kind == PISTOL_COLLISION_TERRAIN) {
+                    // 撞地形（地板/平台/墙壁）反弹：按接触法向反射并保留部分速度，不消失。
+                    const Vec2 normal =
+                        (LengthSq(collision.normal) > 1e-8f) ? Normalize(collision.normal)
+                                                            : Normalize(start - end);
+                    const float vn = Dot(entity.vel, normal);
+                    entity.pos += normal * (entity.radius + 0.5f);
+                    if (vn < 0.0f) {
+                        entity.vel -= normal * ((1.0f + kPistolBounceRestitution) * vn);
+                        if (++entity.bounceCount > kPistolMaxBounces) {
+                            EmitSkillEffectEvent(world, entity, HIT_EVENT_GENERIC_SMOKE);
+                            entity.active = 0;
+                        }
+                    }
+                    continue;
+                }
                 if (collision.kind == PISTOL_COLLISION_ACTOR && !grenade) {
                     if (collision.actorIndex >= 0 && collision.actorIndex < MAX_ACTORS) {
                         HitActorWithEntity(world, entity, collision.actorIndex,
@@ -1043,6 +1152,8 @@ void StepSkillEntities(World& world) {
             if (!grenade && entity.lifeTicks > 0 && entity.ageTicks >= entity.lifeTicks) {
                 EmitSkillEffectEvent(world, entity, HIT_EVENT_GENERIC_SMOKE);
                 entity.active = 0;
+            } else if (fan && entity.traveled >= entity.maxDistance) {
+                DeactivateSkillEntity(entity);
             }
             continue;
         }
@@ -1079,7 +1190,7 @@ void StepSkillEntities(World& world) {
             continue;
         }
 
-        if (entity.kind == SKILL_ENTITY_THROWN_LIGHTSABER) {
+        if (entity.kind == SKILL_ENTITY_THROWN_WEAPON) {
             if (entity.phase == 0) {
                 // 掷出阶段：按出手时的线速度/角速度做物理推进；没有固定转速，
                 // 是否旋转取决于出手时继承的光剑角速度与途中碰撞。
@@ -1111,7 +1222,7 @@ void StepSkillEntities(World& world) {
                 const float dist = Length(toOwner);
                 if (hasOwner && dist <= entity.catchRadius) {
                     // 回到手中：恢复手持渲染与武器二级摆角度/角速度。
-                    FinishThrownLightsaber(world, entity, true);
+                    FinishThrownWeapon(world, entity, true);
                     continue;
                 }
                 const Vec2 dir = (dist > 1e-5f) ? (toOwner / dist) : entity.dir;
@@ -1156,16 +1267,17 @@ void StepSkillEntities(World& world) {
                 if ((entity.hitMask & bit) != 0) {
                     continue; // 本次连续接触已结算过
                 }
-                // 动量定理：按两体碰撞把光剑法向动量传给目标，J = (1+e) * v_rel * 约化质量
-                // （角色总质量记为 1）。光剑自身的反弹由 ApplyThrownBounce 处理。
+                // 动量定理：按两体碰撞把投掷武器法向动量传给目标，J = (1+e) * v_rel * 约化质量
+                // （角色总质量记为 1）。
                 const float closingSpeed = Dot(entity.vel - target.vel, normal);
                 if (closingSpeed > 0.0f) {
                     const float restitution = Clamp(entity.restitution, 0.0f, 1.0f);
-                    const float reducedMass = kThrownLightsaberMass / (1.0f + kThrownLightsaberMass);
+                    const float thrownMass =
+                        (entity.knockMass > 1e-4f) ? entity.knockMass : kThrownWeaponMassFallback;
+                    const float reducedMass = thrownMass / (1.0f + thrownMass);
                     const float impulse = (1.0f + restitution) * closingSpeed * reducedMass;
                     ApplyActorBodyImpulse(world, ti, normal * impulse, point, BODY_TORSO, LIMB_NONE, 0, 0.5f, normal);
                 }
-                ApplyThrownBounce(entity, point, normal, target.vel);
                 HitActorWithEntity(world, entity, ti, point, normal);
             }
 
@@ -1174,7 +1286,7 @@ void StepSkillEntities(World& world) {
 
             if (entity.lifeTicks > 0 && entity.ageTicks >= entity.lifeTicks) {
                 // 超时保护：未追上持有者也恢复手持状态并回收实体。
-                FinishThrownLightsaber(world, entity, false);
+                FinishThrownWeapon(world, entity, false);
             }
             continue;
         }

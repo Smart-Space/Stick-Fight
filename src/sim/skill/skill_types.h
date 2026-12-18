@@ -14,11 +14,12 @@ constexpr int MAX_SKILL_ENTITIES = 96; // 同时存在的技能实体上限（�
 enum SkillEntityKind : uint8_t {
     SKILL_ENTITY_NONE = 0,              // 空槽位
     SKILL_ENTITY_LIGHTSABER_ORB = 1,    // 光剑小技能：大光球
-    SKILL_ENTITY_THROWN_LIGHTSABER = 2, // 光剑小技能：掷出后飞回的光剑本体
+    SKILL_ENTITY_THROWN_WEAPON = 2,     // 小技能：掷出后飞回的武器本体（光剑/飞刀）
     SKILL_ENTITY_CRESCENT_WAVE = 3,     // 刀剑类大招：新月形冲击波
     SKILL_ENTITY_PISTOL_BULLET = 4,     // 手枪小技能：抛物线普通子弹
     SKILL_ENTITY_PISTOL_RAY = 5,        // 手枪小技能：直线射线子弹
     SKILL_ENTITY_PISTOL_GRENADE = 6,    // 手枪大招：碰撞爆炸榴弹
+    SKILL_ENTITY_KNIFE_FAN = 7,         // 飞刀大招：扇形展开的单色飞刀
 };
 
 struct SkillEntity {
@@ -33,6 +34,7 @@ struct SkillEntity {
     uint8_t effectHitMask = 0;  // 已推开过的技能效果所属角色位掩码（光球/其他新月波，每波每目标一次）
     int spawnTick = 0;       // 生成时的 world.tick（同一大招批次的新月波组号）
     int ageTicks = 0;        // 已存活 tick
+    int bounceCount = 0;     // 已反弹次数（手枪连射射线撞地形反弹计数）
     int lifeTicks = 0;       // 最大存活 tick（<=0 表示不按时间过期）
     int damage = 0;          // 命中伤害
     int hitstopTicks = 0;    // 命中时写入 world.freezeTicks 的停帧 tick
@@ -57,6 +59,7 @@ struct SkillEntity {
     float returnSteerAccel = 0.0f; // 返程追手转向加速度（世界单位/秒²）
     float restitution = 0.0f; // 与角色/武器碰撞的恢复系数（0..1）
     float collisionSpin = 0.0f; // 碰撞接触力对旋转的响应系数（rad/s per impulse）
+    float knockMass = 0.0f;  // 动量定理击退用的等效质量（0=用通用默认值）
 };
 static_assert(std::is_trivially_copyable_v<SkillEntity>, "SkillEntity must stay trivially copyable");
 

@@ -56,12 +56,14 @@ void SpawnHitEffect(const HitEvent& event) {
     case WeaponKind::Lightsaber:
         hit_effect::SpawnLightsaber(event);
         break;
-    case WeaponKind::Generic:
     case WeaponKind::ThrowingKnife:
-    default:
+        hit_effect::SpawnThrowingKnife(event);
         break;
     case WeaponKind::Pistol:
         hit_effect::SpawnPistol(event);
+        break;
+    case WeaponKind::Generic:
+    default:
         break;
     }
 }

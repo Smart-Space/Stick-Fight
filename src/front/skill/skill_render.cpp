@@ -38,8 +38,8 @@ void DrawOrb(const World& world, const SkillEntity& entity, Vec2 pos, const Came
     DrawCircleV(cam.ToScreen(pos), std::max(0.5f, entity.radius * cam.zoom), color);
 }
 
-void DrawThrownLightsaber(const World& world, const SkillEntity& entity, Vec2 pos, float alpha,
-                          const Camera& cam) {
+void DrawThrownWeapon(const World& world, const SkillEntity& entity, Vec2 pos, float alpha,
+                      const Camera& cam) {
     const float a = Clamp(alpha, 0.0f, 1.0f);
     const float angle = WrapAngle(entity.prevAngle + WrapAngle(entity.angle - entity.prevAngle) * a);
     const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
@@ -127,6 +127,28 @@ void DrawPistolProjectile(const SkillEntity& entity, Vec2 pos, const Camera& cam
     }
 }
 
+// 飞刀大招：单色飞刀（使用者颜色提亮），刀身多边形 + 短柄，不复制手持飞刀的细节。
+void DrawKnifeFan(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam) {
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+    const Color color = LerpColor(base, Color{255, 255, 255, 255}, 0.45f); // 偏亮的单色
+    const Vec2 dir = (LengthSq(entity.dir) > 1e-6f) ? Normalize(entity.dir) : Vec2{1.0f, 0.0f};
+    const Vec2 side{-dir.y, dir.x};
+
+    // 刀身：根宽尖细的三角形；短柄与尾环同色。
+    const Vec2 bladePts[] = {
+        pos + dir * 13.0f,
+        pos + dir * 4.0f + side * 2.4f,
+        pos - dir * 1.0f + side * 2.0f,
+        pos - dir * 1.0f - side * 2.0f,
+        pos + dir * 4.0f - side * 2.4f,
+    };
+    weapon::DrawPolygon(cam, bladePts, 5, color);
+    const Vector2 hiltFrom = cam.ToScreen(pos - dir * 1.0f);
+    const Vector2 hiltTo = cam.ToScreen(pos - dir * 6.0f);
+    DrawLineEx(hiltFrom, hiltTo, std::max(1.0f, cam.zoom * 2.0f), color);
+    DrawCircleV(cam.ToScreen(pos - dir * 6.5f), std::max(0.8f, cam.zoom * 1.2f), color);
+}
+
 } // namespace
 
 void DrawSkillEntities(const World& world, float alpha, const Camera& cam) {
@@ -141,8 +163,8 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam) {
         case SKILL_ENTITY_LIGHTSABER_ORB:
             DrawOrb(world, entity, pos, cam);
             break;
-        case SKILL_ENTITY_THROWN_LIGHTSABER:
-            DrawThrownLightsaber(world, entity, pos, a, cam);
+        case SKILL_ENTITY_THROWN_WEAPON:
+            DrawThrownWeapon(world, entity, pos, a, cam);
             break;
         case SKILL_ENTITY_CRESCENT_WAVE:
             DrawCrescentWave(world, entity, pos, cam);
@@ -151,6 +173,9 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam) {
         case SKILL_ENTITY_PISTOL_RAY:
         case SKILL_ENTITY_PISTOL_GRENADE:
             DrawPistolProjectile(entity, pos, cam);
+            break;
+        case SKILL_ENTITY_KNIFE_FAN:
+            DrawKnifeFan(world, entity, pos, cam);
             break;
         case SKILL_ENTITY_NONE:
         default:

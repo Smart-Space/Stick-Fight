@@ -7,7 +7,7 @@
 namespace sf {
 
 // 单把武器的普通攻击接触剖面（POD）：由 sim/weapon/<武器类型>/<武器名>.cpp 实现。
-// - enabled：是否启用普通攻击的刃部接触伤害；当前仅刀剑类的 katana / lightsaber 开启。
+// - enabled：是否启用普通攻击的刃部接触伤害；刀剑类与飞刀开启。
 // - bladeStart / bladeEnd：沿武器从握点(0)到尖端(Length)的比例区间，只有刃部接触
 //   其他角色才会造成伤害；手柄/柄帽/护手不参与伤害，也不作为刃部碰撞采样区。
 // - damageScale：对武器 JSON 中 dmg 的倍率。
@@ -30,6 +30,7 @@ namespace weapon_combat {
 
 WeaponStrikeProfile KatanaStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile LightsaberStrike(const WeaponTuning& tuning);
+WeaponStrikeProfile ThrowingKnifeStrike(const WeaponTuning& tuning);
 
 } // namespace weapon_combat
 

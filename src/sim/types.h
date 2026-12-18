@@ -237,7 +237,7 @@ struct Actor {
     uint8_t rushContactMask = 0;   // 本 tick 角色碰撞检测到的高速冲击目标位掩码
     // 每个高速冲击目标的接触点/法向（由角色碰撞写入，技能结算消费）。
     WeaponContact rushContacts[MAX_ACTORS] = {};
-    uint8_t lightsaberThrown = 0;  // 光剑是否正离手飞行（1=隐藏手持武器/禁用普通接触）
+    uint8_t weaponThrown = 0;  // 武器是否正离手飞行（1=隐藏手持武器/禁用普通接触）
 
     // D9 技能冷却剩余 tick（0 = 可用；技能成功施放时写入完整冷却，每 tick 递减）。
     int skillCooldown = 0;    // E 小技能剩余冷却（当前武器支持时；开局即可用）

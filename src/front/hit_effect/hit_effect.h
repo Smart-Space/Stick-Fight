@@ -65,6 +65,7 @@ struct Rng {
 void SpawnKatana(const HitEvent& event);
 void SpawnLightsaber(const HitEvent& event);
 void SpawnPistol(const HitEvent& event);
+void SpawnThrowingKnife(const HitEvent& event);
 void SpawnGenericSmoke(const HitEvent& event);
 
 } // namespace hit_effect

@@ -392,9 +392,9 @@ int RunApp() {
             const bool playerAlive = (player.active != 0 && player.dead == 0);
             const bool smallSupported = skill::HasSmallSkill(player.weaponKind);
             const bool ultSupported = skill::HasUltimate(player.weaponKind);
-            const bool smallBusy =
-                (player.weaponKind == WeaponKind::Katana && player.katanaRushTicks > 0) ||
-                (player.weaponKind == WeaponKind::Lightsaber && player.lightsaberThrown != 0);
+            const bool smallBusy = player.weaponThrown != 0 ||
+                                   (player.weaponKind == WeaponKind::Katana &&
+                                    player.katanaRushTicks > 0);
             hud.playerAlive = playerAlive;
             hud.smallSkillSupported = smallSupported;
             hud.ultimateSupported = ultSupported;
