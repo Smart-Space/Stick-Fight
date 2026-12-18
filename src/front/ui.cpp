@@ -166,6 +166,15 @@ void DrawUi(World& world, Tuning& liveTune, WeaponDB& weapons, const AbilityDB& 
     ImGui::DragFloat("Torso lean damping", &liveTune.torsoLeanDamping, 1.0f, 0.0f, 500.0f, "%.0f");
     ImGui::SliderFloat("Torso collision gain", &liveTune.torsoCollisionGain, 0.0f, 0.95f, "%.2f");
 
+    ImGui::Separator();
+    ImGui::TextUnformatted("Balance / tumble (D6)");
+    ImGui::DragFloat("Balance margin (px)", &liveTune.bodyBalanceMargin, 0.1f, 0.0f, 12.0f, "%.1f");
+    ImGui::DragFloat("Tipping strength", &liveTune.bodyTippingStrength, 0.05f, 0.0f, 5.0f, "%.2f");
+    ImGui::DragFloat("Recover stiffness", &liveTune.bodyRecoverStiffness, 5.0f, 0.0f, 600.0f, "%.0f");
+    ImGui::DragFloat("Recover damping", &liveTune.bodyRecoverDamping, 0.5f, 0.0f, 80.0f, "%.1f");
+    ImGui::DragFloat("Air tumble damping", &liveTune.bodyAirDamping, 0.05f, 0.0f, 5.0f, "%.2f");
+    ImGui::SliderFloat("Collision spin", &liveTune.bodyCollisionSpin, 0.0f, 2.0f, "%.2f");
+
     ImGui::PopItemWidth();
     if (ImGui::Button("Save tuning")) {
         actions.saveTuning = true;
@@ -203,6 +212,8 @@ void DrawUi(World& world, Tuning& liveTune, WeaponDB& weapons, const AbilityDB& 
         ImGui::Text("weapon grip (%.1f, %.1f)  angle %.2f  vel %.2f", a.weaponPose.grip.x,
                     a.weaponPose.grip.y, a.weaponPose.angle, a.weaponPose.angularVel);
         ImGui::Text("torso lean %.2f rad  vel %.2f", a.pose.torsoLean, a.pose.torsoLeanVel);
+        ImGui::Text("body angle %.2f rad  vel %.2f  tipping %d dir %d", a.pose.bodyAngle, a.pose.bodyAngVel,
+                    static_cast<int>(a.pose.bodyTipping), static_cast<int>(a.pose.bodyTipDir));
         ImGui::Text("freezeTicks %d", world.freezeTicks);
     }
 

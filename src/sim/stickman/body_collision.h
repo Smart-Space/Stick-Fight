@@ -55,6 +55,12 @@ void BuildStickBody(const World& world, const Actor& actor, Vec2 offset, StickBo
 bool BodyTouchingSolidTiles(const World& world, const StickBody& body, float pad);
 bool BodyTouchingBody(const StickBody& a, const StickBody& b, float pad);
 
+// Collects the horizontal support interval [outMinX, outMaxX] where non-arm body
+// nodes rest on solid/one-way tile top faces (with a small skin tolerance).
+// Returns false when nothing is supported from below.
+bool CollectActorSupportContacts(const World& world, const Actor& actor, Vec2 offset, float skin,
+                                 float& outMinX, float& outMaxX);
+
 // Pushes the actor's body nodes out of solid tiles and cancels colliding velocity.
 BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor);
 

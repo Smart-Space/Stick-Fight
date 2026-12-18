@@ -120,6 +120,14 @@ struct Tuning {
     float torsoLeanStiffness = 140.0f;  // 躯干回正弹簧刚度
     float torsoLeanDamping = 18.0f;     // 躯干摆动阻尼
     float torsoCollisionGain = 0.55f;   // 躯干碰撞时转入躯干弹簧的冲量比例
+
+    // 重心平衡与全身翻滚：一只脚悬空/重心离开支撑区间时会倾覆滑落，空中翻滚，落地回正。
+    float bodyBalanceMargin = 1.5f;    // 重心允许超出支撑区间的余量（像素）
+    float bodyTippingStrength = 0.35f;  // 平台边缘倾覆角加速度与下滑加速度倍率
+    float bodyRecoverStiffness = 120.0f; // 落地回正弹簧刚度（1/s^2）
+    float bodyRecoverDamping = 18.0f;    // 落地回正阻尼（1/s）
+    float bodyAirDamping = 0.25f;      // 空中翻滚角速度阻尼（1/s）
+    float bodyCollisionSpin = 0.5f;    // 空中身体撞击转化为翻滚角速度的比例
 };
 static_assert(std::is_trivially_copyable_v<Tuning>, "Tuning must be POD-like");
 

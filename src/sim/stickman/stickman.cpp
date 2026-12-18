@@ -3,6 +3,7 @@
 
 #include "sim/pose.h"
 #include "sim/sim.h"
+#include "sim/stickman/body_collision.h"
 #include "sim/stickman/stickman.h"
 #include "sim/types.h"
 #include "sim/world.h"
@@ -329,12 +330,13 @@ void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p) {
 
 
 // 落地后本帧只贴地，不做闲立归位迈步。
-void UpdateGroundedFeet(const Tuning& t, const Actor& actor, StickPose& p, float groundY, bool justLanded) {
+void UpdateGroundedFeet(const Tuning& t, const Actor& actor, StickPose& p, float groundY, bool justLanded,
+                        bool holdStand) {
     const float spread = std::max(0.0f, t.footSpread);
     const float legLen = std::max(4.0f, t.legLen);
     const float standRatio = Clamp(t.hipHeightRatio, 0.2f, 0.96f);
     const float walkRatio = std::min(standRatio, Clamp(t.walkHipHeightRatio, 0.2f, 0.96f));
-    const bool movingState = std::fabs(actor.vel.x) > 8.0f;
+    const bool movingState = !holdStand && std::fabs(actor.vel.x) > 8.0f;
     const float hipHeight = legLen * (movingState ? walkRatio : standRatio);
     // 移动时双脚几乎走同一条直线（避免螃蟹步），只在前进方向前后交替落步。
     const float moveSpread = std::min(spread, legLen * 0.03f);
@@ -386,7 +388,7 @@ void UpdateGroundedFeet(const Tuning& t, const Actor& actor, StickPose& p, float
 
     if (p.stepActive != 0) {
         ++p.stepElapsed;
-        const bool movingNow = std::fabs(actor.vel.x) > 8.0f;
+        const bool movingNow = !holdStand && std::fabs(actor.vel.x) > 8.0f;
         if (movingNow && p.stepElapsed < p.stepDuration) {
             // 迈步途中加速时同步压缩步时，避免落脚前来不及换脚。
             const int allowed = PickStepDuration(true);
@@ -428,7 +430,7 @@ void UpdateGroundedFeet(const Tuning& t, const Actor& actor, StickPose& p, float
     p.footL.y = groundY;
     p.footR.y = groundY;
 
-    const bool moving = std::fabs(actor.vel.x) > 8.0f;
+    const bool moving = !holdStand && std::fabs(actor.vel.x) > 8.0f;
     const float stanceSpread = moving ? moveSpread : spread;
     const float desiredLX = actor.pos.x - stanceSpread;
     const float desiredRX = actor.pos.x + stanceSpread;
@@ -545,8 +547,14 @@ void ApplyTorsoImpulse(StickPose& pose, const Tuning& tune, Vec2 impulse, Vec2 c
 void SolveStickSkeleton(const Tuning& tune, const StickPose& pose, StickSkeleton& out) {
     const Vec2 hip = pose.hip;
     out.hip = hip;
-    out.footL = pose.footL;
-    out.footR = pose.footR;
+
+    // 全身翻滚/倾翻：先在身体局部坐标系解算，再绕髋部按 bodyAngle 顺时针旋转。
+    const float rotC = std::cos(pose.bodyAngle);
+    const float rotS = std::sin(pose.bodyAngle);
+    auto RotBody = [&](Vec2 p) -> Vec2 {
+        const Vec2 d = p - hip;
+        return {hip.x + d.x * rotC + d.y * rotS, hip.y - d.x * rotS + d.y * rotC};
+    };
 
     // 静止：双腿正面对称（左膝朝左、右膝朝右）。
     // 行走：平面侧视，双膝都朝前进方向弯曲，不做螃蟹式左右外张。
@@ -554,29 +562,65 @@ void SolveStickSkeleton(const Tuning& tune, const StickPose& pose, StickSkeleton
     const float legSeg = legLen * 0.5f;
     const float signL = (pose.kneeMode == 0) ? -1.0f : static_cast<float>(pose.kneeMode);
     const float signR = (pose.kneeMode == 0) ? +1.0f : static_cast<float>(pose.kneeMode);
-    out.kneeL = SolveKnee(hip, pose.footL, legSeg, legSeg, signL, nullptr);
-    out.kneeR = SolveKnee(hip, pose.footR, legSeg, legSeg, signR, nullptr);
+    const Vec2 kneeL = SolveKnee(hip, pose.footL, legSeg, legSeg, signL, nullptr);
+    const Vec2 kneeR = SolveKnee(hip, pose.footR, legSeg, legSeg, signR, nullptr);
+    out.kneeL = RotBody(kneeL);
+    out.kneeR = RotBody(kneeR);
+    out.footL = RotBody(pose.footL);
+    out.footR = RotBody(pose.footR);
 
     const float torsoLen = std::max(4.0f, tune.torsoLen);
     const float headRadius = std::max(1.0f, tune.headRadius);
     const Vec2 up = {std::sin(pose.torsoLean), std::cos(pose.torsoLean)};
-    out.neck = hip + up * torsoLen;
-    out.head = out.neck + up * (headRadius * 0.82f);
-    out.shoulder = hip + up * (torsoLen * 0.86f);
+    const Vec2 neck = hip + up * torsoLen;
+    const Vec2 head = neck + up * (headRadius * 0.82f);
+    const Vec2 shoulder = hip + up * (torsoLen * 0.86f);
+    out.neck = RotBody(neck);
+    out.head = RotBody(head);
     // 双臂共用躯干上的肩点：上臂直接连在躯干上（不再向两侧偏移形成空隙）。
+    out.shoulder = RotBody(shoulder);
     out.shoulderL = out.shoulder;
     out.shoulderR = out.shoulder;
 
-    // 双臂：上臂与小臂按双摆模拟的绝对角度绘制。
+    // 双臂：上臂与小臂按双摆模拟的绝对角度绘制（角度随躯干一起翻滚）。
     const float armSeg = std::max(4.0f, tune.armLen) * 0.5f;
     const Vec2 upperL = {std::cos(pose.armUpperAngle[0]), std::sin(pose.armUpperAngle[0])};
     const Vec2 foreL = {std::cos(pose.armForeAngle[0]), std::sin(pose.armForeAngle[0])};
     const Vec2 upperR = {std::cos(pose.armUpperAngle[1]), std::sin(pose.armUpperAngle[1])};
     const Vec2 foreR = {std::cos(pose.armForeAngle[1]), std::sin(pose.armForeAngle[1])};
-    out.elbowL = out.shoulderL + upperL * armSeg;
-    out.handL = out.elbowL + foreL * armSeg;
-    out.elbowR = out.shoulderR + upperR * armSeg;
-    out.handR = out.elbowR + foreR * armSeg;
+    const Vec2 elbowL = shoulder + upperL * armSeg;
+    const Vec2 handL = elbowL + foreL * armSeg;
+    const Vec2 elbowR = shoulder + upperR * armSeg;
+    const Vec2 handR = elbowR + foreR * armSeg;
+    out.elbowL = RotBody(elbowL);
+    out.handL = RotBody(handL);
+    out.elbowR = RotBody(elbowR);
+    out.handR = RotBody(handR);
+}
+
+Vec2 SolveStickCenterOfMass(const Tuning& tune, const StickSkeleton& s) {
+    const float wTorso = Clamp(tune.torsoMassRatio, 0.05f, 0.8f);
+    const float wArms = 0.14f;
+    const float wLegs = std::max(0.05f, 1.0f - wTorso - wArms);
+    Vec2 c{};
+    auto add = [&](Vec2 p, float w) { c += p * w; };
+    // 躯干 + 头
+    add(s.hip, wTorso * 0.35f);
+    add(s.neck, wTorso * 0.35f);
+    add(s.head, wTorso * 0.30f);
+    // 双臂
+    const float armEach = wArms * 0.5f;
+    add(s.elbowL, armEach * 0.45f);
+    add(s.handL, armEach * 0.55f);
+    add(s.elbowR, armEach * 0.45f);
+    add(s.handR, armEach * 0.55f);
+    // 双腿
+    const float legEach = wLegs * 0.5f;
+    add(s.kneeL, legEach * 0.40f);
+    add(s.footL, legEach * 0.60f);
+    add(s.kneeR, legEach * 0.40f);
+    add(s.footR, legEach * 0.60f);
+    return c;
 }
 
 void InitStickPose(const World& world, Actor& actor) {
@@ -597,6 +641,11 @@ void InitStickPose(const World& world, Actor& actor) {
     p.prevFootR = p.footR;
     p.prevTorsoLean = 0.0f;
     p.torsoLeanVel = 0.0f;
+    p.bodyAngle = 0.0f;
+    p.prevBodyAngle = 0.0f;
+    p.bodyAngVel = 0.0f;
+    p.bodyTipping = 0;
+    p.bodyTipDir = 0;
     p.groundedLast = 0;
     float restUpper[2] = {};
     ArmRestUpperAngles(t, 0.0f, restUpper);
@@ -623,6 +672,7 @@ void HoldStickPose(Actor& actor) {
     p.prevFootL = p.footL;
     p.prevFootR = p.footR;
     p.prevTorsoLean = p.torsoLean;
+    p.prevBodyAngle = p.bodyAngle;
     for (int s = 0; s < 2; ++s) {
         p.prevArmUpperAngle[s] = p.armUpperAngle[s];
         p.prevArmForeAngle[s] = p.armForeAngle[s];
@@ -647,6 +697,7 @@ void StepStickPose(World& world, int actorIndex) {
     p.prevFootL = p.footL;
     p.prevFootR = p.footR;
     p.prevTorsoLean = p.torsoLean;
+    p.prevBodyAngle = p.bodyAngle;
     for (int s = 0; s < 2; ++s) {
         p.prevArmUpperAngle[s] = p.armUpperAngle[s];
         p.prevArmForeAngle[s] = p.armForeAngle[s];
@@ -655,12 +706,95 @@ void StepStickPose(World& world, int actorIndex) {
     // 髋部弹簧在角色局部坐标系内处理 squash/偏移；世界位移直接跟随根节点。
     // 双脚不跟随根位移：落地脚锁在世界坐标，空中脚由弹簧物理驱动。
     const Vec2 rootDelta = actor.pos - actor.prevPos;
-    p.hip += rootDelta;
 
     const float legLen = std::max(4.0f, t.legLen);
     const float ratio = Clamp(t.hipHeightRatio, 0.2f, 0.96f);
-    const bool grounded = actor.onGround != 0;
-    const bool justLanded = grounded && p.groundedLast == 0;
+    const bool rawGrounded = actor.onGround != 0;
+    const bool justLanded = rawGrounded && p.groundedLast == 0;
+
+    // 用候选根位移构建世界骨架，计算整体重心与平台顶面支撑区间。
+    float supportMinX = 0.0f;
+    float supportMaxX = 0.0f;
+    bool hasSupport = false;
+    Vec2 com{};
+    {
+        StickPose candidate = p;
+        candidate.hip += rootDelta;
+        candidate.footL += rootDelta;
+        candidate.footR += rootDelta;
+        StickSkeleton candidateSkel{};
+        SolveStickSkeleton(t, candidate, candidateSkel);
+        com = SolveStickCenterOfMass(t, candidateSkel);
+        hasSupport = CollectActorSupportContacts(world, actor, rootDelta, 1.0f, supportMinX, supportMaxX);
+    }
+
+    p.hip += rootDelta;
+
+    // 重心平衡：重心投影超出支撑区间时，人物绕支撑边缘倾覆并从平台滑落。
+    if (!rawGrounded) {
+        p.bodyTipping = 0;
+        p.bodyTipDir = 0;
+    } else if (p.bodyTipping == 0 && hasSupport) {
+        const float angleAbs = std::fabs(WrapAngle(p.bodyAngle));
+        if (angleAbs < 0.60f) {
+            float minX = supportMinX;
+            float maxX = supportMaxX;
+            // 行走时动量会把下一只脚带到前方，支撑区间沿运动方向适度延伸。
+            const float velX = actor.vel.x;
+            if (std::fabs(velX) > 8.0f) {
+                const float look = legLen * 0.75f;
+                if (velX > 0.0f) {
+                    maxX += look;
+                } else {
+                    minX -= look;
+                }
+            }
+            const float margin = std::max(0.0f, t.bodyBalanceMargin);
+            const bool tipRight = com.x > maxX + margin;
+            const bool tipLeft = com.x < minX - margin;
+            if (tipRight || tipLeft) {
+                p.bodyTipping = 1;
+                p.bodyTipDir = tipRight ? 1 : -1;
+                p.stepActive = 0;
+            }
+        }
+    }
+
+    bool grounded = rawGrounded;
+    bool recovering = false;
+    if (p.bodyTipping != 0) {
+        // 持续倾覆直到身体完全离开支撑：绕髋部旋转 + 重心向悬空侧加速。
+        const int dir = (p.bodyTipDir >= 0) ? 1 : -1;
+        float overhang = 4.0f;
+        if (hasSupport) {
+            overhang = (dir > 0) ? std::max(4.0f, com.x - supportMaxX)
+                                 : std::max(4.0f, supportMinX - com.x);
+        }
+        const float height = std::max(12.0f, legLen + std::max(4.0f, t.torsoLen));
+        const float inertiaK2 = std::max(64.0f, height * height * 0.32f);
+        const float gain = std::max(0.0f, t.bodyTippingStrength);
+        const float alpha = gain * t.gravity * overhang / inertiaK2;
+        p.bodyAngVel = Clamp(p.bodyAngVel + static_cast<float>(dir) * alpha * DT, -10.0f, 10.0f);
+        p.bodyAngle = WrapAngle(p.bodyAngle + p.bodyAngVel * DT);
+        const float push = static_cast<float>(dir) * gain * t.gravity * overhang / std::max(8.0f, height * 0.65f);
+        actor.vel.x += push * DT;
+        actor.onGround = 0;
+        grounded = false;
+    } else if (rawGrounded) {
+        // 落地/站立：无论静止还是按方向键，全身倾角都持续向直立恢复动作收敛。
+        const float recK = std::max(0.0f, t.bodyRecoverStiffness);
+        const float recC = std::max(0.0f, t.bodyRecoverDamping);
+        const float err = WrapAngle(p.bodyAngle);
+        p.bodyAngVel = Clamp(p.bodyAngVel + (-recK * err - recC * p.bodyAngVel) * DT, -12.0f, 12.0f);
+        p.bodyAngle = WrapAngle(p.bodyAngle + p.bodyAngVel * DT);
+        recovering = (std::fabs(err) > 0.12f || std::fabs(p.bodyAngVel) > 0.8f);
+    } else {
+        // 空中翻滚：保持角速度（轻微空气阻尼），落地后由上面的回正弹簧接管。
+        const float damp = Clamp(t.bodyAirDamping, 0.0f, 20.0f);
+        p.bodyAngVel = Clamp(p.bodyAngVel * std::max(0.0f, 1.0f - damp * DT), -10.0f, 10.0f);
+        p.bodyAngle = WrapAngle(p.bodyAngle + p.bodyAngVel * DT);
+    }
+
     const float groundY = actor.pos.y - ACTOR_HALF_H;
 
     // 髋部目标高度 = 地面 + legLen * hipHeightRatio（曲腿的来源）。
@@ -670,7 +804,7 @@ void StepStickPose(World& world, int actorIndex) {
     if (grounded) {
         // 行走时略微下蹲：增加腿部水平可达范围，让步频可以更慢、步幅更自然。
         const float walkRatio = std::min(ratio, Clamp(t.walkHipHeightRatio, 0.2f, 0.96f));
-        const bool walking = std::fabs(actor.vel.x) > 8.0f;
+        const bool walking = !recovering && std::fabs(actor.vel.x) > 8.0f;
         const float activeRatio = walking ? walkRatio : ratio;
         hipTarget.y = groundY + legLen * activeRatio;
 
@@ -721,7 +855,7 @@ void StepStickPose(World& world, int actorIndex) {
     }
 
     // 膝盖朝向：行走时采用平面侧视（双膝朝移动方向），其余时候保持静止对称腿型。
-    if (grounded && std::fabs(actor.vel.x) > 8.0f) {
+    if (grounded && !recovering && std::fabs(actor.vel.x) > 8.0f) {
         p.kneeMode = (actor.vel.x > 0.0f) ? 1 : -1;
     } else if (!grounded && Held(actor.prevButtons, BTN_DOWN)) {
         p.kneeMode = actor.facing;
@@ -731,7 +865,7 @@ void StepStickPose(World& world, int actorIndex) {
 
     // Feet: world-locked gait on ground, spring-damper physics in air.
     if (grounded) {
-        UpdateGroundedFeet(t, actor, p, groundY, justLanded);
+        UpdateGroundedFeet(t, actor, p, groundY, justLanded, recovering);
         EnforceThighSpreadLimit(t, p, groundY + legLen * 0.96f);
     } else {
         UpdateAirFeet(t, actor, p, legLen, rootDelta);

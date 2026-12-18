@@ -238,6 +238,68 @@ bool BodyTouchingSolidTiles(const World& world, const StickBody& body, float pad
     return false;
 }
 
+bool CollectActorSupportContacts(const World& world, const Actor& actor, Vec2 offset, float skin,
+                                 float& outMinX, float& outMaxX) {
+    if (actor.active == 0) {
+        return false;
+    }
+    StickBody body;
+    BuildStickBody(world, actor, offset, body);
+
+    bool found = false;
+    float minX = 0.0f;
+    float maxX = 0.0f;
+    const float pad = std::max(0.0f, skin);
+    for (int i = 0; i < body.count; ++i) {
+        const BodyNode& n = body.nodes[i];
+        // 手臂不能作为站立支撑（避免挂平台）；其他部位接触顶面均可支撑/恢复。
+        if (n.part == BODY_ARM) {
+            continue;
+        }
+        const float r = n.radius + pad;
+        const int tx0 = static_cast<int>(std::floor((n.center.x - r) / TILE_SIZE));
+        const int tx1 = static_cast<int>(std::floor((n.center.x + r) / TILE_SIZE));
+        const int ty0 = static_cast<int>(std::floor((n.center.y - r) / TILE_SIZE));
+        const int ty1 = static_cast<int>(std::floor((n.center.y + r) / TILE_SIZE));
+        for (int ty = ty0; ty <= ty1; ++ty) {
+            for (int tx = tx0; tx <= tx1; ++tx) {
+                if (!IsSolidTile(world, tx, ty)) {
+                    continue;
+                }
+                Vec2 normal{};
+                float depth = 0.0f;
+                if (!CircleTileContact(n.center, r, tx, ty, normal, depth)) {
+                    continue;
+                }
+                // 只有顶面法向朝上的接触提供支撑；侧面/底面接触不算。
+                if (normal.y <= 0.45f) {
+                    continue;
+                }
+                const float tileMinX = static_cast<float>(tx * TILE_SIZE);
+                const float tileMaxX = tileMinX + static_cast<float>(TILE_SIZE);
+                const float halfPatch = n.radius * 0.85f;
+                const float cMin = std::max(n.center.x - halfPatch, tileMinX);
+                const float cMax = std::min(n.center.x + halfPatch, tileMaxX);
+                const float lo = (cMin <= cMax) ? cMin : n.center.x;
+                const float hi = (cMin <= cMax) ? cMax : n.center.x;
+                if (!found) {
+                    found = true;
+                    minX = lo;
+                    maxX = hi;
+                } else {
+                    minX = std::min(minX, lo);
+                    maxX = std::max(maxX, hi);
+                }
+            }
+        }
+    }
+    if (found) {
+        outMinX = minX;
+        outMaxX = maxX;
+    }
+    return found;
+}
+
 bool BodyTouchingBody(const StickBody& a, const StickBody& b, float pad) {
     for (int i = 0; i < a.count; ++i) {
         for (int j = 0; j < b.count; ++j) {
@@ -307,6 +369,7 @@ BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
         if (!found) {
             break;
         }
+        const float impactVn = Dot(actor.vel, bestNormal);
 
         // 躯干/头部撞击平台等实体：把反作用冲量转入躯干弹簧与倾斜摆动。
         if (bestPart == BODY_TORSO || bestPart == BODY_HEAD) {
@@ -380,6 +443,22 @@ BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
             rootPush = (info.effInv > 1e-6f) ? 0.5f : 1.0f;
         }
         actor.pos += bestNormal * (bestDepth * rootPush);
+
+        // 空中翻滚中的身体撞击实体：接触点相对髋部的力矩改变全身翻滚角速度。
+        if (bestPart != BODY_ARM && actor.pose.bodyTipping == 0 && actor.pose.groundedLast == 0 &&
+            impactVn < -60.0f) {
+            const Tuning& t = world.tune;
+            const float gain = Clamp(t.bodyCollisionSpin, 0.0f, 2.0f);
+            if (gain > 0.0f) {
+                const Vec2 hipWorld = actor.pose.hip + (actor.pos - actor.prevPos);
+                const Vec2 lever = bestCenter - hipWorld;
+                const Vec2 dv = bestNormal * (-impactVn);
+                const float height = std::max(12.0f, std::max(4.0f, t.legLen) + std::max(4.0f, t.torsoLen));
+                const float k2 = std::max(64.0f, height * height * 0.32f);
+                const float torqueImpulse = lever.y * dv.x - lever.x * dv.y;
+                actor.pose.bodyAngVel = Clamp(actor.pose.bodyAngVel + torqueImpulse * gain / k2, -10.0f, 10.0f);
+            }
+        }
 
         if (bestNormal.y > 0.45f) {
             result.grounded = true;

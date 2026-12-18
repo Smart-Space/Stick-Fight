@@ -39,6 +39,14 @@ struct StickPose {
     float prevTorsoLean = 0.0f;
     float torsoLeanVel = 0.0f;
 
+    // 全身倾翻/翻滚：绕髋部旋转（顺时针为正，弧度）。
+    // 重心超出支撑区间时进入倾覆；空中保持角速度翻滚；落地后由回正弹簧收敛。
+    float bodyAngle = 0.0f;
+    float prevBodyAngle = 0.0f;
+    float bodyAngVel = 0.0f;
+    uint8_t bodyTipping = 0; // 1 = 正从平台边缘倾覆，直到离开平台
+    int8_t bodyTipDir = 0;   // 倾覆方向：+1 向右，-1 向左
+
     uint8_t groundedLast = 0;
 
     // 膝盖弯曲方向：0 = 静止正面对称外张；+1/-1 = 行走侧视平面内双膝朝该方向弯。
@@ -85,6 +93,9 @@ struct StickSkeleton {
 };
 
 void SolveStickSkeleton(const Tuning& tune, const StickPose& pose, StickSkeleton& out);
+
+// 由已解算骨架估算整体重心（躯干/头 + 双臂 + 双腿按质量加权）。
+Vec2 SolveStickCenterOfMass(const Tuning& tune, const StickSkeleton& skeleton);
 
 // Place the stickman in a settled standing pose at the actor's current position.
 void InitStickPose(const World& world, Actor& actor);

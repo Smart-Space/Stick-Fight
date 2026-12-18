@@ -86,6 +86,7 @@ void DrawStickman(const World& world, const Actor& actor, int actorIndex, float 
     const Vec2 footL = Lerp(pose.prevFootL, pose.footL, a);
     const Vec2 footR = Lerp(pose.prevFootR, pose.footR, a);
     const float lean = pose.prevTorsoLean + (pose.torsoLean - pose.prevTorsoLean) * a;
+    const float bodyAngle = pose.prevBodyAngle + WrapAngle(pose.bodyAngle - pose.prevBodyAngle) * a;
     const float facing = (actor.facing >= 0) ? 1.0f : -1.0f;
 
     StickPose view = pose;
@@ -93,6 +94,7 @@ void DrawStickman(const World& world, const Actor& actor, int actorIndex, float 
     view.footL = footL;
     view.footR = footR;
     view.torsoLean = lean;
+    view.bodyAngle = bodyAngle;
     for (int s = 0; s < 2; ++s) {
         view.armUpperAngle[s] = WrapAngle(
             pose.prevArmUpperAngle[s] + WrapAngle(pose.armUpperAngle[s] - pose.prevArmUpperAngle[s]) * a);

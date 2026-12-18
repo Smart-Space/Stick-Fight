@@ -62,6 +62,12 @@ bool ApplyTuningJson(const Json& j, Tuning& t) {
     t.torsoLeanStiffness = j.value("torsoLeanStiffness", t.torsoLeanStiffness);
     t.torsoLeanDamping = j.value("torsoLeanDamping", t.torsoLeanDamping);
     t.torsoCollisionGain = j.value("torsoCollisionGain", t.torsoCollisionGain);
+    t.bodyBalanceMargin = j.value("bodyBalanceMargin", t.bodyBalanceMargin);
+    t.bodyTippingStrength = j.value("bodyTippingStrength", t.bodyTippingStrength);
+    t.bodyRecoverStiffness = j.value("bodyRecoverStiffness", t.bodyRecoverStiffness);
+    t.bodyRecoverDamping = j.value("bodyRecoverDamping", t.bodyRecoverDamping);
+    t.bodyAirDamping = j.value("bodyAirDamping", t.bodyAirDamping);
+    t.bodyCollisionSpin = j.value("bodyCollisionSpin", t.bodyCollisionSpin);
     return true;
 }
 
@@ -147,6 +153,12 @@ bool SaveTuningFile(const Tuning& tuning, const std::string& path, std::string* 
         j["torsoLeanStiffness"] = tuning.torsoLeanStiffness;
         j["torsoLeanDamping"] = tuning.torsoLeanDamping;
         j["torsoCollisionGain"] = tuning.torsoCollisionGain;
+        j["bodyBalanceMargin"] = tuning.bodyBalanceMargin;
+        j["bodyTippingStrength"] = tuning.bodyTippingStrength;
+        j["bodyRecoverStiffness"] = tuning.bodyRecoverStiffness;
+        j["bodyRecoverDamping"] = tuning.bodyRecoverDamping;
+        j["bodyAirDamping"] = tuning.bodyAirDamping;
+        j["bodyCollisionSpin"] = tuning.bodyCollisionSpin;
 
         std::ofstream file(path, std::ios::trunc);
         if (!file) {
