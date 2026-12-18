@@ -32,7 +32,7 @@ float MapPixelH(const TileMap& map) {
 }
 
 constexpr float kDefaultSpringPower = 620.0f;
-constexpr int kDefaultSpikeDamage = 15;
+constexpr int kDefaultSpikeDamage = 2;
 constexpr int kSpikeHitCooldownTicks = 45;
 constexpr float kDefaultPlatformSpeed = 60.0f;
 constexpr float kDefaultAccelPower = 5200.0f;

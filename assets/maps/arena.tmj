@@ -1877,7 +1877,7 @@
       {
        "name": "damage",
        "type": "int",
-       "value": 15
+       "value": 2
       }
      ]
     },
@@ -2080,7 +2080,7 @@
       {
        "name": "damage",
        "type": "int",
-       "value": 15
+       "value": 2
       },
       {
        "name": "orientation",
