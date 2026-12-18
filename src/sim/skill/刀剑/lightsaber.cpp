@@ -17,6 +17,7 @@ constexpr float kLightsaberOrbMaxDistance = 240.0f;        // 光球飞行最大
 constexpr float kLightsaberOrbRadius = 17.0f;              // 大光球碰撞/渲染半径（世界单位）
 constexpr int kLightsaberOrbHitstopTicks = 4;              // 光球命中停帧 tick
 constexpr int kLightsaberOrbMaxLifeTicks = 600;            // 光球安全存活上限（10 秒）
+constexpr float kLightsaberOrbKnockback = 1000.0f;          // 光球命中击退冲量
 
 // 光剑小技能：60% 掷出光剑并飞回（E）。
 constexpr int kLightsaberThrowDamageFallback = 7;       // JSON 未配置时的飞剑伤害
@@ -128,6 +129,7 @@ bool ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& 
         entity->spawnHitEffect = 1; // 命中沿用光剑白色火花特效（特效不变）
         entity->hitstopTicks = kLightsaberOrbHitstopTicks;
         entity->damage = ResolveOrbDamage(actor);
+        entity->knockback = kLightsaberOrbKnockback; // 光球命中击退目标
         entity->ageTicks = 0;
         entity->lifeTicks = kLightsaberOrbMaxLifeTicks;
         entity->pos = orbSpawn; // 发射中心：光剑剑尖（不是手心）
@@ -206,29 +208,33 @@ bool ActivateLightsaberUltimate(World& world, int actorIndex, const StickSkeleto
     }
     const int damage = ResolveUltDamage(actor);
 
-    // 光剑大招以“光剑”为起点和基准指向：若光剑正被掷出，则用飞行中的光剑实体；
-    // 否则用当前持武器手位置 + 光剑二级摆角度计算剑尖与剑指向（不是手的方向）。
+    // 光剑大招不因光剑离手而被拦：始终以光剑为中心发射。
+    // 起点：光剑掷出时取飞行中的光剑实体位置；在手时取剑身中点。
+    Vec2 handPos{};
+    Vec2 handDir{};
+    SolveWeaponHandAim(actor, skeleton, handPos, handDir);
+    const float swordLength = std::max(kLightsaberWeaponLengthMin, actor.weaponTuning.length);
     Vec2 origin{};
-    Vec2 baseDir{};
     bool resolved = false;
     if (actor.lightsaberThrown != 0) {
         for (int i = 0; i < MAX_SKILL_ENTITIES; ++i) {
             const SkillEntity& entity = world.skillEntities[i];
             if (entity.active != 0 && entity.kind == SKILL_ENTITY_THROWN_LIGHTSABER &&
                 entity.ownerIndex == static_cast<uint8_t>(actorIndex)) {
-                origin = entity.pos;   // 起点：飞行中的光剑位置
-                baseDir = entity.dir;  // 基准方向：掷出光剑的飞行指向
+                origin = entity.pos; // 起点：飞行中的光剑位置
                 resolved = true;
                 break;
             }
         }
     }
     if (!resolved) {
-        Vec2 handDir{};
-        Vec2 swordDir{};
-        origin = SolveHeldLightsaberTip(actor, skeleton, handDir, swordDir); // 起点：光剑剑尖
-        baseDir = (LengthSq(swordDir) > 1e-6f) ? swordDir : handDir; // 基准方向：光剑指向
+        const Vec2 swordDir{std::cos(actor.weaponPose.angle), std::sin(actor.weaponPose.angle)};
+        origin = handPos + swordDir * (swordLength * 0.5f); // 起点：剑身中点
     }
+
+    // 方向：持有者的小臂指向（不跟光剑的飞行/旋转方向），与光剑位置平行即可。
+    const Vec2 baseDir =
+        (LengthSq(handDir) > 1e-6f) ? handDir : Vec2{static_cast<float>(actor.facing >= 0 ? 1 : -1), 0.0f};
 
     return SpawnCrescentUltimate(world, actorIndex, origin, baseDir, damage,
                                  static_cast<uint8_t>(WeaponKind::Lightsaber));

@@ -27,7 +27,7 @@ struct SkillEntity {
     uint8_t ownerIndex = 0;  // 施放者角色槽位（渲染取使用者颜色）
     uint8_t weaponKind = 0;  // 来源武器类型（static_cast<uint8_t>(WeaponKind)）
     uint8_t phase = 0;       // 投掷光剑阶段：0=飞出，1=飞回
-    uint8_t hitMask = 0;     // 已造成伤害的角色位掩码（每个实体每目标只命中一次）
+    uint8_t hitMask = 0;     // 已造成伤害的角色位掩码（光球等每目标一次；投掷光剑接触断开后重新武装）
     uint8_t spawnHitEffect = 0; // 命中时是否写入 HitEvent 播放既有武器打击特效
     uint8_t weaponHitMask = 0;  // 已与哪些角色武器发生过碰撞的位掩码
     uint8_t effectHitMask = 0;  // 已推开过的技能效果所属角色位掩码（光球/其他新月波，每波每目标一次）

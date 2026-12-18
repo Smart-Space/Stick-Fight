@@ -34,6 +34,7 @@ constexpr float kCrescentWavePushSpeed = 140.0f;          // 新月推开其他�
 constexpr float kThrownWeaponClashRecoil = 4.0f;          // 投掷光剑撞到其他手持武器时给武器的角速度反冲（rad/s）
 constexpr float kThrownWeaponClashSpinKick = 3.0f;        // 投掷光剑撞到其他手持武器时自身的角速度扰动（rad/s）
 constexpr float kThrownAngularSpeedFallback = 60.0f;      // 未设置角速度上限时的统一上限（rad/s）
+constexpr float kThrownLightsaberMass = 4.0f;             // 投掷光剑质量（角色总质量记为 1，用于动量定理击退）
 constexpr float kSkillPistolBulletGravity = 420.0f; // 手枪普通子弹重力加速度（世界单位/秒²）
 constexpr float kSkillPistolGrenadeGravity = 260.0f; // 手枪榴弹重力加速度（世界单位/秒²）
 constexpr float kSkillPistolExplosionRadius = 42.0f; // 手枪榴弹爆炸伤害半径（世界单位）
@@ -1131,25 +1132,38 @@ void StepSkillEntities(World& world) {
                 ClampThrownAngularSpeed(entity);
             }
 
-            // 旋转刃部命中角色：造成伤害（每目标每次投掷只命中一次），并发生物理碰撞，
-            // 碰撞会改变投掷光剑的速度与角速度，之后继续飞行并返程。
+            // 旋转刃部命中角色：每次连续接触结算一次伤害与物理碰撞；接触断开后
+            // 同一目标可以再次被命中（飞去+飞回可多次命中），碰撞会改变投掷光剑的
+            // 速度与角速度，之后继续飞行并返程。
             for (int ti = 0; ti < MAX_ACTORS; ++ti) {
                 if (ti == entity.ownerIndex) {
                     continue;
                 }
                 Actor& target = world.actors[ti];
-                if (target.active == 0 || target.dead != 0) {
-                    continue;
-                }
                 const uint8_t bit = static_cast<uint8_t>(1u << ti);
-                if ((entity.hitMask & bit) != 0) {
+                if (target.active == 0 || target.dead != 0) {
+                    entity.hitMask = static_cast<uint8_t>(entity.hitMask & ~bit);
                     continue;
                 }
                 Vec2 point{};
                 Vec2 normal{};
                 if (!FindSpinningBladeBodyOverlap(world, target, entity.pos, entity.angle,
                                                   entity.length, entity.bladeRadius, point, normal)) {
+                    // 接触断开：重新武装该目标，下一次接触可再次命中。
+                    entity.hitMask = static_cast<uint8_t>(entity.hitMask & ~bit);
                     continue;
+                }
+                if ((entity.hitMask & bit) != 0) {
+                    continue; // 本次连续接触已结算过
+                }
+                // 动量定理：按两体碰撞把光剑法向动量传给目标，J = (1+e) * v_rel * 约化质量
+                // （角色总质量记为 1）。光剑自身的反弹由 ApplyThrownBounce 处理。
+                const float closingSpeed = Dot(entity.vel - target.vel, normal);
+                if (closingSpeed > 0.0f) {
+                    const float restitution = Clamp(entity.restitution, 0.0f, 1.0f);
+                    const float reducedMass = kThrownLightsaberMass / (1.0f + kThrownLightsaberMass);
+                    const float impulse = (1.0f + restitution) * closingSpeed * reducedMass;
+                    ApplyActorBodyImpulse(world, ti, normal * impulse, point, BODY_TORSO, LIMB_NONE, 0, 0.5f, normal);
                 }
                 ApplyThrownBounce(entity, point, normal, target.vel);
                 HitActorWithEntity(world, entity, ti, point, normal);
