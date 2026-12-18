@@ -227,9 +227,11 @@ int RunApp() {
         } else if (uiState.selectedWeapon >= count) {
             uiState.selectedWeapon = count - 1;
         }
-        const WeaponTuning& wt = weapons.weapons[static_cast<size_t>(uiState.selectedWeapon)].pendulum;
+        const WeaponDef& def = weapons.weapons[static_cast<size_t>(uiState.selectedWeapon)];
+        const WeaponTuning& wt = def.pendulum;
         for (Actor& actor : world.actors) {
             if (actor.active != 0) {
+                actor.weaponKind = def.kind;
                 actor.weaponTuning = wt;
             }
         }

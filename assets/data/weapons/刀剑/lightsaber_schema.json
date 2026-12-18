@@ -1,0 +1,147 @@
+{
+  "schema": "weapon-sketch/v1",
+  "weapon": {
+    "id": "lightsaber",
+    "name": "Katana",
+    "type": "刀剑",
+    "class": "swing",
+    "dmg": 5,
+    "skills": [
+      {
+        "probability": 40.0,
+        "dmg": 10
+      },
+      {
+        "probability": 60.0,
+        "dmg": 7
+      }
+    ],
+    "ultimate_dmg": 20
+  },
+  "view": {
+    "center": [
+      7.325779305754111,
+      28.67527625175429
+    ],
+    "zoom": 8.12639783420289
+  },
+  "grid": {
+    "size": 0.5,
+    "major_every": 5,
+    "visible": true,
+    "snap": true
+  },
+  "display": {
+    "mirror": true,
+    "guides": true
+  },
+  "grip": {
+    "style": "one_hand",
+    "offhand": [
+      -12.0,
+      0.0
+    ]
+  },
+  "geometry": [
+    {
+      "kind": "polyline",
+      "points": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          -1.0
+        ],
+        [
+          0.5,
+          -1.5
+        ],
+        [
+          8.5,
+          -1.5
+        ],
+        [
+          8.5,
+          -4.0
+        ],
+        [
+          10.0,
+          -4.0
+        ],
+        [
+          10.0,
+          -1.5
+        ],
+        [
+          46.0,
+          -1.5
+        ],
+        [
+          48.0,
+          0.0
+        ],
+        [
+          46.0,
+          1.5
+        ],
+        [
+          10.0,
+          1.5
+        ],
+        [
+          10.0,
+          1.5
+        ],
+        [
+          10.0,
+          4.0
+        ],
+        [
+          8.5,
+          4.0
+        ],
+        [
+          8.5,
+          1.5
+        ],
+        [
+          0.5,
+          1.5
+        ],
+        [
+          0.0,
+          1.0
+        ],
+        [
+          0.0,
+          0.0
+        ]
+      ],
+      "stroke": "#1f2937",
+      "stroke_width": 2.2,
+      "fill": null,
+      "fill_opacity": 0.65
+    }
+  ],
+  "guides": {
+    "length": 48.0,
+    "direction": {
+      "enabled": true
+    },
+    "collision": {
+      "enabled": true,
+      "radius": 4.0,
+      "start_ratio": 0.25,
+      "sample_count": 6
+    },
+    "attack": {
+      "enabled": true,
+      "kind": "sector",
+      "range": 58.0,
+      "arc_deg": 91.67324722093173,
+      "angle_deg": 0.0
+    }
+  }
+}

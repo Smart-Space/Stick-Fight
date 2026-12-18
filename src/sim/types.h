@@ -155,6 +155,7 @@ struct Actor {
     // 武器握持信息（供手臂指向使用）：0 = 单手 / 1 = 双手；weaponHand 0 = 左 / 1 = 右。
     uint8_t weaponGrip = WEAPON_GRIP_ONE_HAND;
     uint8_t weaponHand = 1;
+    WeaponKind weaponKind = WeaponKind::Generic; // 当前所持武器（分派 sim/front 专属实现）
 
     Vec2 pos = {};     // center of the collision box
     Vec2 prevPos = {}; // position at the previous tick (for render interpolation)

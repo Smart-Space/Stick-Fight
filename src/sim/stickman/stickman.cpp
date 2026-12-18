@@ -750,8 +750,12 @@ void StepStickPose(World& world, int actorIndex) {
                 }
             }
             const float margin = std::max(0.0f, t.bodyBalanceMargin);
-            const bool tipRight = com.x > maxX + margin;
-            const bool tipLeft = com.x < minX - margin;
+            // 连续地面正下方仍有实地时不应倾覆：走路/停步/落地时双脚靠近但重心
+            // 可能暂时略超出脚掌支撑区，这属于步态而非平台边缘失衡。
+            const float supportSurfaceY = actor.pos.y - ACTOR_HALF_H;
+            const bool groundUnderCom = HasGroundSupportAtX(world, com.x, supportSurfaceY);
+            const bool tipRight = !groundUnderCom && com.x > maxX + margin;
+            const bool tipLeft = !groundUnderCom && com.x < minX - margin;
             if (tipRight || tipLeft) {
                 p.bodyTipping = 1;
                 p.bodyTipDir = tipRight ? 1 : -1;

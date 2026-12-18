@@ -5,6 +5,7 @@
 #include "sim/stickman/body_collision.h"
 #include "sim/stickman/stickman.h"
 #include "sim/types.h"
+#include "sim/weapon/weapon_physics.h"
 #include "sim/weapon/weapon_swing.h"
 #include "sim/world.h"
 
@@ -23,12 +24,6 @@ constexpr float kMaxWeaponAngularSpeed = 60.0f;
 
 float Cross2(Vec2 a, Vec2 b) {
     return a.x * b.y - a.y * b.x;
-}
-
-float WeaponInertia(const WeaponTuning& wt) {
-    const float length = std::max(4.0f, wt.length);
-    const float weight = std::max(0.05f, wt.weight);
-    return std::max(1.0f, weight * length * length / 3.0f);
 }
 
 float WeaponSampleAlong(float length, int sampleIndex) {
@@ -70,11 +65,12 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
     Actor& owner = world.actors[ownerIndex];
     WeaponPose& wp = owner.weaponPose;
     const WeaponTuning& wtA = owner.weaponTuning;
+    const WeaponPhysicsProfile physicsA = ResolveWeaponPhysics(owner.weaponKind, wtA);
     const float lengthA = std::max(4.0f, wtA.length);
-    const float inertiaA = WeaponInertia(wtA);
+    const float inertiaA = physicsA.inertia;
     const float radiusA = std::max(0.0f, wtA.collisionRadius);
     const float restA = Clamp(wtA.restitution, 0.0f, 1.0f);
-    const float forceA = std::max(0.0f, wtA.force);
+    const float forceA = std::max(0.0f, wtA.force) * physicsA.impactScale;
     const float torsoMassRatio = Clamp(t.torsoMassRatio, 0.05f, 0.8f);
 
     for (int iter = 0; iter < iterations; ++iter) {
@@ -178,15 +174,16 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
                 continue;
             }
             const WeaponTuning& wtB = other.weaponTuning;
+            const WeaponPhysicsProfile physicsB = ResolveWeaponPhysics(other.weaponKind, wtB);
             const float radiusB = std::max(0.0f, wtB.collisionRadius);
             const float rSum = radiusA + radiusB;
             if (rSum <= 0.0f) {
                 continue;
             }
             const float lengthB = std::max(4.0f, wtB.length);
-            const float inertiaB = WeaponInertia(wtB);
+            const float inertiaB = physicsB.inertia;
             const float rest = 0.5f * (restA + Clamp(wtB.restitution, 0.0f, 1.0f));
-            const float forceB = std::max(0.0f, wtB.force);
+            const float forceB = std::max(0.0f, wtB.force) * physicsB.impactScale;
 
             WeaponPose& owp = other.weaponPose;
             const Vec2 dirA = {std::cos(wp.angle), std::sin(wp.angle)};
@@ -356,7 +353,8 @@ void StepWeapon(World& world, int actorIndex) {
     const float length = std::max(4.0f, wt.length);
     const float weight = std::max(0.05f, wt.weight);
     const float leverCom = length * 0.5f; // 简化重心在武器中点
-    const float inertia = WeaponInertia(wt);
+    const WeaponPhysicsProfile physics = ResolveWeaponPhysics(actor.weaponKind, wt);
+    const float inertia = physics.inertia;
 
     const float hold = Clamp(sp.armHold, 0.0f, 1.0f);
     const float aimMul = std::max(0.0f, wt.aimFollowMul);
@@ -375,7 +373,8 @@ void StepWeapon(World& world, int actorIndex) {
     for (int step = 0; step < kWeaponSubSteps; ++step) {
         const Vec2 tang = {-std::sin(phi), std::cos(phi)};
         const float torque = stiffness * WrapAngle(target - phi) - damping * omega -
-                             weight * g * leverCom * gravityScale * std::cos(phi) -
+                             weight * g * leverCom * gravityScale * physics.gravityTorque *
+                                 std::cos(phi) -
                              weight * leverCom * accelCoupling * Dot(gripAccel, tang);
         omega += (torque / inertia) * subDt;
         omega = Clamp(omega, -kMaxWeaponAngularSpeed, kMaxWeaponAngularSpeed);
@@ -420,11 +419,12 @@ bool ResolveWeaponVsCircleEntity(World& world, int ownerIndex, Vec2& entityPos, 
     }
 
     const WeaponTuning& wt = owner.weaponTuning;
+    const WeaponPhysicsProfile physics = ResolveWeaponPhysics(owner.weaponKind, wt);
     const float length = std::max(4.0f, wt.length);
-    const float inertia = WeaponInertia(wt);
+    const float inertia = physics.inertia;
     const float weaponRadius = std::max(0.0f, wt.collisionRadius);
     const float restitution = Clamp(wt.restitution, 0.0f, 1.0f);
-    const float forceScale = std::max(0.0f, wt.force);
+    const float forceScale = std::max(0.0f, wt.force) * physics.impactScale;
 
     WeaponPose& wp = owner.weaponPose;
     const Vec2 dir = {std::cos(wp.angle), std::sin(wp.angle)};

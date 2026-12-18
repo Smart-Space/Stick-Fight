@@ -2,7 +2,7 @@
   "id": "katana",
   "name": "Katana",
   "class": "swing",
-  "dmg": 18,
+  "dmg": 5,
   "range": 58,
   "arc": 1.6,
   "windup": 5,

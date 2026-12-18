@@ -1,6 +1,7 @@
 ﻿#include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -71,7 +72,7 @@ WeaponClass ParseWeaponClass(const std::string& cls) {
     throw std::runtime_error("unknown weapon class: " + cls);
 }
 
-WeaponDef ParseWeaponFile(const fs::path& filePath, const std::string& type) {
+std::optional<WeaponDef> ParseWeaponFile(const fs::path& filePath, const std::string& type) {
     std::ifstream file(filePath);
     if (!file) {
         throw std::runtime_error("cannot open " + Utf8FromPath(filePath));
@@ -79,6 +80,11 @@ WeaponDef ParseWeaponFile(const fs::path& filePath, const std::string& type) {
     const JsonW item = JsonW::parse(file);
     if (!item.is_object()) {
         throw std::runtime_error("weapon json root must be an object: " + Utf8FromPath(filePath));
+    }
+
+    // 跳过武器外观草图等非武器记录，只加载真正注册在武器目录里的武器数据。
+    if (item.value("schema", std::string()) == "weapon-sketch/v1" || !item.contains("id")) {
+        return std::nullopt;
     }
 
     WeaponDef def;
@@ -89,6 +95,7 @@ WeaponDef ParseWeaponFile(const fs::path& filePath, const std::string& type) {
     def.name = item.value("name", def.id);
     def.type = type;
     def.sourcePath = Utf8FromPath(filePath);
+    def.kind = WeaponKindFromId(def.id);
     def.cls = ParseWeaponClass(item.value("class", std::string("swing")));
     def.dmg = item.value("dmg", 0);
     def.range = item.value("range", 0.0f);
@@ -117,6 +124,22 @@ WeaponDef ParseWeaponFile(const fs::path& filePath, const std::string& type) {
 }
 
 } // namespace
+
+WeaponKind WeaponKindFromId(std::string_view id) {
+    if (id == "katana") {
+        return WeaponKind::Katana;
+    }
+    if (id == "lightsaber") {
+        return WeaponKind::Lightsaber;
+    }
+    if (id == "throwing_knife") {
+        return WeaponKind::ThrowingKnife;
+    }
+    if (id == "pistol") {
+        return WeaponKind::Pistol;
+    }
+    return WeaponKind::Generic;
+}
 
 const WeaponDef* WeaponDB::Find(std::string_view id) const {
     for (const WeaponDef& w : weapons) {
@@ -165,7 +188,13 @@ bool LoadWeaponsDir(const char* dirPath, WeaponDB& outDb, std::string* outErr) {
         WeaponDB db;
         db.weapons.reserve(entries.size());
         for (const Entry& entry : entries) {
-            db.weapons.push_back(ParseWeaponFile(entry.path, entry.type));
+            const std::optional<WeaponDef> def = ParseWeaponFile(entry.path, entry.type);
+            if (def.has_value()) {
+                db.weapons.push_back(*def);
+            }
+        }
+        if (db.weapons.empty()) {
+            throw std::runtime_error(std::string("no weapon record found under ") + dirPath);
         }
 
         outDb = std::move(db);

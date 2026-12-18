@@ -1,14 +1,66 @@
 #pragma once
 
+#include <raylib.h>
+
 #include "front/camera.h"
 #include "sim/stickman/stickman.h"
 #include "sim/types.h"
 
 namespace sf::front {
 
+// 单把武器的渲染上下文：基础渲染层统一计算握点、朝向与单位向量。
+// 各武器实现一律用设计坐标绘制：原点为主握点，+X 指向武器尖端，+Y 垂直向上，
+// 与 tools/weapon_sketch.py 的草图坐标约定一致（长度单位为模拟单位）。
+struct WeaponRenderContext {
+    const World* world = nullptr;
+    const Actor* actor = nullptr;
+    const Camera* cam = nullptr;
+    Vec2 grip{};  // 设计坐标原点（主握点）的世界坐标
+    Vec2 dir{};   // 设计坐标 +X 的世界方向
+    Vec2 perp{};  // 设计坐标 +Y 的世界方向
+    float angle = 0.0f;
+    float length = 4.0f; // 握点到尖端的长度（模拟单位，已做下限保护）
+    float alpha = 0.0f;
+    Color actorColor{255, 255, 255, 255}; // 持武器角色的主色（用于光剑剑身等）
+};
+
+// 设计坐标 -> 世界坐标。
+inline Vec2 WeaponLocalToWorld(const WeaponRenderContext& ctx, float x, float y) {
+    return {ctx.grip.x + ctx.dir.x * x + ctx.perp.x * y,
+            ctx.grip.y + ctx.dir.y * x + ctx.perp.y * y};
+}
+
+namespace weapon {
+
+// --- 基础渲染工具（世界坐标） ---
+void DrawBone(const Camera& cam, Vec2 a, Vec2 b, float thickness, Color color);
+void DrawPolygon(const Camera& cam, const Vec2* worldPoints, int count, Color color);
+void DrawPolyline(const Camera& cam, const Vec2* worldPoints, int count, float thickness,
+                  Color color);
+
+// --- 基础渲染工具（武器设计坐标，便于各武器按草图直接落笔） ---
+void DrawLocalBone(const WeaponRenderContext& ctx, float x0, float y0, float x1, float y1,
+                   float thickness, Color color);
+void DrawLocalPolygon(const WeaponRenderContext& ctx, const Vec2* localPoints, int count,
+                      Color color);
+void DrawLocalPolyline(const WeaponRenderContext& ctx, const Vec2* localPoints, int count,
+                       float thickness, Color color);
+
+// 基础回退渲染：未单独实现的武器使用通用长条轮廓。
+void DrawGeneric(const WeaponRenderContext& ctx);
+
+// --- 各武器专属渲染实现（位于 front/weapon/<武器类型>/<武器名>.cpp） ---
+void DrawKatana(const WeaponRenderContext& ctx);
+void DrawLightsaber(const WeaponRenderContext& ctx);
+void DrawThrowingKnife(const WeaponRenderContext& ctx);
+void DrawPistol(const WeaponRenderContext& ctx);
+
+} // namespace weapon
+
 // 绘制角色手中的武器（D5）：握点取插值后的持握手骨架点，武器角度在
-// prevAngle/angle 间做最短角插值。形状为数据无关的通用长条武器轮廓。
+// prevAngle/angle 间做最短角插值；按 Actor::weaponKind 分派到对应武器渲染，
+// 未实现的武器走基础渲染。
 void DrawWeapon(const World& world, const Actor& actor, const StickSkeleton& skeleton, float alpha,
-                const Camera& cam);
+                const Camera& cam, Color actorColor);
 
 } // namespace sf::front

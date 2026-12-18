@@ -1,0 +1,41 @@
+#include <algorithm>
+
+#include "sim/weapon/weapon_physics.h"
+
+namespace sf {
+
+namespace {
+
+WeaponPhysicsProfile GenericPhysics(const WeaponTuning& tuning) {
+    WeaponPhysicsProfile profile{};
+    profile.inertia = WeaponBaseInertia(tuning);
+    profile.impactScale = 1.0f;
+    profile.gravityTorque = 1.0f;
+    return profile;
+}
+
+} // namespace
+
+float WeaponBaseInertia(const WeaponTuning& tuning) {
+    const float length = std::max(4.0f, tuning.length);
+    const float weight = std::max(0.05f, tuning.weight);
+    return std::max(1.0f, weight * length * length / 3.0f);
+}
+
+WeaponPhysicsProfile ResolveWeaponPhysics(WeaponKind kind, const WeaponTuning& tuning) {
+    switch (kind) {
+    case WeaponKind::Katana:
+        return weapon_physics::KatanaPhysics(tuning);
+    case WeaponKind::Lightsaber:
+        return weapon_physics::LightsaberPhysics(tuning);
+    case WeaponKind::ThrowingKnife:
+        return weapon_physics::ThrowingKnifePhysics(tuning);
+    case WeaponKind::Pistol:
+        return weapon_physics::PistolPhysics(tuning);
+    case WeaponKind::Generic:
+    default:
+        return GenericPhysics(tuning);
+    }
+}
+
+} // namespace sf

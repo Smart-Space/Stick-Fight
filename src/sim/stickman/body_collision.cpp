@@ -271,12 +271,18 @@ bool CollectActorSupportContacts(const World& world, const Actor& actor, Vec2 of
                 if (!CircleTileContact(n.center, r, tx, ty, normal, depth)) {
                     continue;
                 }
+                // 只有节点中心位于格子正上方并压在顶面时才算支撑；
+                // 侧边/角点擦碰（中心在格子外或低于顶面）不算，避免空中擦边被误判为站立。
+                const float tileMinX = static_cast<float>(tx * TILE_SIZE);
+                const float tileMaxX = tileMinX + static_cast<float>(TILE_SIZE);
+                const float tileMaxY = static_cast<float>((ty + 1) * TILE_SIZE);
+                if (n.center.x < tileMinX || n.center.x > tileMaxX || n.center.y < tileMaxY) {
+                    continue;
+                }
                 // 只有顶面法向朝上的接触提供支撑；侧面/底面接触不算。
                 if (normal.y <= 0.45f) {
                     continue;
                 }
-                const float tileMinX = static_cast<float>(tx * TILE_SIZE);
-                const float tileMaxX = tileMinX + static_cast<float>(TILE_SIZE);
                 const float halfPatch = n.radius * 0.85f;
                 const float cMin = std::max(n.center.x - halfPatch, tileMinX);
                 const float cMax = std::min(n.center.x + halfPatch, tileMaxX);
@@ -298,6 +304,23 @@ bool CollectActorSupportContacts(const World& world, const Actor& actor, Vec2 of
         outMaxX = maxX;
     }
     return found;
+}
+
+bool HasGroundSupportAtX(const World& world, float x, float surfaceY) {
+    if (!std::isfinite(x) || !std::isfinite(surfaceY)) {
+        return false;
+    }
+    const int tx = static_cast<int>(std::floor(x / static_cast<float>(TILE_SIZE)));
+    // 探测脚底表面下方一点点的格子；只接受顶面高度与 surfaceY 相符的地面。
+    const int ty = static_cast<int>(std::floor((surfaceY - 0.5f) / static_cast<float>(TILE_SIZE)));
+    if (tx < 0 || tx >= MAP_W || ty < 0 || ty >= MAP_H) {
+        return false;
+    }
+    if (world.map.solid[ty][tx] == 0 && world.map.oneWay[ty][tx] == 0) {
+        return false;
+    }
+    const float tileTop = static_cast<float>((ty + 1) * TILE_SIZE);
+    return std::fabs(tileTop - surfaceY) <= 6.0f;
 }
 
 bool BodyTouchingBody(const StickBody& a, const StickBody& b, float pad) {
@@ -444,9 +467,11 @@ BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
         }
         actor.pos += bestNormal * (bestDepth * rootPush);
 
-        // 空中翻滚中的身体撞击实体：接触点相对髋部的力矩改变全身翻滚角速度。
-        if (bestPart != BODY_ARM && actor.pose.bodyTipping == 0 && actor.pose.groundedLast == 0 &&
-            impactVn < -60.0f) {
+        // 空中翻滚中的身体撞击实体（墙面/侧面/天花板）：接触点相对髋部的力矩改变全身翻滚角速度。
+        // 落在水平顶面（支撑法向朝上）不给全身翻滚加旋，否则落地单脚/偏心接触会让
+        // 身体倾斜、支撑区缩小并被误判为倾覆，表现为落地左右晃荡滑动。
+        if (bestPart != BODY_ARM && bestNormal.y <= 0.45f && actor.pose.bodyTipping == 0 &&
+            actor.pose.groundedLast == 0 && impactVn < -60.0f) {
             const Tuning& t = world.tune;
             const float gain = Clamp(t.bodyCollisionSpin, 0.0f, 2.0f);
             if (gain > 0.0f) {

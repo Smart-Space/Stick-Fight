@@ -61,6 +61,10 @@ bool BodyTouchingBody(const StickBody& a, const StickBody& b, float pad);
 bool CollectActorSupportContacts(const World& world, const Actor& actor, Vec2 offset, float skin,
                                  float& outMinX, float& outMaxX);
 
+// Returns true when there is solid/one-way tile floor directly beneath world X
+// at surface height `surfaceY` (used to keep standing/landing on continuous ground stable).
+bool HasGroundSupportAtX(const World& world, float x, float surfaceY);
+
 // Pushes the actor's body nodes out of solid tiles and cancels colliding velocity.
 BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor);
 

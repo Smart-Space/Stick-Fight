@@ -123,8 +123,8 @@ void DrawStickman(const World& world, const Actor& actor, int actorIndex, float 
     DrawBone(cam, skel.shoulderR, skel.elbowR, armW, look.body);
     DrawBone(cam, skel.elbowR, skel.handR, armW, look.body);
 
-    // Weapon secondary pendulum (attached to the holding hand).
-    DrawWeapon(world, actor, skel, a, cam);
+    // 武器 secondary pendulum (attached to the holding hand).
+    DrawWeapon(world, actor, skel, a, cam, look.body);
 
     // Head (no eyes).
     DrawCircleV(cam.ToScreen(skel.head), headScreenR, look.body);

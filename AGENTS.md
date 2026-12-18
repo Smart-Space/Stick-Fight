@@ -27,3 +27,6 @@ C++20 火柴人武器格斗游戏。`docs/总规划.md` 是最初的路线图，
 - 遵循现有风格：使用 `sf::` 命名空间、`#include "sim/..."` / `#include "front/..."` 路径，玩法代码中可以写注释。
 - 文件使用 CRLF 换行（`core.autocrlf=true`）；编辑时保持 CRLF，避免无意义的 diff 和 Git 警告。
 - 占位模块是有意保留的（`combat.cpp`、`ragdoll.cpp`、`bot.cpp`、`ability.cpp`、`map.cpp` 中的 `TODO`；`pose.cpp` 只有 `SolveKnee`）。路线图下一阶段是 D3 姿态/IK 渲染。
+
+## 其他文档
+- 武器制作：docs\武器制作流程.md
