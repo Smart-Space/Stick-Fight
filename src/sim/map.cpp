@@ -2,6 +2,7 @@
 #include <cctype>
 #include <cmath>
 #include <fstream>
+#include <initializer_list>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -19,14 +20,29 @@ namespace {
 
 using Json = nlohmann::json;
 
-constexpr float kMapPixelW = static_cast<float>(MAP_W * TILE_SIZE);
-constexpr float kMapPixelH = static_cast<float>(MAP_H * TILE_SIZE);
 constexpr uint32_t kTileGidMask = 0x1FFFFFFFu;
+
+bool IsValidMapSize(int width, int height) {
+    return width >= MAP_MIN_W && width <= MAP_MAX_W && height >= MAP_MIN_H &&
+           height <= MAP_MAX_H;
+}
+
+float MapPixelH(const TileMap& map) {
+    return static_cast<float>(map.height * TILE_SIZE);
+}
 
 constexpr float kDefaultSpringPower = 620.0f;
 constexpr int kDefaultSpikeDamage = 15;
 constexpr int kSpikeHitCooldownTicks = 45;
 constexpr float kDefaultPlatformSpeed = 60.0f;
+constexpr float kDefaultAccelPower = 5200.0f;
+constexpr float kDefaultAccelMaxSpeed = 520.0f;
+constexpr float kAccelLaneLength = 3.0f * static_cast<float>(TILE_SIZE);
+constexpr float kAccelLaneThickness = 16.0f;
+constexpr float kSpecialTerrainThickness = 10.0f;
+constexpr float kDefaultWormholeW = 32.0f;
+constexpr float kDefaultWormholeH = 16.0f;
+constexpr float kAttachTolerance = 6.0f;
 
 const char* const kFallbackMap[] = {
     "........................................",
@@ -66,18 +82,27 @@ std::string CompactKey(std::string_view text) {
 }
 
 bool ParseAsciiRows(TileMap& map, const std::vector<std::string>& lines) {
-    if (lines.empty() || lines.size() > static_cast<size_t>(MAP_H)) {
+    if (lines.empty() || lines.size() > static_cast<size_t>(MAP_MAX_H)) {
         return false;
     }
 
     TileMap result{};
     const int height = static_cast<int>(lines.size());
+    int width = 0;
+    for (const std::string& line : lines) {
+        if (line.size() > static_cast<size_t>(MAP_MAX_W)) {
+            return false;
+        }
+        width = std::max(width, static_cast<int>(line.size()));
+    }
+    if (!IsValidMapSize(width, height)) {
+        return false;
+    }
+    result.width = width;
+    result.height = height;
 
     for (int lineIndex = 0; lineIndex < height; ++lineIndex) {
         const std::string& line = lines[static_cast<size_t>(lineIndex)];
-        if (line.size() > static_cast<size_t>(MAP_W)) {
-            return false;
-        }
         // ASCII rows are top-down; sim rows are bottom-up (Y up).
         const int row = height - 1 - lineIndex;
         for (int col = 0; col < static_cast<int>(line.size()); ++col) {
@@ -164,6 +189,78 @@ std::string PropertyString(const Json& object, std::string_view compactKey, cons
     return prop->at("value").get<std::string>();
 }
 
+bool PropertyNumberAny(const Json& object, std::initializer_list<std::string_view> keys,
+                       float& outValue) {
+    for (const std::string_view key : keys) {
+        if (PropertyNumber(object, key, outValue)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool IsVerticalObject(const Json& object) {
+    const std::string orientation = CompactKey(PropertyString(object, "orientation", ""));
+    if (orientation == "vertical" || orientation == "v") {
+        return true;
+    }
+    if (orientation == "horizontal" || orientation == "h") {
+        return false;
+    }
+    const float w = object.value("width", 0.0f);
+    const float h = object.value("height", 0.0f);
+    return h > w;
+}
+
+// 解析方向：优先 direction 字符串（up/down/left/right），否则 dx/dy（Tiled 的 dy 向下），
+// 都未设置时使用 fallback（模拟坐标，Y 向上）。结果归一化为单位向量。
+Vec2 ParseDirection(const Json& object, Vec2 fallback) {
+    const std::string direction = CompactKey(PropertyString(object, "direction", ""));
+    if (direction == "up") {
+        return {0.0f, 1.0f};
+    }
+    if (direction == "down") {
+        return {0.0f, -1.0f};
+    }
+    if (direction == "left") {
+        return {-1.0f, 0.0f};
+    }
+    if (direction == "right") {
+        return {1.0f, 0.0f};
+    }
+    float dx = fallback.x;
+    float dyTiled = -fallback.y;
+    const bool hasX = PropertyNumberAny(object, {"dx", "dirx", "directionx"}, dx);
+    const bool hasY = PropertyNumberAny(object, {"dy", "diry", "directiony"}, dyTiled);
+    if (hasX || hasY) {
+        if (!std::isfinite(dx) || !std::isfinite(dyTiled)) {
+            return Normalize(fallback);
+        }
+        const Vec2 parsed = Normalize({dx, -dyTiled});
+        if (LengthSq(parsed) > 0.5f) {
+            return parsed;
+        }
+    }
+    const Vec2 normalizedFallback = Normalize(fallback);
+    return LengthSq(normalizedFallback) > 0.5f ? normalizedFallback : Vec2{0.0f, 1.0f};
+}
+
+int ParseWormholePair(const Json& object) {
+    float value = 0.0f;
+    if (!PropertyNumberAny(object, {"pair", "pairid", "pairindex", "channel", "link", "group"},
+                           value) ||
+        !std::isfinite(value)) {
+        return 0;
+    }
+    const int id = static_cast<int>(std::lround(value));
+    return (id > 0 && id < 32767) ? id : 0;
+}
+
+bool IsSpecialTerrainEntity(uint8_t type) {
+    return type == MAP_ENTITY_SPRING || type == MAP_ENTITY_SPIKE ||
+           type == MAP_ENTITY_ACCEL_LANE || type == MAP_ENTITY_WORMHOLE;
+}
+
 bool IsOneWayLayerKey(const std::string& key) {
     return key == "oneway" || key == "oneways" || key == "onewayplatform" ||
            key == "onewayplatforms" || key == "platform" || key == "platforms";
@@ -211,11 +308,13 @@ void ParseTileLayer(const Json& layer, uint8_t kind, TileMap& map) {
         throw std::runtime_error("Tiled tile layer data must be a JSON array (CSV/XML tile layer format)");
     }
     const Json& data = layer["data"];
-    const size_t expected = static_cast<size_t>(MAP_W * MAP_H);
+    const int width = map.width;
+    const int height = map.height;
+    const size_t expected = static_cast<size_t>(width * height);
     if (data.size() != expected) {
-        throw std::runtime_error("Tiled tile layer data size does not match 40x22 map");
+        throw std::runtime_error("Tiled tile layer data size does not match map width x height");
     }
-    for (int index = 0; index < MAP_W * MAP_H; ++index) {
+    for (int index = 0; index < width * height; ++index) {
         const Json& cell = data[static_cast<size_t>(index)];
         if (!cell.is_number_integer() && !cell.is_number_unsigned()) {
             throw std::runtime_error("Tiled tile layer gid must be an integer");
@@ -224,9 +323,9 @@ void ParseTileLayer(const Json& layer, uint8_t kind, TileMap& map) {
         if (gid == 0u) {
             continue;
         }
-        const int tiledRow = index / MAP_W; // Tiled rows are top-down
-        const int col = index % MAP_W;
-        const int row = MAP_H - 1 - tiledRow; // sim rows are bottom-up
+        const int tiledRow = index / width; // Tiled rows are top-down
+        const int col = index % width;
+        const int row = height - 1 - tiledRow; // sim rows are bottom-up
         if (kind == 1) {
             map.solid[row][col] = 1;
         } else {
@@ -277,7 +376,8 @@ int ParseSpawnIndex(const Json& object) {
 }
 
 // Tiled 对象矩形（y 向下，左上角）转换为模拟坐标 AABB（y 向上）。
-void ObjectToSimRect(const Json& object, float defaultW, float defaultH, Vec2& outMin, Vec2& outMax) {
+void ObjectToSimRect(const Json& object, float mapPixelH, float defaultW, float defaultH,
+                     Vec2& outMin, Vec2& outMax) {
     float x = object.value("x", 0.0f);
     float y = object.value("y", 0.0f);
     float w = object.value("width", 0.0f);
@@ -296,9 +396,9 @@ void ObjectToSimRect(const Json& object, float defaultW, float defaultH, Vec2& o
         }
     }
     outMin.x = x;
-    outMin.y = kMapPixelH - (y + h);
+    outMin.y = mapPixelH - (y + h);
     outMax.x = x + w;
-    outMax.y = kMapPixelH - y;
+    outMax.y = mapPixelH - y;
 }
 
 void ApplyEntityMoveOffset(MapEntity& entity) {
@@ -328,6 +428,7 @@ void ParseObjectLayer(const Json& layer, TileMap& map) {
     if (!layer.contains("objects") || !layer["objects"].is_array()) {
         return;
     }
+    const float mapPixelH = MapPixelH(map);
     for (const Json& object : layer["objects"]) {
         if (!object.is_object()) {
             continue;
@@ -348,7 +449,7 @@ void ParseObjectLayer(const Json& layer, TileMap& map) {
                 const float feetX = x + (w > 0.0f ? w * 0.5f : 0.0f);
                 const float feetY = y + (h > 0.0f ? h : 0.0f);
                 map.spawns[spawnIndex].x = feetX;
-                map.spawns[spawnIndex].y = (kMapPixelH - feetY) + ACTOR_HALF_H;
+                map.spawns[spawnIndex].y = (mapPixelH - feetY) + ACTOR_HALF_H;
                 map.spawnValid[spawnIndex] = 1;
             }
             continue;
@@ -357,7 +458,11 @@ void ParseObjectLayer(const Json& layer, TileMap& map) {
         if (nameKey == "spring" || nameKey == "springboard" || nameKey == "bouncepad" ||
             nameKey == "jumppad") {
             MapEntity& entity = AllocateEntity(map, MAP_ENTITY_SPRING);
-            ObjectToSimRect(object, static_cast<float>(TILE_SIZE), 10.0f, entity.min, entity.max);
+            const bool vertical = IsVerticalObject(object);
+            const float defaultW = vertical ? kSpecialTerrainThickness : static_cast<float>(TILE_SIZE);
+            const float defaultH = vertical ? static_cast<float>(TILE_SIZE) : kSpecialTerrainThickness;
+            ObjectToSimRect(object, mapPixelH, defaultW, defaultH, entity.min, entity.max);
+            entity.springDir = ParseDirection(object, vertical ? Vec2{-1.0f, 0.0f} : Vec2{0.0f, 1.0f});
             float power = PropertyNumberOr(object, "power", kDefaultSpringPower);
             if (!(power > 0.0f) || !std::isfinite(power)) {
                 power = kDefaultSpringPower;
@@ -373,7 +478,10 @@ void ParseObjectLayer(const Json& layer, TileMap& map) {
         if (nameKey == "spike" || nameKey == "spikes" || nameKey == "hazard" ||
             nameKey == "hazards") {
             MapEntity& entity = AllocateEntity(map, MAP_ENTITY_SPIKE);
-            ObjectToSimRect(object, static_cast<float>(TILE_SIZE), 10.0f, entity.min, entity.max);
+            const bool vertical = IsVerticalObject(object);
+            const float defaultW = vertical ? kSpecialTerrainThickness : static_cast<float>(TILE_SIZE);
+            const float defaultH = vertical ? static_cast<float>(TILE_SIZE) : kSpecialTerrainThickness;
+            ObjectToSimRect(object, mapPixelH, defaultW, defaultH, entity.min, entity.max);
             float damage = PropertyNumberOr(object, "damage", static_cast<float>(kDefaultSpikeDamage));
             if (!std::isfinite(damage)) {
                 damage = static_cast<float>(kDefaultSpikeDamage);
@@ -386,11 +494,57 @@ void ParseObjectLayer(const Json& layer, TileMap& map) {
             continue;
         }
 
+        if (nameKey == "accel" || nameKey == "accellane" || nameKey == "acceleration" ||
+            nameKey == "accelerationlane" || nameKey == "speedboost" ||
+            nameKey == "speedboostlane" || nameKey == "boost" || nameKey == "boostlane" ||
+            nameKey == "speedlane") {
+            MapEntity& entity = AllocateEntity(map, MAP_ENTITY_ACCEL_LANE);
+            const bool vertical = IsVerticalObject(object);
+            const float defaultW = vertical ? kAccelLaneThickness : kAccelLaneLength;
+            const float defaultH = vertical ? kAccelLaneLength : kAccelLaneThickness;
+            ObjectToSimRect(object, mapPixelH, defaultW, defaultH, entity.min, entity.max);
+            entity.accelDir =
+                ParseDirection(object, vertical ? Vec2{0.0f, 1.0f} : Vec2{1.0f, 0.0f});
+            float power = 0.0f;
+            if (!PropertyNumberAny(object, {"accel", "acceleration", "power", "strength"},
+                                   power) ||
+                !(power > 0.0f) || !std::isfinite(power)) {
+                power = kDefaultAccelPower;
+            }
+            entity.accelPower = Clamp(power, 100.0f, 10000.0f);
+            float maxSpeed = 0.0f;
+            if (!PropertyNumberAny(object, {"maxspeed", "maxvelocity", "speedlimit"}, maxSpeed) ||
+                !std::isfinite(maxSpeed)) {
+                maxSpeed = kDefaultAccelMaxSpeed;
+            }
+            entity.accelMaxSpeed = Clamp(maxSpeed, 0.0f, 3000.0f);
+            entity.baseMin = entity.min;
+            entity.baseMax = entity.max;
+            entity.prevMin = entity.min;
+            entity.prevMax = entity.max;
+            continue;
+        }
+
+        if (nameKey == "wormhole" || nameKey == "wormholes" || nameKey == "portal" ||
+            nameKey == "portals" || nameKey == "teleporter" || nameKey == "teleporters") {
+            MapEntity& entity = AllocateEntity(map, MAP_ENTITY_WORMHOLE);
+            const bool vertical = IsVerticalObject(object);
+            const float defaultW = vertical ? kDefaultWormholeH : kDefaultWormholeW;
+            const float defaultH = vertical ? kDefaultWormholeW : kDefaultWormholeH;
+            ObjectToSimRect(object, mapPixelH, defaultW, defaultH, entity.min, entity.max);
+            entity.wormholePair = static_cast<int16_t>(ParseWormholePair(object));
+            entity.baseMin = entity.min;
+            entity.baseMax = entity.max;
+            entity.prevMin = entity.min;
+            entity.prevMax = entity.max;
+            continue;
+        }
+
         if (nameKey == "movingplatform" || nameKey == "movingplatforms" ||
             nameKey == "platformmoving" || nameKey == "moveplatform") {
             MapEntity& entity = AllocateEntity(map, MAP_ENTITY_MOVING_PLATFORM);
-            ObjectToSimRect(object, 3.0f * static_cast<float>(TILE_SIZE), 14.0f, entity.min,
-                            entity.max);
+            ObjectToSimRect(object, mapPixelH, 3.0f * static_cast<float>(TILE_SIZE), 14.0f,
+                            entity.min, entity.max);
             entity.baseMin = entity.min;
             entity.baseMax = entity.max;
             float dx = PropertyNumberOr(object, "dx", 0.0f);
@@ -433,6 +587,135 @@ void ParseObjectLayer(const Json& layer, TileMap& map) {
     }
 }
 
+// 虫洞按对绑定：显式 pair 属性相同且恰好两个时成对；未设置 pair 的虫洞按出现顺序
+// 每两个配成一对。无法配对的虫洞保持 wormholeLink = -1（游戏中不触发传送）。
+void LinkWormholes(TileMap& map) {
+    int maxPair = 0;
+    for (int i = 0; i < map.entityCount; ++i) {
+        MapEntity& entity = map.entities[i];
+        if (entity.type != MAP_ENTITY_WORMHOLE) {
+            continue;
+        }
+        entity.wormholeLink = -1;
+        if (entity.wormholePair > 0) {
+            maxPair = std::max(maxPair, static_cast<int>(entity.wormholePair));
+        }
+    }
+
+    // 显式 pair id 的分组。
+    for (int i = 0; i < map.entityCount; ++i) {
+        MapEntity& entity = map.entities[i];
+        if (entity.type != MAP_ENTITY_WORMHOLE || entity.wormholePair <= 0 ||
+            entity.wormholeLink >= 0) {
+            continue;
+        }
+        int other = -1;
+        int count = 0;
+        for (int j = 0; j < map.entityCount; ++j) {
+            if (j == i) {
+                continue;
+            }
+            const MapEntity& candidate = map.entities[j];
+            if (candidate.type == MAP_ENTITY_WORMHOLE &&
+                candidate.wormholePair == entity.wormholePair) {
+                other = j;
+                ++count;
+            }
+        }
+        if (count == 1 && other >= 0) {
+            entity.wormholeLink = static_cast<int16_t>(other);
+            map.entities[other].wormholeLink = static_cast<int16_t>(i);
+        }
+    }
+
+    // 没有显式 pair 的虫洞依次两两配对。
+    int pending = -1;
+    int nextPair = maxPair + 1;
+    for (int i = 0; i < map.entityCount; ++i) {
+        MapEntity& entity = map.entities[i];
+        if (entity.type != MAP_ENTITY_WORMHOLE || entity.wormholePair > 0 ||
+            entity.wormholeLink >= 0) {
+            continue;
+        }
+        if (pending < 0) {
+            pending = i;
+            continue;
+        }
+        MapEntity& first = map.entities[pending];
+        const int pairId = std::min(nextPair++, 32767);
+        first.wormholePair = static_cast<int16_t>(pairId);
+        entity.wormholePair = static_cast<int16_t>(pairId);
+        first.wormholeLink = static_cast<int16_t>(i);
+        entity.wormholeLink = static_cast<int16_t>(pending);
+        pending = -1;
+    }
+}
+
+// 特殊地形（弹簧/尖刺/加速通道/虫洞）可以放在任意瓦片平台或移动平台上；
+// 若任意一边与某移动平台对应边贴合（6px 内且投影有重叠），则记录父平台，
+// 之后随平台一起平移。支持放在平台上方、下方、左侧和右侧。
+void AttachEntitiesToPlatforms(TileMap& map) {
+    for (int i = 0; i < map.entityCount; ++i) {
+        MapEntity& entity = map.entities[i];
+        if (!IsSpecialTerrainEntity(entity.type)) {
+            continue;
+        }
+        entity.parentPlatform = -1;
+        int bestPlatform = -1;
+        float bestDist = 1e9f;
+        for (int j = 0; j < map.entityCount; ++j) {
+            const MapEntity& platform = map.entities[j];
+            if (platform.type != MAP_ENTITY_MOVING_PLATFORM) {
+                continue;
+            }
+            const float distTop = std::fabs(entity.baseMin.y - platform.baseMax.y);
+            const float distBottom = std::fabs(entity.baseMax.y - platform.baseMin.y);
+            const float distLeft = std::fabs(entity.baseMin.x - platform.baseMax.x);
+            const float distRight = std::fabs(entity.baseMax.x - platform.baseMin.x);
+            const bool overlapX = entity.baseMin.x < platform.baseMax.x &&
+                                  entity.baseMax.x > platform.baseMin.x;
+            const bool overlapY = entity.baseMin.y < platform.baseMax.y &&
+                                  entity.baseMax.y > platform.baseMin.y;
+            float best = 1e9f;
+            if (overlapX) {
+                best = std::min(best, std::min(distTop, distBottom));
+            }
+            if (overlapY) {
+                best = std::min(best, std::min(distLeft, distRight));
+            }
+            if (best <= kAttachTolerance && best < bestDist) {
+                bestDist = best;
+                bestPlatform = j;
+            }
+        }
+        if (bestPlatform >= 0) {
+            entity.parentPlatform = static_cast<int16_t>(bestPlatform);
+            const MapEntity& platform = map.entities[bestPlatform];
+            const Vec2 offset = platform.min - platform.baseMin;
+            entity.min = entity.baseMin + offset;
+            entity.max = entity.baseMax + offset;
+            entity.prevMin = entity.min;
+            entity.prevMax = entity.max;
+        }
+    }
+}
+
+void TranslateActorForTeleport(Actor& actor, Vec2 delta) {
+    actor.pos += delta;
+    actor.prevPos += delta;
+    actor.pose.hip += delta;
+    actor.pose.prevHip += delta;
+    actor.pose.footL += delta;
+    actor.pose.footR += delta;
+    actor.pose.prevFootL += delta;
+    actor.pose.prevFootR += delta;
+    actor.pose.stepFrom += delta;
+    actor.pose.stepTarget += delta;
+    actor.weaponPose.grip += delta;
+    actor.weaponPose.prevGrip += delta;
+    actor.onGround = 0;
+}
+
 bool ActorOverlapsRect(const Actor& actor, Vec2 min, Vec2 max) {
     return actor.pos.x + ACTOR_HALF_W > min.x && actor.pos.x - ACTOR_HALF_W < max.x &&
            actor.pos.y + ACTOR_HALF_H > min.y && actor.pos.y - ACTOR_HALF_H < max.y;
@@ -460,7 +743,7 @@ bool LoadMapAscii(TileMap& map, const char* path) {
             continue;
         }
         lines.push_back(line);
-        if (lines.size() > static_cast<size_t>(MAP_H)) {
+        if (lines.size() > static_cast<size_t>(MAP_MAX_H)) {
             return false;
         }
     }
@@ -481,7 +764,9 @@ bool LoadMapTiled(TileMap& map, const char* path) {
         if (!root.is_object()) {
             return false;
         }
-        if (root.value("width", 0) != MAP_W || root.value("height", 0) != MAP_H) {
+        const int width = root.value("width", 0);
+        const int height = root.value("height", 0);
+        if (!IsValidMapSize(width, height)) {
             return false;
         }
         if (root.value("tilewidth", 0) != TILE_SIZE || root.value("tileheight", 0) != TILE_SIZE) {
@@ -492,6 +777,8 @@ bool LoadMapTiled(TileMap& map, const char* path) {
         }
 
         TileMap result{};
+        result.width = width;
+        result.height = height;
         for (const Json& layer : root["layers"]) {
             if (!layer.is_object()) {
                 continue;
@@ -506,6 +793,8 @@ bool LoadMapTiled(TileMap& map, const char* path) {
                 ParseObjectLayer(layer, result);
             }
         }
+        LinkWormholes(result);
+        AttachEntitiesToPlatforms(result);
 
         map = result;
         return true;
@@ -668,6 +957,24 @@ void StepMapEntities(World& world) {
             }
         }
     }
+
+    // 附着在移动平台上的特殊地形（弹簧/尖刺/加速通道/虫洞）跟随父平台位移。
+    for (int i = 0; i < world.map.entityCount && i < MAX_MAP_ENTITIES; ++i) {
+        MapEntity& entity = world.map.entities[i];
+        if (entity.active == 0 || entity.parentPlatform < 0 ||
+            entity.parentPlatform >= world.map.entityCount) {
+            continue;
+        }
+        const MapEntity& platform = world.map.entities[entity.parentPlatform];
+        if (platform.type != MAP_ENTITY_MOVING_PLATFORM) {
+            continue;
+        }
+        entity.prevMin = entity.min;
+        entity.prevMax = entity.max;
+        const Vec2 offset = platform.min - platform.baseMin;
+        entity.min = entity.baseMin + offset;
+        entity.max = entity.baseMax + offset;
+    }
 }
 
 void StepMapTriggers(World& world) {
@@ -693,7 +1000,14 @@ void StepMapTriggers(World& world) {
                     continue; // onStay：同一次接触只弹射一次，离开后可再次触发
                 }
                 entity.overlapMask = static_cast<uint8_t>(entity.overlapMask | bit);
-                actor.vel.y = std::max(actor.vel.y, entity.springPower);
+                Vec2 dir = Normalize(entity.springDir);
+                if (LengthSq(dir) <= 0.5f) {
+                    dir = {0.0f, 1.0f};
+                }
+                const float along = Dot(actor.vel, dir);
+                if (along < entity.springPower) {
+                    actor.vel += dir * (entity.springPower - along);
+                }
                 actor.onGround = 0;
                 actor.coyoteTicks = 0;
                 actor.jumpBufferTicks = 0;
@@ -724,6 +1038,59 @@ void StepMapTriggers(World& world) {
                 if (actor.hp <= 0 && actor.dead == 0) {
                     InitRagdoll(world, ai, {dir, 0.0f});
                 }
+            }
+        } else if (entity.type == MAP_ENTITY_ACCEL_LANE) {
+            Vec2 dir = Normalize(entity.accelDir);
+            if (LengthSq(dir) <= 0.5f) {
+                dir = {1.0f, 0.0f};
+            }
+            for (int ai = 0; ai < MAX_ACTORS; ++ai) {
+                Actor& actor = world.actors[ai];
+                if (actor.active == 0 || actor.dead != 0) {
+                    continue;
+                }
+                if (!ActorOverlapsRect(actor, entity.min, entity.max)) {
+                    continue;
+                }
+                const float along = Dot(actor.vel, dir);
+                if (entity.accelMaxSpeed > 0.0f && along >= entity.accelMaxSpeed) {
+                    continue;
+                }
+                float add = entity.accelPower * DT;
+                if (entity.accelMaxSpeed > 0.0f) {
+                    add = std::min(add, std::max(0.0f, entity.accelMaxSpeed - along));
+                }
+                actor.vel += dir * add;
+            }
+        } else if (entity.type == MAP_ENTITY_WORMHOLE) {
+            if (entity.wormholeLink < 0 || entity.wormholeLink >= world.map.entityCount) {
+                continue;
+            }
+            MapEntity& target = world.map.entities[entity.wormholeLink];
+            if (target.active == 0 || target.type != MAP_ENTITY_WORMHOLE) {
+                continue;
+            }
+            for (int ai = 0; ai < MAX_ACTORS; ++ai) {
+                Actor& actor = world.actors[ai];
+                const uint8_t bit = static_cast<uint8_t>(1u << ai);
+                if (actor.active == 0 || actor.dead != 0) {
+                    entity.overlapMask = static_cast<uint8_t>(entity.overlapMask & ~bit);
+                    continue;
+                }
+                if (!ActorOverlapsRect(actor, entity.min, entity.max)) {
+                    entity.overlapMask = static_cast<uint8_t>(entity.overlapMask & ~bit);
+                    continue;
+                }
+                if ((entity.overlapMask & bit) != 0) {
+                    continue; // 传送后尚未离开此虫洞
+                }
+                entity.overlapMask = static_cast<uint8_t>(entity.overlapMask | bit);
+                target.overlapMask = static_cast<uint8_t>(target.overlapMask | bit);
+                const Vec2 sourceCenter{(entity.min.x + entity.max.x) * 0.5f,
+                                        (entity.min.y + entity.max.y) * 0.5f};
+                const Vec2 targetCenter{(target.min.x + target.max.x) * 0.5f,
+                                        (target.min.y + target.max.y) * 0.5f};
+                TranslateActorForTeleport(actor, targetCenter - sourceCenter);
             }
         }
     }

@@ -240,16 +240,16 @@ bool FindSweptCircleBodyOverlap(const World& world, const Actor& actor, Vec2 sta
 }
 
 bool CircleTouchesPistolTerrain(const World& world, Vec2 center, float radius, bool platformsSolid) {
-    const float worldWidth = static_cast<float>(MAP_W * TILE_SIZE);
+    const float worldWidth = static_cast<float>(world.map.width * TILE_SIZE);
     if (center.x - radius < 0.0f || center.x + radius > worldWidth ||
         center.y - radius < 0.0f) {
         return true;
     }
 
     const int tx0 = std::max(0, static_cast<int>(std::floor((center.x - radius) / TILE_SIZE)));
-    const int tx1 = std::min(MAP_W - 1, static_cast<int>(std::floor((center.x + radius) / TILE_SIZE)));
+    const int tx1 = std::min(world.map.width - 1, static_cast<int>(std::floor((center.x + radius) / TILE_SIZE)));
     const int ty0 = std::max(0, static_cast<int>(std::floor((center.y - radius) / TILE_SIZE)));
-    const int ty1 = std::min(MAP_H - 1, static_cast<int>(std::floor((center.y + radius) / TILE_SIZE)));
+    const int ty1 = std::min(world.map.height - 1, static_cast<int>(std::floor((center.y + radius) / TILE_SIZE)));
     for (int ty = ty0; ty <= ty1; ++ty) {
         for (int tx = tx0; tx <= tx1; ++tx) {
             // platformsSolid：单向平台按完整实体块参与碰撞（AK47 大招四面反弹）。
@@ -291,7 +291,7 @@ struct PistolCollision {
 // platformsSolid 时单向平台与实体格子一样按完整方块求法向（AK47 大招四面反弹）。
 void SolveTerrainContactNormal(const World& world, Vec2 center, float radius,
                                bool platformsSolid, Vec2& outNormal) {
-    const float worldWidth = static_cast<float>(MAP_W * TILE_SIZE);
+    const float worldWidth = static_cast<float>(world.map.width * TILE_SIZE);
     outNormal = {0.0f, 1.0f};
     if (center.x - radius < 0.0f) {
         outNormal = {1.0f, 0.0f};
@@ -309,9 +309,9 @@ void SolveTerrainContactNormal(const World& world, Vec2 center, float radius,
     bool found = false;
     float bestDepth = 0.0f;
     const int tx0 = std::max(0, static_cast<int>(std::floor((center.x - radius) / TILE_SIZE)));
-    const int tx1 = std::min(MAP_W - 1, static_cast<int>(std::floor((center.x + radius) / TILE_SIZE)));
+    const int tx1 = std::min(world.map.width - 1, static_cast<int>(std::floor((center.x + radius) / TILE_SIZE)));
     const int ty0 = std::max(0, static_cast<int>(std::floor((center.y - radius) / TILE_SIZE)));
-    const int ty1 = std::min(MAP_H - 1, static_cast<int>(std::floor((center.y + radius) / TILE_SIZE)));
+    const int ty1 = std::min(world.map.height - 1, static_cast<int>(std::floor((center.y + radius) / TILE_SIZE)));
     for (int ty = ty0; ty <= ty1; ++ty) {
         for (int tx = tx0; tx <= tx1; ++tx) {
             const float minX = static_cast<float>(tx * TILE_SIZE);
@@ -383,9 +383,9 @@ bool FindPistolTerrainHit(const World& world, const SkillEntity& entity, Vec2 st
         if (!hit && !platformsSolid) {
             // 普通子弹/射线：单向平台只在从上方越过时挡下（下方可穿过）。
             const int tx0 = std::max(0, static_cast<int>(std::floor((pos.x - entity.radius) / TILE_SIZE)));
-            const int tx1 = std::min(MAP_W - 1, static_cast<int>(std::floor((pos.x + entity.radius) / TILE_SIZE)));
+            const int tx1 = std::min(world.map.width - 1, static_cast<int>(std::floor((pos.x + entity.radius) / TILE_SIZE)));
             for (int tx = tx0; tx <= tx1 && !hit; ++tx) {
-                for (int ty = 0; ty < MAP_H; ++ty) {
+                for (int ty = 0; ty < world.map.height; ++ty) {
                     if (world.map.oneWay[ty][tx] == 0) {
                         continue;
                     }
@@ -1260,8 +1260,8 @@ void StepSkillEntities(World& world) {
             entity.pos = end;
             if (akSmall || akUlt) {
                 // 无限射程：飞出地图足够远后回收，避免实体永久占用池位。
-                const float worldW = static_cast<float>(MAP_W * TILE_SIZE);
-                const float worldH = static_cast<float>(MAP_H * TILE_SIZE);
+                const float worldW = static_cast<float>(world.map.width * TILE_SIZE);
+                const float worldH = static_cast<float>(world.map.height * TILE_SIZE);
                 if (entity.pos.x < -kAkOutOfBoundsMargin ||
                     entity.pos.x > worldW + kAkOutOfBoundsMargin ||
                     entity.pos.y < -kAkOutOfBoundsMargin ||
@@ -1447,8 +1447,8 @@ void StepSkillEntities(World& world) {
             }
 
             // 仅飞出地图外时回收（地图内无限飞行，不按时间/距离消失）。
-            const float mapW = static_cast<float>(MAP_W * TILE_SIZE);
-            const float mapH = static_cast<float>(MAP_H * TILE_SIZE);
+            const float mapW = static_cast<float>(world.map.width * TILE_SIZE);
+            const float mapH = static_cast<float>(world.map.height * TILE_SIZE);
             if (entity.pos.x < 0.0f || entity.pos.x > mapW || entity.pos.y < 0.0f ||
                 entity.pos.y > mapH) {
                 DeactivateSkillEntity(entity);

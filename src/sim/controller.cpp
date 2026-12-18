@@ -39,12 +39,12 @@ bool TouchingSolidEntity(const World& w, int self) {
     return false;
 }
 
-// 角色始终留在关卡矩形内，防止从顶部/侧边“出框”。
-void ClampActorToWorld(Actor& a) {
+// 角色始终留在当前地图矩形内，防止从顶部/侧边“出框”。
+void ClampActorToWorld(const World& world, Actor& a) {
     const float minX = ACTOR_HALF_W;
-    const float maxX = static_cast<float>(MAP_W * TILE_SIZE) - ACTOR_HALF_W;
+    const float maxX = static_cast<float>(world.map.width * TILE_SIZE) - ACTOR_HALF_W;
     const float minY = ACTOR_HALF_H;
-    const float maxY = static_cast<float>(MAP_H * TILE_SIZE) - ACTOR_HALF_H;
+    const float maxY = static_cast<float>(world.map.height * TILE_SIZE) - ACTOR_HALF_H;
 
     if (a.pos.x < minX) {
         a.pos.x = minX;
@@ -195,7 +195,7 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
         a.landingImpact = landImpact;
     }
 
-    ClampActorToWorld(a);
+    ClampActorToWorld(world, a);
 
     a.prevButtons = cmd.buttons;
 }

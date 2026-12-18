@@ -13,13 +13,13 @@ namespace sf {
 namespace {
 
 bool IsSolidTile(const World& w, int tx, int ty) {
-    if (tx < 0 || tx >= MAP_W) {
+    if (tx < 0 || tx >= w.map.width) {
         return true; // side walls
     }
     if (ty < 0) {
         return true; // bottom of the world is solid
     }
-    if (ty >= MAP_H) {
+    if (ty >= w.map.height) {
         return false; // open sky
     }
     return w.map.solid[ty][tx] != 0 || w.map.oneWay[ty][tx] != 0;
@@ -409,7 +409,7 @@ bool HasGroundSupportAtX(const World& world, float x, float surfaceY) {
     const int tx = static_cast<int>(std::floor(x / static_cast<float>(TILE_SIZE)));
     // 探测脚底表面下方一点点的格子；只接受顶面高度与 surfaceY 相符的地面。
     const int ty = static_cast<int>(std::floor((surfaceY - 0.5f) / static_cast<float>(TILE_SIZE)));
-    if (tx < 0 || tx >= MAP_W || ty < 0 || ty >= MAP_H) {
+    if (tx < 0 || tx >= world.map.width || ty < 0 || ty >= world.map.height) {
         return false;
     }
     if (world.map.solid[ty][tx] != 0 || world.map.oneWay[ty][tx] != 0) {

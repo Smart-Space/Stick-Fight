@@ -330,8 +330,8 @@ void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p) {
 
 
 // 落地后本帧只贴地，不做闲立归位迈步。
-void UpdateGroundedFeet(const Tuning& t, const Actor& actor, StickPose& p, float groundY, bool justLanded,
-                        bool holdStand) {
+void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor, StickPose& p,
+                        float groundY, bool justLanded, bool holdStand) {
     const float spread = std::max(0.0f, t.footSpread);
     const float legLen = std::max(4.0f, t.legLen);
     const float standRatio = Clamp(t.hipHeightRatio, 0.2f, 0.96f);
@@ -341,7 +341,7 @@ void UpdateGroundedFeet(const Tuning& t, const Actor& actor, StickPose& p, float
     // 移动时双脚几乎走同一条直线（避免螃蟹步），只在前进方向前后交替落步。
     const float moveSpread = std::min(spread, legLen * 0.03f);
     const float maxHorizReach = std::sqrt(std::max(0.0f, legLen * legLen - hipHeight * hipHeight));
-    const float worldW = static_cast<float>(MAP_W * TILE_SIZE);
+    const float worldW = static_cast<float>(world.map.width * TILE_SIZE);
 
     // 根据移动速度限制单步时长：步幅不能超过腿的可达范围，速度越快步频自动加快。
     const float speedAbs = std::fabs(actor.vel.x);
@@ -869,7 +869,7 @@ void StepStickPose(World& world, int actorIndex) {
 
     // Feet: world-locked gait on ground, spring-damper physics in air.
     if (grounded) {
-        UpdateGroundedFeet(t, actor, p, groundY, justLanded, recovering);
+        UpdateGroundedFeet(world, t, actor, p, groundY, justLanded, recovering);
         EnforceThighSpreadLimit(t, p, groundY + legLen * 0.96f);
     } else {
         UpdateAirFeet(t, actor, p, legLen, rootDelta);

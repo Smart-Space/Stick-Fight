@@ -172,8 +172,8 @@ bool ResolveShieldTerrainBounce(const World& world, SkillEntity& entity, float r
         }
     };
 
-    const float worldW = static_cast<float>(MAP_W * TILE_SIZE);
-    const float worldH = static_cast<float>(MAP_H * TILE_SIZE);
+    const float worldW = static_cast<float>(world.map.width * TILE_SIZE);
+    const float worldH = static_cast<float>(world.map.height * TILE_SIZE);
     if (entity.pos.x - radius < 0.0f) {
         consider({1.0f, 0.0f}, radius - entity.pos.x);
     }
@@ -188,9 +188,9 @@ bool ResolveShieldTerrainBounce(const World& world, SkillEntity& entity, float r
     }
 
     const int tx0 = std::max(0, static_cast<int>(std::floor((entity.pos.x - radius) / TILE_SIZE)));
-    const int tx1 = std::min(MAP_W - 1, static_cast<int>(std::floor((entity.pos.x + radius) / TILE_SIZE)));
+    const int tx1 = std::min(world.map.width - 1, static_cast<int>(std::floor((entity.pos.x + radius) / TILE_SIZE)));
     const int ty0 = std::max(0, static_cast<int>(std::floor((entity.pos.y - radius) / TILE_SIZE)));
-    const int ty1 = std::min(MAP_H - 1, static_cast<int>(std::floor((entity.pos.y + radius) / TILE_SIZE)));
+    const int ty1 = std::min(world.map.height - 1, static_cast<int>(std::floor((entity.pos.y + radius) / TILE_SIZE)));
     for (int ty = ty0; ty <= ty1; ++ty) {
         for (int tx = tx0; tx <= tx1; ++tx) {
             // 飞盾与平台/实心块：平台对飞盾同样按完整实体参与反弹（四面均可撞）。

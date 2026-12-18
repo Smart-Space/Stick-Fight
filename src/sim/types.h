@@ -30,9 +30,15 @@ constexpr int MAX_ACTORS = 4;
 // Fixed projectile capacity (used from D8 onward).
 constexpr int MAX_PROJECTILES = 256;
 
-// Tile map dimensions (40 x 22 tiles at 32 px = 1280 x 704 world units).
-constexpr int MAP_W = 40;
-constexpr int MAP_H = 22;
+// 地图允许的最大尺寸（40 x 22 格，每格 32px = 1280 x 704 世界单位）；
+// 实际地图宽高由 TileMap::width/height 和 Tiled .tmj 根字段决定，范围 1..最大。
+constexpr int MAP_MAX_W = 40;
+constexpr int MAP_MAX_H = 22;
+constexpr int MAP_MIN_W = 1;
+constexpr int MAP_MIN_H = 1;
+// 兼容旧名称：它们表示最大尺寸，不是运行时地图尺寸。
+constexpr int MAP_W = MAP_MAX_W;
+constexpr int MAP_H = MAP_MAX_H;
 constexpr int TILE_SIZE = 32;
 
 // Actor root reference extent (world units, sim Y axis points up).
@@ -146,6 +152,8 @@ enum MapEntityType : uint8_t {
     MAP_ENTITY_SPRING = 1,
     MAP_ENTITY_SPIKE = 2,
     MAP_ENTITY_MOVING_PLATFORM = 3,
+    MAP_ENTITY_ACCEL_LANE = 4,
+    MAP_ENTITY_WORMHOLE = 5,
 };
 
 struct MapEntity {
@@ -154,6 +162,9 @@ struct MapEntity {
     // spring：已触发接触的角色位掩码（离开后清除，用于 onEnter 边沿触发）。
     uint8_t overlapMask = 0;
     uint8_t reserved = 0;
+    // 弹簧/尖刺附着在移动平台上时的父平台下标（-1 = 不附着，随平台一起移动）。
+    int16_t parentPlatform = -1;
+    uint16_t attachPad = 0;
 
     // 当前世界 AABB（模拟坐标，Y 向上）；prev 用于渲染插值。
     Vec2 min{};
@@ -171,17 +182,32 @@ struct MapEntity {
     int8_t moveDir = 1;
     uint8_t movePad = 0;
 
-    // 弹簧起跳速度（世界单位/秒）；尖刺伤害与每角色受击冷却。
+    // 弹簧起跳方向与速度；尖刺伤害与每角色受击冷却。
+    Vec2 springDir{0.0f, 1.0f};
     float springPower = 0.0f;
     int spikeDamage = 0;
     uint16_t spikeCooldown[MAX_ACTORS] = {};
+
+    // 加速通道：沿 dir 增加速度，最高不超过 maxSpeed（<=0 表示不限制）。
+    Vec2 accelDir{1.0f, 0.0f};
+    float accelPower = 0.0f;
+    float accelMaxSpeed = 0.0f;
+
+    // 虫洞：总是按对绑定；wormholeLink 为配对虫洞实体下标（-1 = 未配对），
+    // wormholePair 用于渲染配对颜色 / 编辑显示。overlapMask 用于防止传送到出口后
+    // 在仍与出口重叠时立刻反向传送，离开出口后清除。
+    int16_t wormholeLink = -1;
+    int16_t wormholePair = 0;
 };
 static_assert(std::is_trivially_copyable_v<MapEntity>, "MapEntity must stay trivially copyable");
 
 // Tile collision grid. Row 0 is the bottom row in sim space (Y up).
+// 数组按最大尺寸分配，只有 [0, height) x [0, width) 是当前地图的有效范围。
 struct TileMap {
-    uint8_t solid[MAP_H][MAP_W] = {};
-    uint8_t oneWay[MAP_H][MAP_W] = {};
+    int width = MAP_MAX_W;
+    int height = MAP_MAX_H;
+    uint8_t solid[MAP_MAX_H][MAP_MAX_W] = {};
+    uint8_t oneWay[MAP_MAX_H][MAP_MAX_W] = {};
     Vec2 spawns[MAX_ACTORS] = {};
     uint8_t spawnValid[MAX_ACTORS] = {};
     MapEntity entities[MAX_MAP_ENTITIES] = {};

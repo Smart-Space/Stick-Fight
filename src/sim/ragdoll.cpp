@@ -20,10 +20,10 @@ constexpr float kMaxRagdollNodeSpeed = 950.0f;
 constexpr float kDeathToppleSpin = 1.8f; // rad/s，仅给死亡瘫倒一个明确倒向
 
 bool IsTileSolidForRagdoll(const World& world, int tx, int ty) {
-    if (tx < 0 || tx >= MAP_W || ty < 0) {
+    if (tx < 0 || tx >= world.map.width || ty < 0) {
         return true;
     }
-    if (ty >= MAP_H) {
+    if (ty >= world.map.height) {
         return false;
     }
     return world.map.solid[ty][tx] != 0 || world.map.oneWay[ty][tx] != 0;
@@ -82,8 +82,8 @@ Vec2 ClampSpeed(Vec2 v, float maxSpeed) {
 
 bool ResolveNodeTiles(const World& world, RagdollNode& node, Vec2& outNormal) {
     const float r = std::max(0.5f, node.radius);
-    const float worldW = static_cast<float>(MAP_W * TILE_SIZE);
-    const float worldH = static_cast<float>(MAP_H * TILE_SIZE);
+    const float worldW = static_cast<float>(world.map.width * TILE_SIZE);
+    const float worldH = static_cast<float>(world.map.height * TILE_SIZE);
     bool touched = false;
     Vec2 lastNormal{};
 
@@ -112,9 +112,9 @@ bool ResolveNodeTiles(const World& world, RagdollNode& node, Vec2& outNormal) {
         int ty0 = static_cast<int>(std::floor((node.pos.y - r) / static_cast<float>(TILE_SIZE)));
         int ty1 = static_cast<int>(std::floor((node.pos.y + r) / static_cast<float>(TILE_SIZE)));
         tx0 = std::max(tx0, 0);
-        tx1 = std::min(tx1, MAP_W - 1);
+        tx1 = std::min(tx1, world.map.width - 1);
         ty0 = std::max(ty0, 0);
-        ty1 = std::min(ty1, MAP_H - 1);
+        ty1 = std::min(ty1, world.map.height - 1);
 
         bool found = false;
         float bestDepth = 0.0f;

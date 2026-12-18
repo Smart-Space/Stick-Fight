@@ -381,7 +381,10 @@ int RunApp() {
 
         cam.screenW = GetScreenWidth();
         cam.screenH = GetScreenHeight();
-        cam.FitWorld(static_cast<float>(MAP_W * TILE_SIZE), static_cast<float>(MAP_H * TILE_SIZE), 1.0f);
+        // 游戏端地图展示区域固定为最大尺寸 40x22 的世界框（地图 UI 尺寸不随地图缩小而放大）；
+        // 小地图始终锚定在左下角，只绘制其自身的 width x height 范围。
+        cam.FitWorld(static_cast<float>(MAP_MAX_W * TILE_SIZE),
+                     static_cast<float>(MAP_MAX_H * TILE_SIZE), 1.0f);
 
         front::HudInfo hud{};
         hud.fps = GetFPS();

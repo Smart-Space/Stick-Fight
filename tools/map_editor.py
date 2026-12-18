@@ -1,0 +1,2987 @@
+"""StickFight 地图编辑器（D10 Tiled .tmj 地图）。
+
+独立 Tkinter 工具，用于编辑最大 40×22、32px 格子的 Tiled JSON 地图
+（地图尺寸可设为 1..40 × 1..22 格）：
+  - 加载/保存与游戏运行时一致的 .tmj（数组格式 tile layer + objectgroup）。
+  - 可设置地图宽高（工具栏“地图尺寸…”），
+    缩小/放大时保持左下角对齐（底边与左边不变）。
+  - 绘制实心块（solid）/单向平台（one_way）瓦片，支持拖动连续绘制与橡皮擦。
+  - 放置/选择/拖动/删除 spawn1..4、弹簧板（spring）、尖刺（spike）、
+    加速通道（accel）、虫洞对（wormhole）、移动平台（moving_platform），并编辑其属性。
+  - 特殊地形支持横向/竖向摆放；虫洞自动成对（两端同 pair id，删除时成对删除）。
+  - 弹簧板/尖刺/加速通道/虫洞可贴在移动平台任意一边（6px 内）并随平台移动；
+    设计器用对象列表标签、画布连线和属性面板标明绑定的移动平台。
+  - 撤销/重做（Ctrl+Z / Ctrl+Y）、保存（Ctrl+S）、打开（Ctrl+O）、新建（Ctrl+N）。
+
+用法：
+  python tools/map_editor.py [map.tmj]
+
+工具只用于地图编辑，不参与游戏运行时；保存结果由 src/sim/map.cpp 的
+LoadMapTiled() 加载（格式说明见 docs/地图制作流程.md）。
+"""
+
+from __future__ import annotations
+
+import copy
+import ctypes
+import json
+import math
+import sys
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+# 与模拟层 src/sim/types.h 保持一致：当前尺寸可设置，下面的宽高是允许的最大值。
+MAP_MAX_W = 40
+MAP_MAX_H = 22
+MAP_MIN_W = 1
+MAP_MIN_H = 1
+TILE_SIZE = 32
+# 兼容旧引用：最大尺寸常量。
+MAP_W = MAP_MAX_W
+MAP_H = MAP_MAX_H
+MAX_MAP_PIXEL_W = MAP_MAX_W * TILE_SIZE
+MAX_MAP_PIXEL_H = MAP_MAX_H * TILE_SIZE
+
+MAX_MAP_ENTITIES = 32
+MAX_UNDO = 100
+DRAG_SNAP = 4  # 拖动对象时吸附到的像素网格
+
+DEFAULT_SPRING_POWER = 620.0
+DEFAULT_SPRING_H = 10.0
+DEFAULT_SPIKE_DAMAGE = 15
+DEFAULT_SPIKE_H = 10.0
+DEFAULT_PLATFORM_W = 3.0 * TILE_SIZE
+DEFAULT_PLATFORM_H = 14.0
+DEFAULT_PLATFORM_SPEED = 60.0
+DEFAULT_ACCEL_LANE_LENGTH = 3.0 * TILE_SIZE
+DEFAULT_ACCEL_LANE_THICKNESS = 16.0
+DEFAULT_ACCEL_POWER = 5200.0
+DEFAULT_ACCEL_MAX_SPEED = 520.0
+DEFAULT_SPECIAL_THICKNESS = 10.0
+DEFAULT_WORMHOLE_W = TILE_SIZE
+DEFAULT_WORMHOLE_H = 16.0
+ATTACH_TOLERANCE = 6.0
+
+DEFAULT_SOLID_GID = 1
+DEFAULT_ONEWAY_GID = 2
+
+# Tiled 图层/对象命名规则（与 src/sim/map.cpp 的 CompactKey 等一致）。
+ONE_WAY_LAYER_KEYS = {
+    "oneway",
+    "oneways",
+    "onewayplatform",
+    "onewayplatforms",
+    "platform",
+    "platforms",
+}
+SOLID_LAYER_KEYS = {
+    "solid",
+    "solids",
+    "collision",
+    "collisions",
+    "ground",
+    "walls",
+    "blocks",
+    "block",
+}
+SPRING_KEYS = {"spring", "springboard", "bouncepad", "jumppad"}
+SPIKE_KEYS = {"spike", "spikes", "hazard", "hazards"}
+ACCEL_KEYS = {
+    "accel",
+    "accellane",
+    "acceleration",
+    "accelerationlane",
+    "speedboost",
+    "speedboostlane",
+    "boost",
+    "boostlane",
+    "speedlane",
+}
+WORMHOLE_KEYS = {"wormhole", "wormholes", "portal", "portals", "teleporter", "teleporters"}
+PLATFORM_KEYS = {
+    "movingplatform",
+    "movingplatforms",
+    "platformmoving",
+    "moveplatform",
+}
+SPECIAL_KINDS = {"spring", "spike", "accel_lane", "wormhole"}
+
+# 配色与游戏内渲染（src/front/render.cpp）及亮色编辑器主题一致。
+COLOR_BG = "#f7faff"
+COLOR_GRID = "#e6edf6"
+COLOR_GRID_MAJOR = "#d3deec"
+COLOR_SOLID = "#90b6e4"
+COLOR_SOLID_OUTLINE = "#7aa1d0"
+COLOR_ONEWAY = "#5cc9b0"
+COLOR_ONEWAY_OUTLINE = "#47b299"
+COLOR_ONEWAY_TOP = "#c8f4e8"
+COLOR_SPRING = "#e65830"
+COLOR_SPRING_TOP = "#601814"
+COLOR_SPIKE = "#cd4856"
+COLOR_SPIKE_BASE = "#9e3442"
+COLOR_PLATFORM = "#f6aa58"
+COLOR_PLATFORM_TOP = "#ffe0a8"
+COLOR_PLATFORM_PATH = "#c28032"
+COLOR_SPAWN = "#d6453d"
+COLOR_SPAWN_TEXT = "#ffffff"
+COLOR_ACCEL_HEAD = "#9ef0be"
+COLOR_ACCEL_TAIL = COLOR_BG
+COLOR_WORMHOLE_FRAMES = ("#56ccff", "#be80ff", "#ffc656", "#70e894", "#ff7cb0", "#ff965a")
+COLOR_WORMHOLE_INNER = "#080a0e"
+COLOR_BINDING = "#b45309"
+COLOR_PENDING = "#7c3aed"
+COLOR_SELECT = "#2563eb"
+COLOR_UNKNOWN = "#94a3b8"
+COLOR_TEXT = "#334155"
+COLOR_MUTED = "#64748b"
+UI_FONT = "Microsoft YaHei UI"
+
+
+def compact_key(text: object) -> str:
+    """小写并去掉非字母数字，等价于 C++ CompactKey。"""
+    return "".join(ch.lower() for ch in str(text or "") if ch.isalnum())
+
+
+def _finite(value: object, fallback: float = 0.0) -> float:
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return float(fallback)
+    if not math.isfinite(result):
+        return float(fallback)
+    return result
+
+
+def format_number(value: object, fallback: float = 0.0) -> str:
+    number = _finite(value, fallback)
+    if abs(number - round(number)) < 1e-9:
+        return str(int(round(number)))
+    return f"{number:.3f}".rstrip("0").rstrip(".")
+
+
+def find_property(obj: dict, name_key: str) -> dict | None:
+    props = obj.get("properties")
+    if not isinstance(props, list):
+        return None
+    key = compact_key(name_key)
+    for prop in props:
+        if isinstance(prop, dict) and compact_key(prop.get("name", "")) == key:
+            return prop
+    return None
+
+
+def property_number(obj: dict, name_key: str, fallback: float) -> float:
+    prop = find_property(obj, name_key)
+    if prop is None or "value" not in prop:
+        return float(fallback)
+    return _finite(prop.get("value"), fallback)
+
+
+def property_string(obj: dict, name_key: str, fallback: str = "") -> str:
+    prop = find_property(obj, name_key)
+    if prop is None:
+        return fallback
+    value = prop.get("value", fallback)
+    return value if isinstance(value, str) else str(value)
+
+
+def find_property_any(obj: dict, names: tuple[str, ...]) -> dict | None:
+    for name in names:
+        prop = find_property(obj, name)
+        if prop is not None:
+            return prop
+    return None
+
+
+def property_number_any(obj: dict, names: tuple[str, ...], fallback: float) -> float:
+    prop = find_property_any(obj, names)
+    if prop is None or "value" not in prop:
+        return float(fallback)
+    return _finite(prop.get("value"), fallback)
+
+
+def normalize_orientation(value: object) -> str | None:
+    key = compact_key(value)
+    if key in ("vertical", "v", "竖", "竖向"):
+        return "vertical"
+    if key in ("horizontal", "h", "横", "横向"):
+        return "horizontal"
+    return None
+
+
+def object_orientation(obj: dict) -> str:
+    explicit = normalize_orientation(property_string(obj, "orientation", ""))
+    if explicit is not None:
+        return explicit
+    w = _finite(obj.get("width", 0.0))
+    h = _finite(obj.get("height", 0.0))
+    return "vertical" if h > w else "horizontal"
+
+
+def default_direction_tiled(kind: str, orientation: str) -> tuple[float, float]:
+    """返回 Tiled 坐标下的默认方向 (dx, dy)（dy 向下）。"""
+    vertical = orientation == "vertical"
+    if kind == "spring":
+        return (-1.0, 0.0) if vertical else (0.0, -1.0)
+    if kind == "accel_lane":
+        return (0.0, -1.0) if vertical else (1.0, 0.0)
+    return (0.0, 0.0)
+
+
+def object_direction_tiled(obj: dict, kind: str) -> tuple[float, float]:
+    direction = compact_key(property_string(obj, "direction", ""))
+    if direction == "up":
+        return (0.0, -1.0)
+    if direction == "down":
+        return (0.0, 1.0)
+    if direction == "left":
+        return (-1.0, 0.0)
+    if direction == "right":
+        return (1.0, 0.0)
+    fallback = default_direction_tiled(kind, object_orientation(obj))
+    prop_x = find_property_any(obj, ("dx", "dirx", "directionx"))
+    prop_y = find_property_any(obj, ("dy", "diry", "directiony"))
+    dx = _finite(prop_x.get("value"), fallback[0]) if prop_x is not None else fallback[0]
+    dy = _finite(prop_y.get("value"), fallback[1]) if prop_y is not None else fallback[1]
+    if abs(dx) < 1e-6 and abs(dy) < 1e-6:
+        return fallback
+    return dx, dy
+
+
+def wormhole_pair_id(obj: dict) -> int:
+    prop = find_property_any(obj, ("pair", "pairid", "pairindex", "channel", "link", "group"))
+    if prop is None or "value" not in prop:
+        return 0
+    value = _finite(prop.get("value"), 0.0)
+    pair_id = int(round(value))
+    return pair_id if pair_id > 0 else 0
+
+
+def set_wormhole_pair_id(obj: dict, pair_id: int) -> None:
+    remove_properties(obj, "pair", "pairid", "pairindex", "channel", "link", "group")
+    set_property(obj, "pair", "int", int(pair_id))
+
+
+def set_property(obj: dict, name: str, prop_type: str, value: object) -> None:
+    props = obj.get("properties")
+    if not isinstance(props, list):
+        props = []
+        obj["properties"] = props
+    key = compact_key(name)
+    for prop in props:
+        if isinstance(prop, dict) and compact_key(prop.get("name", "")) == key:
+            prop["name"] = name
+            prop["type"] = prop_type
+            prop["value"] = value
+            return
+    props.append({"name": name, "type": prop_type, "value": value})
+
+
+def remove_properties(obj: dict, *name_keys: str) -> None:
+    props = obj.get("properties")
+    if not isinstance(props, list):
+        return
+    keys = {compact_key(k) for k in name_keys}
+    obj["properties"] = [
+        p for p in props if not (isinstance(p, dict) and compact_key(p.get("name", "")) in keys)
+    ]
+
+
+def iter_layers(layers: object):
+    """递归遍历顶层及 group 图层中的图层字典。"""
+    if not isinstance(layers, list):
+        return
+    for layer in layers:
+        if not isinstance(layer, dict):
+            continue
+        yield layer
+        children = layer.get("layers")
+        if isinstance(children, list):
+            yield from iter_layers(children)
+
+
+def classify_layer(layer: dict) -> str | None:
+    if not isinstance(layer, dict) or layer.get("type") != "tilelayer":
+        return None
+    key = compact_key(layer.get("name", ""))
+    if key in ONE_WAY_LAYER_KEYS:
+        return "one_way"
+    if key in SOLID_LAYER_KEYS:
+        return "solid"
+    for prop_key in ("collision", "role"):
+        prop = compact_key(property_string(layer, prop_key, ""))
+        if prop in ONE_WAY_LAYER_KEYS:
+            return "one_way"
+        if prop in SOLID_LAYER_KEYS:
+            return "solid"
+    if "oneway" in key or "platform" in key:
+        return "one_way"
+    if "solid" in key or "collision" in key:
+        return "solid"
+    return None
+
+
+def parse_spawn_index(obj: dict) -> int:
+    """返回 0..3；无法识别返回 -1（与 C++ 解析规则一致）。"""
+    key = compact_key(obj.get("name", ""))
+    if not key:
+        key = compact_key(obj.get("type", ""))
+
+    def suffix(prefix: str) -> int:
+        if not key.startswith(prefix) or len(key) <= len(prefix):
+            return -1
+        tail = key[len(prefix) :]
+        if not tail.isdigit():
+            return -1
+        value = int(tail)
+        return value - 1 if 1 <= value <= 4 else -1
+
+    idx = suffix("spawn")
+    if idx >= 0:
+        return idx
+    idx = suffix("player")
+    if idx >= 0:
+        return idx
+    for prop_name in ("index", "actor", "player", "spawn"):
+        prop = find_property(obj, prop_name)
+        if prop is None:
+            continue
+        number = _finite(prop.get("value"), 0.0)
+        value = int(round(number))
+        if 1 <= value <= 4:
+            return value - 1
+    return -1
+
+
+def classify_object(obj: dict) -> str:
+    key = compact_key(obj.get("name", ""))
+    if not key:
+        key = compact_key(obj.get("type", ""))
+    if (key.startswith("spawn") or key.startswith("player")) and parse_spawn_index(obj) >= 0:
+        return "spawn"
+    if key in SPRING_KEYS:
+        return "spring"
+    if key in SPIKE_KEYS:
+        return "spike"
+    if key in ACCEL_KEYS:
+        return "accel_lane"
+    if key in WORMHOLE_KEYS:
+        return "wormhole"
+    if key in PLATFORM_KEYS:
+        return "moving_platform"
+    return "unknown"
+
+
+def find_bound_platform(mapdoc: "MapDocument", obj: dict) -> dict | None:
+    """返回特殊地形贴合绑定的移动平台（与模拟层 AttachEntitiesToPlatforms 规则一致）。"""
+    kind = classify_object(obj)
+    if kind not in SPECIAL_KINDS:
+        return None
+    x = _finite(obj.get("x", 0.0))
+    y = _finite(obj.get("y", 0.0))
+    x1 = x + _finite(obj.get("width", 0.0))
+    y1 = y + _finite(obj.get("height", 0.0))
+    best: dict | None = None
+    best_dist = ATTACH_TOLERANCE + 1e-6
+    for platform in mapdoc.objects:
+        if platform is obj or classify_object(platform) != "moving_platform":
+            continue
+        px = _finite(platform.get("x", 0.0))
+        py = _finite(platform.get("y", 0.0))
+        px1 = px + _finite(platform.get("width", 0.0))
+        py1 = py + _finite(platform.get("height", 0.0))
+        overlap_x = x < px1 and x1 > px
+        overlap_y = y < py1 and y1 > py
+        dist = float("inf")
+        if overlap_x:
+            dist = min(dist, abs(y1 - py), abs(y - py1))
+        if overlap_y:
+            dist = min(dist, abs(x1 - px), abs(x - px1))
+        if dist <= ATTACH_TOLERANCE and dist < best_dist:
+            best_dist = dist
+            best = platform
+    return best
+
+
+def validate_map_size(width: object, height: object) -> tuple[int, int]:
+    """校验并返回整数地图尺寸（格），范围 1..40 x 1..22。"""
+    def one(value: object, axis: str, maximum: int) -> int:
+        if isinstance(value, bool):
+            raise ValueError(f"地图{axis}必须是整数")
+        try:
+            number = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"地图{axis}必须是整数") from exc
+        if not math.isfinite(number) or abs(number - round(number)) > 1e-9:
+            raise ValueError(f"地图{axis}必须是整数")
+        count = int(round(number))
+        if count < 1 or count > maximum:
+            raise ValueError(f"地图{axis}必须在 1..{maximum} 格之间")
+        return count
+
+    return one(width, "宽", MAP_MAX_W), one(height, "高", MAP_MAX_H)
+
+
+def make_new_document(width: int = MAP_MAX_W, height: int = MAP_MAX_H) -> dict:
+    width, height = validate_map_size(width, height)
+    solid = [0] * (width * height)
+    # 默认底部两行实心地面，便于新建后立刻可玩。
+    for row in range(max(0, height - 2), height):
+        for col in range(width):
+            solid[row * width + col] = DEFAULT_SOLID_GID
+    one_way = [0] * (width * height)
+    objects = []
+    spawn_row = max(0, height - 3)
+    for index, base_col in enumerate((5, 12, 19, 26)):
+        col = min(width - 1, int(base_col * width / MAP_MAX_W))
+        objects.append(
+            {
+                "id": index + 1,
+                "name": f"spawn{index + 1}",
+                "type": "",
+                "point": True,
+                "x": (col + 0.5) * TILE_SIZE,
+                "y": spawn_row * TILE_SIZE,
+                "width": 0,
+                "height": 0,
+                "rotation": 0,
+                "visible": True,
+            }
+        )
+    doc = {
+        "compressionlevel": -1,
+        "height": height,
+        "infinite": False,
+        "layers": [
+            {
+                "data": solid,
+                "height": height,
+                "id": 1,
+                "name": "solid",
+                "opacity": 1,
+                "type": "tilelayer",
+                "visible": True,
+                "width": width,
+                "x": 0,
+                "y": 0,
+            },
+            {
+                "data": one_way,
+                "height": height,
+                "id": 2,
+                "name": "one_way",
+                "opacity": 1,
+                "type": "tilelayer",
+                "visible": True,
+                "width": width,
+                "x": 0,
+                "y": 0,
+            },
+            {
+                "draworder": "topdown",
+                "id": 3,
+                "layers": [],
+                "name": "objects",
+                "objects": objects,
+                "opacity": 1,
+                "type": "objectgroup",
+                "visible": True,
+                "x": 0,
+                "y": 0,
+            },
+        ],
+        "nextlayerid": 4,
+        "nextobjectid": 5,
+        "orientation": "orthogonal",
+        "properties": [],
+        "renderorder": "right-down",
+        "tiledversion": "1.11.0",
+        "tileheight": TILE_SIZE,
+        "tilesets": [
+            {
+                "columns": 2,
+                "firstgid": 1,
+                "image": "arena_tileset.png",
+                "imageheight": TILE_SIZE,
+                "imagewidth": 2 * TILE_SIZE,
+                "margin": 0,
+                "name": "arena_tileset",
+                "spacing": 0,
+                "tilecount": 2,
+                "tileheight": TILE_SIZE,
+                "tilewidth": TILE_SIZE,
+            }
+        ],
+        "tilewidth": TILE_SIZE,
+        "type": "map",
+        "version": "1.10",
+        "width": width,
+    }
+    return doc
+
+
+class MapDocument:
+    """对 Tiled .tmj JSON 的薄封装；未知顶层字段与非主对象层原样保留。"""
+
+    def __init__(self, doc: dict, path: str | Path | None = None) -> None:
+        if not isinstance(doc, dict):
+            raise ValueError("地图 JSON 根节点必须是对象")
+        self.doc = doc
+        self.path = Path(path) if path is not None else None
+        self.width = 0
+        self.height = 0
+        self._validate_header()
+        self.layers = self.doc.get("layers")
+        if not isinstance(self.layers, list):
+            raise ValueError("地图缺少 layers 数组")
+        self.solid_layer: dict | None = None
+        self.one_way_layer: dict | None = None
+        self.object_layer: dict | None = None
+        self._first_object_layer: dict | None = None
+        self._prepare_layers()
+        self.solid_gid = self._pick_gid(self.solid_layer, DEFAULT_SOLID_GID)
+        self.one_way_gid = self._pick_gid(self.one_way_layer, DEFAULT_ONEWAY_GID)
+        self._next_layer_id = self._compute_next_layer_id()
+        self._next_object_id = self._compute_next_object_id()
+        self._normalize_wormholes()
+
+    # --- Loading / saving ---------------------------------------------------
+
+    @property
+    def pixel_width(self) -> int:
+        return self.width * TILE_SIZE
+
+    @property
+    def pixel_height(self) -> int:
+        return self.height * TILE_SIZE
+
+    @classmethod
+    def new(
+        cls, width: int = MAP_MAX_W, height: int = MAP_MAX_H
+    ) -> "MapDocument":
+        return cls(make_new_document(width, height))
+
+    @classmethod
+    def load(cls, path: str | Path) -> "MapDocument":
+        p = Path(path)
+        try:
+            text = p.read_text(encoding="utf-8-sig")
+            doc = json.loads(text)
+        except OSError as exc:
+            raise ValueError(f"无法读取地图文件：{exc}") from exc
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"JSON 解析失败：{exc}") from exc
+        instance = cls(doc, p)
+        instance._validate_existing_data()
+        return instance
+
+    def save(self, path: str | Path | None = None) -> Path:
+        target = Path(path) if path is not None else self.path
+        if target is None:
+            raise ValueError("未指定保存路径")
+        self._validate_existing_data()
+        self._next_layer_id = max(self._next_layer_id, self._compute_next_layer_id())
+        self._next_object_id = max(self._next_object_id, self._compute_next_object_id())
+        self.doc["nextlayerid"] = self._next_layer_id
+        self.doc["nextobjectid"] = self._next_object_id
+        text = json.dumps(self.doc, ensure_ascii=False, indent=1) + "\n"
+        try:
+            target.write_text(text, encoding="utf-8", newline="\r\n")
+        except OSError as exc:
+            raise ValueError(f"无法保存地图文件：{exc}") from exc
+        self.path = target
+        return target
+
+    def _validate_header(self) -> None:
+        for key in ("tilewidth", "tileheight"):
+            value = self.doc.get(key)
+            if isinstance(value, bool):
+                raise ValueError(f"地图字段 {key} 非法")
+            try:
+                actual = int(value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"地图字段 {key} 非法") from exc
+            if actual != TILE_SIZE:
+                raise ValueError(
+                    f"格子尺寸必须为 {TILE_SIZE}px（当前 {key}={value!r}）"
+                )
+        w, h = validate_map_size(self.doc.get("width"), self.doc.get("height"))
+        self.width = w
+        self.height = h
+        self.doc["width"] = w
+        self.doc["height"] = h
+
+    def _prepare_layers(self) -> None:
+        for layer in self.layers:
+            if not isinstance(layer, dict):
+                continue
+            kind = classify_layer(layer)
+            if kind == "solid" and self.solid_layer is None:
+                self.solid_layer = layer
+            elif kind == "one_way" and self.one_way_layer is None:
+                self.one_way_layer = layer
+            elif layer.get("type") == "objectgroup":
+                if self._first_object_layer is None:
+                    self._first_object_layer = layer
+                if compact_key(layer.get("name", "")) == "objects" and self.object_layer is None:
+                    self.object_layer = layer
+        if self.solid_layer is None:
+            self.solid_layer = self._create_tile_layer("solid")
+        if self.one_way_layer is None:
+            self.one_way_layer = self._create_tile_layer("one_way")
+        if self.object_layer is None:
+            self.object_layer = self._first_object_layer
+        if self.object_layer is None:
+            self.object_layer = self._create_object_layer("objects")
+        if not isinstance(self.object_layer.get("objects"), list):
+            self.object_layer["objects"] = []
+
+    def _create_tile_layer(self, name: str) -> dict:
+        layer = {
+            "data": [0] * (self.width * self.height),
+            "height": self.height,
+            "id": self._allocate_layer_id_for_new(),
+            "name": name,
+            "opacity": 1,
+            "type": "tilelayer",
+            "visible": True,
+            "width": self.width,
+            "x": 0,
+            "y": 0,
+        }
+        self.layers.append(layer)
+        return layer
+
+    def _create_object_layer(self, name: str) -> dict:
+        layer = {
+            "draworder": "topdown",
+            "id": self._allocate_layer_id_for_new(),
+            "layers": [],
+            "name": name,
+            "objects": [],
+            "opacity": 1,
+            "type": "objectgroup",
+            "visible": True,
+            "x": 0,
+            "y": 0,
+        }
+        self.layers.append(layer)
+        return layer
+
+    def _allocate_layer_id_for_new(self) -> int:
+        ids = [1]
+        for layer in self.layers:
+            if isinstance(layer, dict) and isinstance(layer.get("id"), int):
+                ids.append(layer["id"])
+        next_id = max(int(self.doc.get("nextlayerid", 1) or 1), max(ids) + 1)
+        self.doc["nextlayerid"] = next_id + 1
+        return next_id
+
+    def _compute_next_layer_id(self) -> int:
+        max_id = 0
+        for layer in self.layers:
+            if isinstance(layer, dict) and isinstance(layer.get("id"), int):
+                max_id = max(max_id, layer["id"])
+        try:
+            declared = int(self.doc.get("nextlayerid", 1))
+        except (TypeError, ValueError):
+            declared = 1
+        return max(declared, max_id + 1, 1)
+
+    def _compute_next_object_id(self) -> int:
+        max_id = 0
+        for layer in self.layers:
+            if not isinstance(layer, dict):
+                continue
+            objects = layer.get("objects")
+            if not isinstance(objects, list):
+                continue
+            for obj in objects:
+                if isinstance(obj, dict):
+                    try:
+                        max_id = max(max_id, int(obj.get("id", 0)))
+                    except (TypeError, ValueError):
+                        pass
+        try:
+            declared = int(self.doc.get("nextobjectid", 1))
+        except (TypeError, ValueError):
+            declared = 1
+        return max(declared, max_id + 1, 1)
+
+    def _validate_existing_data(self) -> None:
+        for layer_name, layer in (("solid", self.solid_layer), ("one_way", self.one_way_layer)):
+            if layer is None:
+                continue
+            data = layer.get("data")
+            expected = self.width * self.height
+            if not isinstance(data, list) or len(data) != expected:
+                raise ValueError(
+                    f"图层 {layer_name!r} 的 data 必须是 {expected} 长度的 JSON 数组"
+                    "（Tiled 导出请选择 CSV/JSON 数组，不要用 base64 压缩）"
+                )
+            for value in data:
+                if isinstance(value, bool) or not isinstance(value, int):
+                    raise ValueError(f"图层 {layer_name!r} 的 data 含非整数 gid")
+        for layer in iter_layers(self.layers):
+            if layer.get("type") == "tilelayer":
+                layer["width"] = self.width
+                layer["height"] = self.height
+        if not isinstance(self.object_layer, dict):
+            raise ValueError("地图对象层缺失或非法")
+
+    @staticmethod
+    def _pick_gid(layer: dict, fallback: int) -> int:
+        if isinstance(layer, dict):
+            data = layer.get("data")
+            if isinstance(data, list):
+                for value in data:
+                    if isinstance(value, int) and value != 0:
+                        return value
+        return fallback
+
+    # --- Tiles --------------------------------------------------------------
+
+    def get_tile(self, layer: dict, col: int, trow: int) -> int:
+        if col < 0 or col >= self.width or trow < 0 or trow >= self.height:
+            return 0
+        return int(layer["data"][trow * self.width + col])
+
+    def set_tile(self, layer: dict, col: int, trow: int, kind: str) -> bool:
+        if col < 0 or col >= self.width or trow < 0 or trow >= self.height:
+            return False
+        if kind == "solid":
+            gid = self.solid_gid
+        elif kind == "one_way":
+            gid = self.one_way_gid
+        else:
+            gid = 0
+        index = trow * self.width + col
+        if layer["data"][index] == gid:
+            return False
+        layer["data"][index] = gid
+        return True
+
+    # --- Map size -----------------------------------------------------------
+
+    def set_size(self, width: int, height: int) -> bool:
+        """设置地图尺寸（格）；内容保持左下角对齐，返回是否有变化。
+
+        瓦片数据按模拟坐标底部对齐复制（缩小时裁掉上方/右侧，放大时向上/向右扩展）；
+        Tiled 对象坐标原点在左上角，因此高度变化时所有对象 y 按像素差平移，
+        使其在世界坐标中的位置保持不变。
+        """
+        new_w, new_h = validate_map_size(width, height)
+        old_w, old_h = self.width, self.height
+        if new_w == old_w and new_h == old_h:
+            return False
+
+        copy_w = min(old_w, new_w)
+        copy_h = min(old_h, new_h)
+        all_layers = list(iter_layers(self.layers))
+        for layer in all_layers:
+            if layer.get("type") != "tilelayer":
+                continue
+            data = layer.get("data")
+            if isinstance(data, list):
+                new_data = [0] * (new_w * new_h)
+                for sim_row in range(copy_h):  # sim 行自下而上
+                    old_trow = old_h - 1 - sim_row
+                    new_trow = new_h - 1 - sim_row
+                    old_base = old_trow * old_w
+                    new_base = new_trow * new_w
+                    for col in range(copy_w):
+                        src = old_base + col
+                        if src < len(data):
+                            new_data[new_base + col] = data[src]
+                layer["data"] = new_data
+            layer["width"] = new_w
+            layer["height"] = new_h
+
+        delta_y = (new_h - old_h) * TILE_SIZE
+        if delta_y != 0:
+            for layer in all_layers:
+                if layer.get("type") != "objectgroup":
+                    continue
+                objects = layer.get("objects")
+                if not isinstance(objects, list):
+                    continue
+                for obj in objects:
+                    if isinstance(obj, dict) and "y" in obj:
+                        try:
+                            shifted = _finite(obj.get("y", 0.0)) + delta_y
+                            obj["y"] = int(shifted) if float(shifted).is_integer() else shifted
+                        except (TypeError, ValueError):
+                            pass
+
+        self.width = new_w
+        self.height = new_h
+        self.doc["width"] = new_w
+        self.doc["height"] = new_h
+        return True
+
+    # --- Wormhole pairing / bounds -----------------------------------------
+
+    def _next_wormhole_pair_id(self) -> int:
+        maximum = 0
+        for obj in self.objects:
+            if isinstance(obj, dict) and classify_object(obj) == "wormhole":
+                maximum = max(maximum, wormhole_pair_id(obj))
+        return maximum + 1
+
+    def _normalize_wormholes(self) -> None:
+        """保证虫洞总是成对：整理 pair id，未设置 pair 的按顺序两两配对。"""
+        wormholes = [
+            obj for obj in self.objects if isinstance(obj, dict) and classify_object(obj) == "wormhole"
+        ]
+        if not wormholes:
+            return
+        groups: dict[int, list[dict]] = {}
+        unassigned: list[dict] = []
+        for obj in wormholes:
+            pair_id = wormhole_pair_id(obj)
+            if pair_id > 0:
+                groups.setdefault(pair_id, []).append(obj)
+            else:
+                unassigned.append(obj)
+        for pair_id, members in groups.items():
+            if len(members) != 2:
+                raise ValueError(f"虫洞对 #{pair_id} 必须恰好包含两个虫洞（当前 {len(members)} 个）")
+        if len(unassigned) % 2 != 0:
+            raise ValueError("虫洞必须成对出现（未配对的虫洞数量必须为偶数）")
+        next_id = max(groups.keys(), default=0) + 1
+        for start in range(0, len(unassigned), 2):
+            members = unassigned[start : start + 2]
+            pair_id = next_id
+            next_id += 1
+            for member in members:
+                set_wormhole_pair_id(member, pair_id)
+            groups[pair_id] = members
+        # 统一属性名为 pair，并补齐缺失的 orientation 默认值。
+        for pair_id, members in groups.items():
+            for member in members:
+                if wormhole_pair_id(member) != pair_id or find_property(member, "pair") is None:
+                    set_wormhole_pair_id(member, pair_id)
+                if normalize_orientation(property_string(member, "orientation", "")) is None:
+                    set_property(member, "orientation", "string", object_orientation(member))
+
+    def wormhole_partner(self, obj: dict) -> dict | None:
+        if classify_object(obj) != "wormhole":
+            return None
+        pair_id = wormhole_pair_id(obj)
+        if pair_id <= 0:
+            return None
+        for other in self.objects:
+            if other is not obj and isinstance(other, dict) and classify_object(other) == "wormhole":
+                if wormhole_pair_id(other) == pair_id:
+                    return other
+        return None
+
+    # --- Objects ------------------------------------------------------------
+
+    @property
+    def objects(self) -> list[dict]:
+        return self.object_layer["objects"]
+
+    def alloc_object_id(self) -> int:
+        value = self._next_object_id
+        self._next_object_id += 1
+        return value
+
+    def _new_rect_object(self, name: str, x: float, y: float, width: float, height: float) -> dict:
+        obj = {
+            "id": self.alloc_object_id(),
+            "name": name,
+            "type": "",
+            "point": False,
+            "x": x,
+            "y": y,
+            "width": width,
+            "height": height,
+            "rotation": 0,
+            "visible": True,
+        }
+        self.objects.append(obj)
+        return obj
+
+    def add_spawn(self, col: int, trow: int, index: int) -> dict:
+        if col < 0 or col >= self.width or trow < 0 or trow >= self.height:
+            raise ValueError("出生点格子超出地图范围")
+        obj = {
+            "id": self.alloc_object_id(),
+            "name": f"spawn{index + 1}",
+            "type": "",
+            "point": True,
+            "x": (col + 0.5) * TILE_SIZE,
+            "y": min((trow + 1) * TILE_SIZE, self.pixel_height),
+            "width": 0,
+            "height": 0,
+            "rotation": 0,
+            "visible": True,
+        }
+        self.objects.append(obj)
+        return obj
+
+    def add_spring(self, col: int, trow: int, orientation: str = "horizontal") -> dict:
+        if col < 0 or col >= self.width or trow < 0 or trow >= self.height:
+            raise ValueError("弹簧板格子超出地图范围")
+        orient = normalize_orientation(orientation) or "horizontal"
+        if orient == "vertical":
+            w, h = DEFAULT_SPECIAL_THICKNESS, float(TILE_SIZE)
+            x = min((col + 1) * TILE_SIZE - w, max(0.0, self.pixel_width - w))
+            y = min(trow * TILE_SIZE, max(0.0, self.pixel_height - h))
+            x = max(0.0, x)
+            y = max(0.0, y)
+        else:
+            w, h = float(TILE_SIZE), DEFAULT_SPRING_H
+            x = col * TILE_SIZE
+            y = min((trow + 1) * TILE_SIZE - h, max(0.0, self.pixel_height - h))
+            y = max(0.0, y)
+        obj = self._new_rect_object("spring", x, y, w, h)
+        set_property(obj, "power", "float", DEFAULT_SPRING_POWER)
+        set_property(obj, "orientation", "string", orient)
+        dx, dy = default_direction_tiled("spring", orient)
+        set_property(obj, "dx", "float", dx)
+        set_property(obj, "dy", "float", dy)
+        return obj
+
+    def add_spike(self, col: int, trow: int, orientation: str = "horizontal") -> dict:
+        if col < 0 or col >= self.width or trow < 0 or trow >= self.height:
+            raise ValueError("尖刺格子超出地图范围")
+        orient = normalize_orientation(orientation) or "horizontal"
+        if orient == "vertical":
+            w, h = DEFAULT_SPECIAL_THICKNESS, float(TILE_SIZE)
+            x = min((col + 1) * TILE_SIZE - w, max(0.0, self.pixel_width - w))
+            y = min(trow * TILE_SIZE, max(0.0, self.pixel_height - h))
+            x = max(0.0, x)
+            y = max(0.0, y)
+        else:
+            w, h = float(TILE_SIZE), DEFAULT_SPIKE_H
+            x = col * TILE_SIZE
+            y = min((trow + 1) * TILE_SIZE - h, max(0.0, self.pixel_height - h))
+            y = max(0.0, y)
+        obj = self._new_rect_object("spike", x, y, w, h)
+        set_property(obj, "damage", "int", DEFAULT_SPIKE_DAMAGE)
+        set_property(obj, "orientation", "string", orient)
+        return obj
+
+    def add_accel_lane(self, col: int, trow: int, orientation: str = "horizontal") -> dict:
+        if col < 0 or col >= self.width or trow < 0 or trow >= self.height:
+            raise ValueError("加速通道格子超出地图范围")
+        orient = normalize_orientation(orientation) or "horizontal"
+        if orient == "vertical":
+            w, h = DEFAULT_ACCEL_LANE_THICKNESS, DEFAULT_ACCEL_LANE_LENGTH
+            x = col * TILE_SIZE + (TILE_SIZE - w) * 0.5
+            y = trow * TILE_SIZE
+        else:
+            w, h = DEFAULT_ACCEL_LANE_LENGTH, DEFAULT_ACCEL_LANE_THICKNESS
+            x = col * TILE_SIZE
+            y = trow * TILE_SIZE + (TILE_SIZE - h) * 0.5
+        x = max(0.0, min(x, max(0.0, self.pixel_width - w)))
+        y = max(0.0, min(y, max(0.0, self.pixel_height - h)))
+        obj = self._new_rect_object("accel", x, y, w, h)
+        set_property(obj, "accel", "float", DEFAULT_ACCEL_POWER)
+        set_property(obj, "maxSpeed", "float", DEFAULT_ACCEL_MAX_SPEED)
+        set_property(obj, "orientation", "string", orient)
+        dx, dy = default_direction_tiled("accel_lane", orient)
+        set_property(obj, "dx", "float", dx)
+        set_property(obj, "dy", "float", dy)
+        return obj
+
+    def add_wormhole(
+        self,
+        col: int,
+        trow: int,
+        orientation: str = "horizontal",
+        pair_id: int | None = None,
+    ) -> dict:
+        if col < 0 or col >= self.width or trow < 0 or trow >= self.height:
+            raise ValueError("虫洞格子超出地图范围")
+        orient = normalize_orientation(orientation) or "horizontal"
+        if orient == "vertical":
+            w, h = DEFAULT_WORMHOLE_H, DEFAULT_WORMHOLE_W
+            x = col * TILE_SIZE + (TILE_SIZE - w) * 0.5
+            y = trow * TILE_SIZE
+        else:
+            w, h = DEFAULT_WORMHOLE_W, DEFAULT_WORMHOLE_H
+            x = col * TILE_SIZE
+            y = trow * TILE_SIZE + (TILE_SIZE - h) * 0.5
+        x = max(0.0, min(x, max(0.0, self.pixel_width - w)))
+        y = max(0.0, min(y, max(0.0, self.pixel_height - h)))
+        if pair_id is None:
+            pair_id = self._next_wormhole_pair_id()
+        obj = self._new_rect_object("wormhole", x, y, w, h)
+        set_property(obj, "orientation", "string", orient)
+        set_wormhole_pair_id(obj, int(pair_id))
+        return obj
+
+    def add_wormhole_pair(
+        self,
+        col1: int,
+        trow1: int,
+        col2: int,
+        trow2: int,
+        orientation: str = "horizontal",
+    ) -> tuple[dict, dict]:
+        for col, trow in ((col1, trow1), (col2, trow2)):
+            if col < 0 or col >= self.width or trow < 0 or trow >= self.height:
+                raise ValueError("虫洞格子超出地图范围")
+        if col1 == col2 and trow1 == trow2:
+            raise ValueError("虫洞对的两个位置不能相同")
+        orient = normalize_orientation(orientation)
+        if orient is None:
+            raise ValueError("虫洞方向必须是 horizontal 或 vertical")
+        pair_id = self._next_wormhole_pair_id()
+        first = self.add_wormhole(col1, trow1, orient, pair_id)
+        second = self.add_wormhole(col2, trow2, orient, pair_id)
+        return first, second
+
+    def add_moving_platform(self, col: int, trow: int) -> dict:
+        if col < 0 or col >= self.width or trow < 0 or trow >= self.height:
+            raise ValueError("移动平台格子超出地图范围")
+        x = min(col * TILE_SIZE, self.pixel_width - DEFAULT_PLATFORM_W)
+        x = max(0.0, x)
+        y = min((trow + 1) * TILE_SIZE, self.pixel_height - DEFAULT_PLATFORM_H)
+        y = max(0.0, y)
+        obj = self._new_rect_object(
+            "moving_platform", x, y, DEFAULT_PLATFORM_W, DEFAULT_PLATFORM_H
+        )
+        set_property(obj, "dx", "float", 0.0)
+        set_property(obj, "dy", "float", 0.0)
+        set_property(obj, "speed", "float", DEFAULT_PLATFORM_SPEED)
+        set_property(obj, "phase", "float", 0.0)
+        return obj
+
+    def delete_object(self, obj: dict) -> bool:
+        try:
+            self.objects.remove(obj)
+            return True
+        except ValueError:
+            return False
+
+    def count_entities(self) -> int:
+        return sum(1 for obj in self.objects if classify_object(obj) != "spawn")
+
+
+# ---------------------------------------------------------------------------
+# Tkinter editor UI
+# ---------------------------------------------------------------------------
+
+
+def enable_windows_dpi_awareness() -> None:
+    """启用 Windows 高 DPI 感知（与 tools/weapon_sketch.py 一致）。"""
+    if sys.platform != "win32":
+        return
+    try:
+        set_awareness = ctypes.WinDLL("user32", use_last_error=True).SetProcessDpiAwarenessContext
+        set_awareness.argtypes = [ctypes.c_void_p]
+        set_awareness.restype = ctypes.c_bool
+        # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+        if set_awareness(ctypes.c_void_p(-4)):
+            return
+        if ctypes.get_last_error() == 5:  # ERROR_ACCESS_DENIED：已设置过
+            return
+    except Exception:
+        return
+
+
+class MapEditorApp:
+    def __init__(self, root: tk.Tk, mapdoc: MapDocument) -> None:
+        self.root = root
+        self.mapdoc = mapdoc
+        self.selected: dict | None = None
+        self.undo_stack: list[dict] = []
+        self.redo_stack: list[dict] = []
+        self.dirty = False
+
+        # DPI 缩放：self.cell 为逻辑像素/格，画布绘制时乘 dpi_scale 转物理像素。
+        self.dpi_scale = max(0.5, float(root.winfo_fpixels("1i")) / 96.0)
+        self.cell = 24  # 逻辑像素/格（75% -> 24，地图逻辑规格仍为 32px/格）
+        self.mode_var = tk.StringVar(value="select")
+        self.orientation_var = tk.StringVar(value="horizontal")
+        self.status_var = tk.StringVar(value="")
+        self.zoom_var = tk.StringVar(value="75%")
+        self.size_var = tk.StringVar(value="")
+        self._pending_wormhole: tuple[int, int, str] | None = None
+
+        # 鼠标拖动状态
+        self._paint_undo_pushed = False
+        self._last_paint_cell: tuple[int, int, str] | None = None
+        self._drag_obj: dict | None = None
+        self._drag_offset = (0.0, 0.0)
+        self._drag_undo_pushed = False
+
+        # 对象列表/属性控件
+        self._list_objects: list[dict] = []
+        self._refreshing_list = False
+        self.prop_vars: dict[str, tk.StringVar] = {}
+        self.prop_kind = ""
+
+        self._build_ui()
+        self._bind_events()
+        self._refresh_all()
+        self._update_title()
+
+    def _px(self, value: float) -> float:
+        """逻辑像素（96dpi 基准）-> 当前 DPI 物理像素。"""
+        return float(value) * self.dpi_scale
+
+    def _cell_phys(self) -> float:
+        """每个地图格子在画布上的物理像素尺寸。"""
+        return self.cell * self.dpi_scale
+
+    def _canvas_font(self, logical_px: float, weight: str = "normal") -> tuple:
+        return (UI_FONT, -max(1, int(round(self._px(logical_px)))), weight)
+
+    # --- UI construction ----------------------------------------------------
+
+    def _build_ui(self) -> None:
+        self.root.title("StickFight 地图编辑器")
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        window_w = min(
+            round(self._px(1480)),
+            max(min(800, screen_w), screen_w - round(self._px(40))),
+        )
+        window_h = min(
+            round(self._px(820)),
+            max(min(560, screen_h), screen_h - round(self._px(40))),
+        )
+        self.root.geometry(
+            f"{window_w}x{window_h}+{round(self._px(10))}+{round(self._px(10))}"
+        )
+        self.root.minsize(
+            min(round(self._px(1080)), window_w),
+            min(round(self._px(660)), window_h),
+        )
+
+        style = ttk.Style(self.root)
+        style.configure("Map.Treeview", rowheight=max(20, round(self._px(22))))
+        style.configure("Tool.TRadiobutton", padding=(round(self._px(2)), round(self._px(2))))
+
+        toolbar = ttk.Frame(self.root, padding=(round(self._px(8)), round(self._px(6))))
+        toolbar.pack(side=tk.TOP, fill=tk.X)
+        ttk.Button(toolbar, text="新建", command=self.cmd_new).pack(side=tk.LEFT, padx=2)
+        ttk.Button(toolbar, text="打开…", command=self.cmd_open).pack(side=tk.LEFT, padx=2)
+        ttk.Button(toolbar, text="保存", command=self.cmd_save).pack(side=tk.LEFT, padx=2)
+        ttk.Button(toolbar, text="另存为…", command=self.cmd_save_as).pack(side=tk.LEFT, padx=2)
+        ttk.Button(toolbar, text="地图尺寸…", command=self.cmd_map_size).pack(
+            side=tk.LEFT, padx=2
+        )
+        ttk.Label(toolbar, textvariable=self.size_var, foreground=COLOR_MUTED).pack(
+            side=tk.LEFT, padx=(4, 0)
+        )
+        ttk.Separator(toolbar, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
+        self.undo_button = ttk.Button(toolbar, text="撤销", command=self.cmd_undo)
+        self.undo_button.pack(side=tk.LEFT, padx=2)
+        self.redo_button = ttk.Button(toolbar, text="重做", command=self.cmd_redo)
+        self.redo_button.pack(side=tk.LEFT, padx=2)
+        ttk.Separator(toolbar, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
+        ttk.Label(toolbar, text="缩放").pack(side=tk.LEFT, padx=(0, 4))
+        zoom_box = ttk.Combobox(
+            toolbar,
+            textvariable=self.zoom_var,
+            values=("50%", "75%", "100%", "125%", "150%"),
+            width=6,
+            state="readonly",
+        )
+        zoom_box.pack(side=tk.LEFT)
+        zoom_box.bind("<<ComboboxSelected>>", self._on_zoom_changed)
+        ttk.Label(
+            toolbar,
+            text="Ctrl+Z/Y 撤销重做 · Ctrl+S 保存 · Delete 删除对象",
+            foreground=COLOR_MUTED,
+        ).pack(side=tk.RIGHT)
+
+        status = ttk.Label(
+            self.root,
+            textvariable=self.status_var,
+            anchor="w",
+            padding=(round(self._px(8)), round(self._px(4))),
+            foreground=COLOR_TEXT,
+        )
+        status.pack(side=tk.BOTTOM, fill=tk.X)
+
+        main = ttk.Frame(
+            self.root, padding=(round(self._px(8)), 0, round(self._px(8)), round(self._px(4)))
+        )
+        main.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+
+        # 左侧工具区
+        left = ttk.Frame(main, width=round(self._px(190)))
+        left.pack(side=tk.LEFT, fill=tk.Y, padx=(0, round(self._px(8))))
+        left.pack_propagate(False)
+
+        tools_box = ttk.LabelFrame(left, text="瓦片工具", padding=round(self._px(4)))
+        tools_box.pack(side=tk.TOP, fill=tk.X, pady=(0, round(self._px(8))))
+        for text, value in (
+            ("选择 / 移动", "select"),
+            ("实心块 solid", "paint_solid"),
+            ("单向平台 one_way", "paint_oneway"),
+            ("橡皮擦", "erase"),
+        ):
+            self._add_tool_button(tools_box, text, value)
+
+        orient_box = ttk.LabelFrame(left, text="特殊地形摆放方向", padding=round(self._px(4)))
+        orient_box.pack(side=tk.TOP, fill=tk.X, pady=(0, round(self._px(8))))
+        orient_row = ttk.Frame(orient_box)
+        orient_row.pack(fill=tk.X)
+        ttk.Radiobutton(
+            orient_row,
+            text="横向",
+            value="horizontal",
+            variable=self.orientation_var,
+            command=self._on_orientation_changed,
+        ).pack(side=tk.LEFT, expand=True)
+        ttk.Radiobutton(
+            orient_row,
+            text="竖向",
+            value="vertical",
+            variable=self.orientation_var,
+            command=self._on_orientation_changed,
+        ).pack(side=tk.LEFT, expand=True)
+
+        entity_box = ttk.LabelFrame(left, text="放置对象", padding=round(self._px(4)))
+        entity_box.pack(side=tk.TOP, fill=tk.X)
+        for text, value in (
+            ("出生点 1 (spawn1)", "place_spawn1"),
+            ("出生点 2 (spawn2)", "place_spawn2"),
+            ("出生点 3 (spawn3)", "place_spawn3"),
+            ("出生点 4 (spawn4)", "place_spawn4"),
+            ("弹簧板 (spring)", "place_spring"),
+            ("尖刺 (spike)", "place_spike"),
+            ("加速通道 (accel)", "place_accel"),
+            ("移动平台", "place_platform"),
+            ("虫洞对 (wormhole)", "place_wormhole"),
+        ):
+            self._add_tool_button(entity_box, text, value)
+
+        # 右侧对象列表与属性
+        right = ttk.Frame(main, width=round(self._px(320)))
+        right.pack(side=tk.RIGHT, fill=tk.Y, padx=(round(self._px(8)), 0))
+        right.pack_propagate(False)
+
+        list_box = ttk.LabelFrame(right, text="对象列表", padding=round(self._px(4)))
+        list_box.pack(side=tk.TOP, fill=tk.X)
+        list_frame = ttk.Frame(list_box)
+        list_frame.pack(fill=tk.X)
+        self.object_tree = ttk.Treeview(
+            list_frame,
+            columns=("label",),
+            show="headings",
+            height=11,
+            selectmode="browse",
+            style="Map.Treeview",
+        )
+        self.object_tree.heading("label", text="对象", anchor="w")
+        self.object_tree.column(
+            "label", anchor="w", stretch=True, width=max(100, round(self._px(280)))
+        )
+        obj_scroll = ttk.Scrollbar(list_frame, orient=tk.VERTICAL, command=self.object_tree.yview)
+        self.object_tree.configure(yscrollcommand=obj_scroll.set)
+        self.object_tree.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        obj_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.object_tree.bind("<<TreeviewSelect>>", self._on_tree_select)
+
+        delete_row = ttk.Frame(list_box)
+        delete_row.pack(fill=tk.X, pady=(round(self._px(4)), 0))
+        ttk.Button(delete_row, text="删除选中对象", command=self.delete_selected).pack(
+            side=tk.LEFT, fill=tk.X, expand=True
+        )
+
+        self.prop_panel = ttk.LabelFrame(right, text="选中对象属性", padding=round(self._px(6)))
+        self.prop_panel.pack(side=tk.TOP, fill=tk.X, pady=(round(self._px(8)), 0))
+        self.prop_frame = ttk.Frame(self.prop_panel)
+        self.prop_frame.pack(fill=tk.X)
+
+        # 中央地图画布
+        center = ttk.Frame(main)
+        center.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.canvas = tk.Canvas(center, bg=COLOR_BG, highlightthickness=0)
+        hscroll = ttk.Scrollbar(center, orient=tk.HORIZONTAL, command=self.canvas.xview)
+        vscroll = ttk.Scrollbar(center, orient=tk.VERTICAL, command=self.canvas.yview)
+        self.canvas.configure(xscrollcommand=hscroll.set, yscrollcommand=vscroll.set)
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        vscroll.grid(row=0, column=1, sticky="ns")
+        hscroll.grid(row=1, column=0, sticky="ew")
+        center.rowconfigure(0, weight=1)
+        center.columnconfigure(0, weight=1)
+
+    def _add_tool_button(self, parent: tk.Misc, text: str, value: str) -> None:
+        rb = ttk.Radiobutton(
+            parent,
+            text=text,
+            value=value,
+            variable=self.mode_var,
+            style="Tool.TRadiobutton",
+            command=self._on_mode_changed,
+        )
+        rb.pack(fill=tk.X, anchor="w", pady=0)
+
+    def _bind_events(self) -> None:
+        self.canvas.bind("<ButtonPress-1>", self._on_mouse_down)
+        self.canvas.bind("<B1-Motion>", self._on_mouse_drag)
+        self.canvas.bind("<ButtonRelease-1>", self._on_mouse_up)
+        self.root.bind("<Delete>", self._on_delete_key)
+        self.root.bind("<Control-z>", self._on_undo_key)
+        self.root.bind("<Control-Z>", self._on_undo_key)
+        self.root.bind("<Control-y>", self._on_redo_key)
+        self.root.bind("<Control-Y>", self._on_redo_key)
+        self.root.bind("<Control-s>", self._on_save_key)
+        self.root.bind("<Control-S>", self._on_save_key)
+        self.root.bind("<Control-o>", self._on_open_key)
+        self.root.bind("<Control-O>", self._on_open_key)
+        self.root.bind("<Control-n>", self._on_new_key)
+        self.root.bind("<Control-N>", self._on_new_key)
+        self.root.bind("<Escape>", self._on_escape_key)
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    # --- Small helpers ------------------------------------------------------
+
+    def _set_status(self, text: str) -> None:
+        self.status_var.set(text)
+
+    def _update_title(self) -> None:
+        name = self.mapdoc.path.name if self.mapdoc.path is not None else "未命名.tmj"
+        mark = " *" if self.dirty else ""
+        self.size_var.set(f"{self.mapdoc.width}×{self.mapdoc.height} 格")
+        self.root.title(
+            f"StickFight 地图编辑器 - {name} ({self.mapdoc.width}×{self.mapdoc.height}){mark}"
+        )
+
+    def _set_dirty(self, dirty: bool = True) -> None:
+        self.dirty = dirty
+        self._update_title()
+
+    def _focus_in_text(self) -> bool:
+        widget = self.root.focus_get()
+        return isinstance(widget, (tk.Entry, ttk.Entry, tk.Spinbox, ttk.Combobox, tk.Text))
+
+    def _map_to_canvas(self, x: float, y: float) -> tuple[float, float]:
+        scale = self._cell_phys() / float(TILE_SIZE)
+        return x * scale, y * scale
+
+    def _canvas_to_map(self, event: tk.Event) -> tuple[float, float]:
+        cx = self.canvas.canvasx(event.x)
+        cy = self.canvas.canvasy(event.y)
+        scale = float(TILE_SIZE) / self._cell_phys()
+        return cx * scale, cy * scale
+
+    def _cell_at(self, x: float, y: float) -> tuple[int, int]:
+        col = max(0, min(self.mapdoc.width - 1, int(math.floor(x / TILE_SIZE))))
+        trow = max(0, min(self.mapdoc.height - 1, int(math.floor(y / TILE_SIZE))))
+        return col, trow
+
+    # --- Undo / redo / document reset ---------------------------------------
+
+    def _push_undo(self) -> None:
+        self.undo_stack.append(copy.deepcopy(self.mapdoc.doc))
+        if len(self.undo_stack) > MAX_UNDO:
+            self.undo_stack.pop(0)
+        self.redo_stack.clear()
+        self._set_dirty(True)
+        self._update_undo_buttons()
+
+    def _restore_doc(self, doc: dict) -> None:
+        old_path = self.mapdoc.path
+        self.mapdoc = MapDocument(copy.deepcopy(doc), old_path)
+        self.selected = None
+        self._pending_wormhole = None
+        self._drag_obj = None
+        self._last_paint_cell = None
+        self._refresh_all()
+        self._set_dirty(True)
+
+    def _update_undo_buttons(self) -> None:
+        self.undo_button.configure(state=("normal" if self.undo_stack else "disabled"))
+        self.redo_button.configure(state=("normal" if self.redo_stack else "disabled"))
+
+    def cmd_undo(self) -> None:
+        if not self.undo_stack:
+            return
+        self.redo_stack.append(copy.deepcopy(self.mapdoc.doc))
+        doc = self.undo_stack.pop()
+        self._restore_doc(doc)
+        self._set_status("已撤销")
+
+    def cmd_redo(self) -> None:
+        if not self.redo_stack:
+            return
+        self.undo_stack.append(copy.deepcopy(self.mapdoc.doc))
+        doc = self.redo_stack.pop()
+        self._restore_doc(doc)
+        self._set_status("已重做")
+
+    # --- File commands ------------------------------------------------------
+
+    def _confirm_discard(self) -> bool:
+        if not self.dirty:
+            return True
+        answer = messagebox.askyesnocancel("未保存修改", "当前地图有未保存修改，是否保存？")
+        if answer is None:
+            return False
+        if answer:
+            return self.cmd_save()
+        return True
+
+    def cmd_new(self) -> None:
+        if not self._confirm_discard():
+            return
+        self.mapdoc = MapDocument.new()
+        self.selected = None
+        self._pending_wormhole = None
+        self.undo_stack.clear()
+        self.redo_stack.clear()
+        self._refresh_all()
+        self._set_dirty(False)
+        self._refresh_toolbar()
+        self._set_status(f"已新建 {self.mapdoc.width}×{self.mapdoc.height} 地图")
+
+    def _refresh_toolbar(self) -> None:
+        self.size_var.set(f"{self.mapdoc.width}×{self.mapdoc.height} 格")
+        self._update_title()
+
+    def _apply_map_size(self, width: object, height: object) -> bool:
+        """应用新的地图尺寸（格），支持撤销/重做；非法或未变化时返回 False。"""
+        try:
+            new_w, new_h = validate_map_size(width, height)
+        except ValueError as exc:
+            messagebox.showerror("地图尺寸无效", str(exc))
+            self._set_status(f"地图尺寸无效：{exc}")
+            return False
+        if new_w == self.mapdoc.width and new_h == self.mapdoc.height:
+            self._set_status(f"地图尺寸未变化（{new_w}×{new_h}）")
+            return False
+        old_w, old_h = self.mapdoc.width, self.mapdoc.height
+        self._push_undo()
+        self.mapdoc.set_size(new_w, new_h)
+        self._set_dirty(True)
+        self._refresh_all()
+        self._set_status(
+            f"地图尺寸已从 {old_w}×{old_h} 改为 {new_w}×{new_h} 格（左侧/底边对齐）"
+        )
+        return True
+
+    def cmd_map_size(self) -> None:
+        dialog = tk.Toplevel(self.root)
+        dialog.title("地图尺寸")
+        dialog.transient(self.root)
+        dialog.resizable(False, False)
+
+        width_var = tk.StringVar(value=str(self.mapdoc.width))
+        height_var = tk.StringVar(value=str(self.mapdoc.height))
+        frame = ttk.Frame(dialog, padding=round(self._px(12)))
+        frame.pack(fill=tk.BOTH, expand=True)
+
+        ttk.Label(frame, text=f"宽（格，{MAP_MIN_W}..{MAP_MAX_W}）").grid(
+            row=0, column=0, sticky="w", pady=round(self._px(4))
+        )
+        width_spin = ttk.Spinbox(
+            frame,
+            from_=MAP_MIN_W,
+            to=MAP_MAX_W,
+            textvariable=width_var,
+            width=8,
+            justify="right",
+        )
+        width_spin.grid(row=0, column=1, sticky="ew", padx=(round(self._px(8)), 0))
+        ttk.Label(frame, text=f"高（格，{MAP_MIN_H}..{MAP_MAX_H}）").grid(
+            row=1, column=0, sticky="w", pady=round(self._px(4))
+        )
+        height_spin = ttk.Spinbox(
+            frame,
+            from_=MAP_MIN_H,
+            to=MAP_MAX_H,
+            textvariable=height_var,
+            width=8,
+            justify="right",
+        )
+        height_spin.grid(row=1, column=1, sticky="ew", padx=(round(self._px(8)), 0))
+
+        preview_var = tk.StringVar()
+
+        def refresh_preview(*_args) -> None:
+            try:
+                w, h = validate_map_size(width_var.get(), height_var.get())
+            except ValueError:
+                preview_var.set("请输入合法格数（宽 1..40，高 1..22）")
+                return
+            preview_var.set(f"像素尺寸：{w * TILE_SIZE} × {h * TILE_SIZE}")
+
+        ttk.Label(frame, textvariable=preview_var, foreground=COLOR_MUTED).grid(
+            row=2, column=0, columnspan=2, sticky="w", pady=(round(self._px(6)), round(self._px(2)))
+        )
+        ttk.Label(
+            frame,
+            text="缩放时保持左下角对齐：收起会裁掉上方/右侧，扩展会向上/向右增加空间。",
+            foreground=COLOR_MUTED,
+            wraplength=round(self._px(330)),
+        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(0, round(self._px(8))))
+
+        def apply_and_close(_event=None):
+            if self._apply_map_size(width_var.get(), height_var.get()):
+                dialog.destroy()
+            return "break"
+
+        button_row = ttk.Frame(frame)
+        button_row.grid(row=4, column=0, columnspan=2, sticky="ew")
+        ttk.Button(button_row, text="应用尺寸", command=apply_and_close).pack(
+            side=tk.RIGHT, padx=(round(self._px(6)), 0)
+        )
+        ttk.Button(button_row, text="取消", command=dialog.destroy).pack(side=tk.RIGHT)
+
+        width_var.trace_add("write", refresh_preview)
+        height_var.trace_add("write", refresh_preview)
+        width_spin.bind("<Return>", apply_and_close)
+        width_spin.bind("<KP_Enter>", apply_and_close)
+        height_spin.bind("<Return>", apply_and_close)
+        height_spin.bind("<KP_Enter>", apply_and_close)
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        refresh_preview()
+
+        dialog.update_idletasks()
+        x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - dialog.winfo_width()) // 2)
+        y = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - dialog.winfo_height()) // 3)
+        dialog.geometry(f"+{x}+{y}")
+        dialog.grab_set()
+        width_spin.focus_set()
+        width_spin.selection_range(0, tk.END)
+
+    def cmd_open(self) -> None:
+        if not self._confirm_discard():
+            return
+        filename = filedialog.askopenfilename(
+            title="打开 Tiled 地图",
+            filetypes=[("Tiled JSON 地图", "*.tmj *.json"), ("所有文件", "*.*")],
+            initialdir=str(self._default_dir()),
+        )
+        if not filename:
+            return
+        try:
+            self.mapdoc = MapDocument.load(filename)
+        except ValueError as exc:
+            messagebox.showerror("打开失败", str(exc))
+            return
+        self.selected = None
+        self._pending_wormhole = None
+        self.undo_stack.clear()
+        self.redo_stack.clear()
+        self._refresh_all()
+        self._set_dirty(False)
+        self._set_status(f"已打开 {Path(filename).name}")
+
+    def cmd_save(self) -> bool:
+        if self.mapdoc.path is None:
+            return self.cmd_save_as()
+        try:
+            self.mapdoc.save()
+        except ValueError as exc:
+            messagebox.showerror("保存失败", str(exc))
+            return False
+        self._set_dirty(False)
+        self._set_status(f"已保存 {self.mapdoc.path}")
+        return True
+
+    def cmd_save_as(self) -> bool:
+        filename = filedialog.asksaveasfilename(
+            title="另存为 Tiled 地图",
+            defaultextension=".tmj",
+            filetypes=[("Tiled JSON 地图", "*.tmj"), ("所有文件", "*.*")],
+            initialdir=str(self._default_dir()),
+            initialfile=self.mapdoc.path.name if self.mapdoc.path else "map.tmj",
+        )
+        if not filename:
+            return False
+        try:
+            self.mapdoc.save(filename)
+        except ValueError as exc:
+            messagebox.showerror("保存失败", str(exc))
+            return False
+        self._set_dirty(False)
+        self._set_status(f"已保存 {self.mapdoc.path}")
+        return True
+
+    @staticmethod
+    def _default_dir() -> Path:
+        candidate = Path(__file__).resolve().parent.parent / "assets" / "maps"
+        return candidate if candidate.exists() else Path.cwd()
+
+    # --- Event wrappers -----------------------------------------------------
+
+    def _cancel_pending_wormhole(self) -> None:
+        if self._pending_wormhole is not None:
+            self._pending_wormhole = None
+            self.redraw()
+
+    def _on_orientation_changed(self) -> None:
+        self._cancel_pending_wormhole()
+        orientation = self.orientation_var.get()
+        label = "竖向" if orientation == "vertical" else "横向"
+        self._set_status(f"特殊地形摆放方向：{label}（弹簧/尖刺/加速通道/虫洞对）")
+
+    def _on_mode_changed(self) -> None:
+        mode = self.mode_var.get()
+        if not mode.startswith("place_wormhole"):
+            self._cancel_pending_wormhole()
+        descriptions = {
+            "select": "选择/移动对象：点击对象选中并拖动，Delete 删除",
+            "paint_solid": "绘制实心块：在格子内按下并拖动连续绘制",
+            "paint_oneway": "绘制单向平台：在格子内按下并拖动连续绘制",
+            "erase": "橡皮擦：清除格子内的实心块/单向平台",
+            "place_spawn1": "放置出生点 1（spawn1）",
+            "place_spawn2": "放置出生点 2（spawn2）",
+            "place_spawn3": "放置出生点 3（spawn3）",
+            "place_spawn4": "放置出生点 4（spawn4）",
+            "place_spring": "放置弹簧板（按所选横向/竖向摆放，可贴在移动平台任意边）",
+            "place_spike": "放置尖刺（按所选横向/竖向摆放，可贴在移动平台任意边）",
+            "place_accel": "放置加速通道（长条渐变，按所选方向横向/竖向摆放）",
+            "place_platform": "放置移动平台（顶边贴格底，默认 96×14）",
+            "place_wormhole": "放置虫洞对：依次点击两个格子，自动配对为一对",
+        }
+        self._set_status(descriptions.get(mode, ""))
+
+    def _on_zoom_changed(self, _event=None) -> None:
+        text = self.zoom_var.get().rstrip("%")
+        try:
+            percent = int(text)
+        except ValueError:
+            percent = 75
+        self.cell = max(12, int(round(TILE_SIZE * percent / 100.0)))
+        self.redraw()
+        self._set_status(
+            f"缩放 {percent}%（逻辑 {self.cell}px/格，物理 {self._cell_phys():.1f}px/格）"
+        )
+
+    def _on_delete_key(self, _event=None):
+        if self._focus_in_text():
+            return None
+        self.delete_selected()
+        return "break"
+
+    def _on_escape_key(self, _event=None):
+        if self._pending_wormhole is not None:
+            self._cancel_pending_wormhole()
+            self._set_status("已取消放置虫洞对")
+            return "break"
+        return None
+
+    def _on_undo_key(self, _event=None):
+        if self._focus_in_text():
+            return None
+        self.cmd_undo()
+        return "break"
+
+    def _on_redo_key(self, _event=None):
+        if self._focus_in_text():
+            return None
+        self.cmd_redo()
+        return "break"
+
+    def _on_save_key(self, _event=None):
+        self.cmd_save()
+        return "break"
+
+    def _on_open_key(self, _event=None):
+        self.cmd_open()
+        return "break"
+
+    def _on_new_key(self, _event=None):
+        self.cmd_new()
+        return "break"
+
+    def _on_close(self) -> None:
+        if not self._confirm_discard():
+            return
+        self.root.destroy()
+
+    # --- Refresh ------------------------------------------------------------
+
+    def _refresh_all(self) -> None:
+        self._refresh_toolbar()
+        self._refresh_object_list()
+        self._rebuild_properties()
+        self._update_undo_buttons()
+        self.redraw()
+
+    def _bound_platform(self, obj: dict) -> dict | None:
+        return find_bound_platform(self.mapdoc, obj)
+
+    def _bound_specials(self, platform: dict) -> list[dict]:
+        bound: list[dict] = []
+        for obj in self.mapdoc.objects:
+            if isinstance(obj, dict) and classify_object(obj) in SPECIAL_KINDS:
+                if find_bound_platform(self.mapdoc, obj) is platform:
+                    bound.append(obj)
+        return bound
+
+    def _binding_suffix(self, obj: dict) -> str:
+        platform = self._bound_platform(obj)
+        if platform is None:
+            return ""
+        return f" [绑定 移动平台#{platform.get('id', '?')}]"
+
+    def _object_label(self, obj: dict) -> str:
+        kind = classify_object(obj)
+        x = _finite(obj.get("x", 0.0))
+        y = _finite(obj.get("y", 0.0))
+        orient = "竖向" if object_orientation(obj) == "vertical" else "横向"
+        if kind == "spawn":
+            index = parse_spawn_index(obj)
+            return f"spawn{index + 1 if index >= 0 else '?'}  ({format_number(x)}, {format_number(y)})"
+        if kind == "spring":
+            return (
+                f"弹簧[{orient}] ({format_number(x)}, {format_number(y)}) "
+                f"P={format_number(property_number(obj, 'power', DEFAULT_SPRING_POWER))}"
+                + self._binding_suffix(obj)
+            )
+        if kind == "spike":
+            return (
+                f"尖刺[{orient}] ({format_number(x)}, {format_number(y)}) "
+                f"D={format_number(property_number(obj, 'damage', DEFAULT_SPIKE_DAMAGE))}"
+                + self._binding_suffix(obj)
+            )
+        if kind == "accel_lane":
+            return (
+                f"加速通道[{orient}] ({format_number(x)}, {format_number(y)}) "
+                f"A={format_number(property_number_any(obj, ('accel', 'acceleration', 'power', 'strength'), DEFAULT_ACCEL_POWER))}"
+                + self._binding_suffix(obj)
+            )
+        if kind == "wormhole":
+            pair_id = wormhole_pair_id(obj)
+            return (
+                f"虫洞对#{pair_id}[{orient}] ({format_number(x)}, {format_number(y)})"
+                + self._binding_suffix(obj)
+            )
+        if kind == "moving_platform":
+            dx = property_number(obj, "dx", 0.0)
+            dy = property_number(obj, "dy", 0.0)
+            bound_count = len(self._bound_specials(obj))
+            bound_text = f" [绑定地形 {bound_count}]" if bound_count else ""
+            return (
+                f"移动平台#{obj.get('id', '?')} ({format_number(x)}, {format_number(y)}) "
+                f"d=({format_number(dx)}, {format_number(dy)}){bound_text}"
+            )
+        name = obj.get("name", "") or "(未命名)"
+        return f"未知: {name}"
+
+    def _refresh_object_list(self) -> None:
+        self._refreshing_list = True
+        try:
+            for item in self.object_tree.get_children():
+                self.object_tree.delete(item)
+            self._list_objects = list(self.mapdoc.objects)
+            for index, obj in enumerate(self._list_objects):
+                self.object_tree.insert("", tk.END, iid=str(index), values=(self._object_label(obj),))
+            if self.selected in self._list_objects:
+                index = self._list_objects.index(self.selected)
+                self.object_tree.selection_set(str(index))
+                self.object_tree.see(str(index))
+            else:
+                self.selected = None
+        finally:
+            self._refreshing_list = False
+
+    def _on_tree_select(self, _event=None) -> None:
+        if self._refreshing_list:
+            return
+        selection = self.object_tree.selection()
+        if not selection:
+            return
+        try:
+            index = int(selection[0])
+        except ValueError:
+            return
+        if 0 <= index < len(self._list_objects):
+            self.selected = self._list_objects[index]
+            self._rebuild_properties()
+            self.redraw()
+
+    def _clear_frame(self, frame: tk.Misc) -> None:
+        for child in frame.winfo_children():
+            child.destroy()
+
+    def _rebuild_properties(self) -> None:
+        self._clear_frame(self.prop_frame)
+        self.prop_vars = {}
+        self.prop_kind = ""
+        if self.selected is None:
+            ttk.Label(self.prop_frame, text="尚未选中对象", foreground=COLOR_MUTED).pack(
+                anchor="w"
+            )
+            return
+
+        kind = classify_object(self.selected)
+        self.prop_kind = kind
+        if kind == "unknown":
+            ttk.Label(
+                self.prop_frame,
+                text="未知对象（保存时原样保留，可用删除按钮移除）",
+                wraplength=round(self._px(292)),
+                foreground=COLOR_MUTED,
+            ).pack(anchor="w")
+            return
+
+        if kind == "spawn":
+            fields = [
+                ("spawn_index", "出生点编号 (1..4)"),
+                ("x", "X (px)"),
+                ("y", "Y (px)"),
+            ]
+        elif kind == "spring":
+            fields = [
+                ("x", "X (px)"),
+                ("y", "Y (px)"),
+                ("width", "宽 (px)"),
+                ("height", "高 (px)"),
+                ("orientation", "朝向 orientation (horizontal/vertical)"),
+                ("dx", "方向 dx (Tiled)"),
+                ("dy", "方向 dy (Tiled, 下为正)"),
+                ("power", "弹射速度 power"),
+            ]
+        elif kind == "spike":
+            fields = [
+                ("x", "X (px)"),
+                ("y", "Y (px)"),
+                ("width", "宽 (px)"),
+                ("height", "高 (px)"),
+                ("orientation", "朝向 orientation (horizontal/vertical)"),
+                ("damage", "伤害 damage"),
+            ]
+        elif kind == "accel_lane":
+            fields = [
+                ("x", "X (px)"),
+                ("y", "Y (px)"),
+                ("width", "宽 (px)"),
+                ("height", "高 (px)"),
+                ("orientation", "朝向 orientation (horizontal/vertical)"),
+                ("dx", "方向 dx (Tiled)"),
+                ("dy", "方向 dy (Tiled, 下为正)"),
+                ("accel", "加速度 accel (px/s²)"),
+                ("maxSpeed", "最高速度 maxSpeed (px/s)"),
+            ]
+        elif kind == "wormhole":
+            fields = [
+                ("x", "X (px)"),
+                ("y", "Y (px)"),
+                ("width", "宽 (px)"),
+                ("height", "高 (px)"),
+                ("orientation", "朝向 orientation (horizontal/vertical)"),
+            ]
+        else:  # moving_platform
+            fields = [
+                ("x", "X (px)"),
+                ("y", "Y (px)"),
+                ("width", "宽 (px)"),
+                ("height", "高 (px)"),
+                ("dx", "水平偏移 dx (px)"),
+                ("dy", "垂直偏移 dy (px, 下为正)"),
+                ("speed", "速度 speed (px/s)"),
+                ("phase", "初始相位 phase (0..1)"),
+            ]
+
+        for row, (key, label) in enumerate(fields):
+            ttk.Label(self.prop_frame, text=label).grid(
+                row=row, column=0, sticky="w", pady=round(self._px(2))
+            )
+            var = tk.StringVar()
+            entry = ttk.Entry(self.prop_frame, textvariable=var, width=13)
+            entry.grid(
+                row=row, column=1, sticky="ew", padx=(round(self._px(6)), 0),
+                pady=round(self._px(2)),
+            )
+            self.prop_vars[key] = var
+
+            def commit_handler(_event, field_key=key):
+                self._commit_field(field_key)
+                return "break"
+
+            entry.bind("<Return>", commit_handler)
+            entry.bind("<KP_Enter>", commit_handler)
+        self.prop_frame.columnconfigure(1, weight=1)
+
+        info_row = len(fields)
+        if kind in SPECIAL_KINDS:
+            platform = self._bound_platform(self.selected)
+            binding_text = (
+                f"绑定移动平台：#{platform.get('id', '?')}（随平台移动）"
+                if platform is not None
+                else "绑定移动平台：无（静止）"
+            )
+            ttk.Label(
+                self.prop_frame,
+                text=binding_text,
+                foreground=COLOR_BINDING if platform is not None else COLOR_MUTED,
+            ).grid(row=info_row, column=0, columnspan=2, sticky="w", pady=(round(self._px(6)), 0))
+            info_row += 1
+        if kind == "wormhole":
+            pair_id = wormhole_pair_id(self.selected)
+            ttk.Label(
+                self.prop_frame,
+                text=f"虫洞配对：对 #{pair_id}（总是一对，删除其一将成对删除）",
+                foreground=COLOR_BINDING,
+            ).grid(row=info_row, column=0, columnspan=2, sticky="w", pady=(round(self._px(4)), 0))
+            info_row += 1
+        if kind == "moving_platform":
+            bound = self._bound_specials(self.selected)
+            if bound:
+                ids = ", ".join(
+                    f"{'弹簧' if classify_object(o) == 'spring' else '尖刺' if classify_object(o) == 'spike' else '加速通道' if classify_object(o) == 'accel_lane' else '虫洞'}#{o.get('id', '?')}"
+                    for o in bound
+                )
+                ttk.Label(
+                    self.prop_frame,
+                    text=f"已绑定特殊地形：{ids}",
+                    foreground=COLOR_BINDING,
+                    wraplength=round(self._px(292)),
+                    justify=tk.LEFT,
+                ).grid(row=info_row, column=0, columnspan=2, sticky="w", pady=(round(self._px(6)), 0))
+        self._load_property_values()
+
+    def _load_property_values(self) -> None:
+        obj = self.selected
+        if obj is None or not self.prop_vars:
+            return
+        kind = self.prop_kind
+        if kind == "spawn":
+            index = parse_spawn_index(obj)
+            self.prop_vars["spawn_index"].set(str(index + 1 if index >= 0 else 1))
+        self.prop_vars["x"].set(format_number(obj.get("x", 0.0)))
+        self.prop_vars["y"].set(format_number(obj.get("y", 0.0)))
+        if kind in ("spring", "spike", "moving_platform", "accel_lane", "wormhole"):
+            orient = object_orientation(obj)
+            if kind == "moving_platform":
+                default_w, default_h = DEFAULT_PLATFORM_W, DEFAULT_PLATFORM_H
+            elif kind == "accel_lane":
+                default_w = (
+                    DEFAULT_ACCEL_LANE_THICKNESS
+                    if orient == "vertical"
+                    else DEFAULT_ACCEL_LANE_LENGTH
+                )
+                default_h = (
+                    DEFAULT_ACCEL_LANE_LENGTH
+                    if orient == "vertical"
+                    else DEFAULT_ACCEL_LANE_THICKNESS
+                )
+            elif kind == "wormhole":
+                default_w = DEFAULT_WORMHOLE_H if orient == "vertical" else DEFAULT_WORMHOLE_W
+                default_h = DEFAULT_WORMHOLE_W if orient == "vertical" else DEFAULT_WORMHOLE_H
+            elif kind == "spring":
+                default_w = DEFAULT_SPECIAL_THICKNESS if orient == "vertical" else float(TILE_SIZE)
+                default_h = float(TILE_SIZE) if orient == "vertical" else DEFAULT_SPRING_H
+            else:  # spike
+                default_w = DEFAULT_SPECIAL_THICKNESS if orient == "vertical" else float(TILE_SIZE)
+                default_h = float(TILE_SIZE) if orient == "vertical" else DEFAULT_SPIKE_H
+            self.prop_vars["width"].set(format_number(obj.get("width", default_w), default_w))
+            self.prop_vars["height"].set(format_number(obj.get("height", default_h), default_h))
+        if kind in SPECIAL_KINDS:
+            self.prop_vars["orientation"].set(object_orientation(obj))
+        if kind in ("spring", "accel_lane"):
+            dx, dy = object_direction_tiled(obj, kind)
+            self.prop_vars["dx"].set(format_number(dx))
+            self.prop_vars["dy"].set(format_number(dy))
+        if kind == "spring":
+            self.prop_vars["power"].set(
+                format_number(property_number(obj, "power", DEFAULT_SPRING_POWER))
+            )
+        elif kind == "spike":
+            self.prop_vars["damage"].set(
+                format_number(property_number(obj, "damage", DEFAULT_SPIKE_DAMAGE))
+            )
+        elif kind == "accel_lane":
+            self.prop_vars["accel"].set(
+                format_number(
+                    property_number_any(
+                        obj, ("accel", "acceleration", "power", "strength"), DEFAULT_ACCEL_POWER
+                    )
+                )
+            )
+            self.prop_vars["maxSpeed"].set(
+                format_number(
+                    property_number_any(
+                        obj, ("maxSpeed", "maxvelocity", "speedlimit"), DEFAULT_ACCEL_MAX_SPEED
+                    )
+                )
+            )
+        elif kind == "moving_platform":
+            self.prop_vars["dx"].set(format_number(property_number(obj, "dx", 0.0)))
+            self.prop_vars["dy"].set(format_number(property_number(obj, "dy", 0.0)))
+            self.prop_vars["speed"].set(
+                format_number(property_number(obj, "speed", DEFAULT_PLATFORM_SPEED))
+            )
+            self.prop_vars["phase"].set(format_number(property_number(obj, "phase", 0.0)))
+
+    # --- Property commit / delete ------------------------------------------
+
+    def _prop_error(self, message: str) -> None:
+        self._load_property_values()
+        self.root.bell()
+        self._set_status(f"属性无效：{message}")
+
+    def _after_property_change(self, message: str) -> None:
+        self._set_dirty(True)
+        self._update_undo_buttons()
+        self._rebuild_properties()
+        self._refresh_object_list()
+        self.redraw()
+        self._set_status(message)
+
+    def _commit_field(self, key: str) -> None:
+        """回车确认单个属性字段（无效时恢复原值，不修改地图）。"""
+        obj = self.selected
+        if obj is None or key not in self.prop_vars:
+            return
+        kind = self.prop_kind
+        if kind in ("", "unknown"):
+            return
+        raw = self.prop_vars[key].get().strip()
+        if key == "orientation":
+            orient = normalize_orientation(raw)
+            if orient is None:
+                self._prop_error("朝向必须是 horizontal 或 vertical")
+                return
+            old_orient = object_orientation(obj)
+            if orient == old_orient:
+                self._load_property_values()
+                return
+            self._push_undo()
+            w = _finite(obj.get("width", 0.0))
+            h = _finite(obj.get("height", 0.0))
+            x = _finite(obj.get("x", 0.0))
+            y = _finite(obj.get("y", 0.0))
+            if w > 0.0 and h > 0.0:
+                cx = x + w * 0.5
+                cy = y + h * 0.5
+                obj["width"], obj["height"] = h, w
+                obj["x"] = cx - h * 0.5
+                obj["y"] = cy - w * 0.5
+            set_property(obj, "orientation", "string", orient)
+            if kind in ("spring", "accel_lane"):
+                dx, dy = default_direction_tiled(kind, orient)
+                set_property(obj, "dx", "float", dx)
+                set_property(obj, "dy", "float", dy)
+            self._after_property_change(f"已更新朝向为 {orient}")
+            return
+        try:
+            value = float(raw)
+        except ValueError:
+            self._prop_error(f"{key} 必须是数字")
+            return
+        if not math.isfinite(value):
+            self._prop_error(f"{key} 必须是有限数值")
+            return
+
+        if kind == "spawn":
+            if key == "spawn_index":
+                index = int(round(value))
+                if abs(value - index) > 1e-6 or index < 1 or index > 4:
+                    self._prop_error("出生点编号必须是 1..4 的整数")
+                    return
+                current = parse_spawn_index(obj) + 1
+                if index == current:
+                    self._load_property_values()
+                    return
+                for other in self.mapdoc.objects:
+                    if other is obj:
+                        continue
+                    if classify_object(other) == "spawn" and parse_spawn_index(other) == index - 1:
+                        self._prop_error(f"spawn{index} 已存在，请先修改或删除另一个出生点")
+                        return
+                self._push_undo()
+                obj["name"] = f"spawn{index}"
+                obj["point"] = True
+                obj["width"] = 0
+                obj["height"] = 0
+                remove_properties(obj, "index", "actor", "player", "spawn")
+                self._after_property_change(f"已更新为 spawn{index}")
+                return
+            if key not in ("x", "y"):
+                return
+            old = _finite(obj.get(key, 0.0))
+            if abs(value - old) < 1e-6:
+                self._load_property_values()
+                return
+            self._push_undo()
+            obj[key] = value
+            self._after_property_change(f"已更新 {key} = {format_number(value)}")
+            return
+
+        if key in ("x", "y"):
+            old = _finite(obj.get(key, 0.0))
+            if abs(value - old) < 1e-6:
+                self._load_property_values()
+                return
+            self._push_undo()
+            obj[key] = value
+            self._after_property_change(f"已更新 {key} = {format_number(value)}")
+            return
+
+        if key in ("width", "height"):
+            if value <= 0.0:
+                self._prop_error("宽和高必须大于 0")
+                return
+            old = _finite(obj.get(key, 0.0))
+            if abs(value - old) < 1e-6:
+                self._load_property_values()
+                return
+            self._push_undo()
+            obj[key] = value
+            self._after_property_change(f"已更新 {key} = {format_number(value)}")
+            return
+
+        if kind in ("spring", "accel_lane") and key in ("dx", "dy"):
+            dx, dy = object_direction_tiled(obj, kind)
+            if key == "dx":
+                dx = value
+            else:
+                dy = value
+            if abs(dx) < 1e-6 and abs(dy) < 1e-6:
+                self._prop_error("方向 dx/dy 不能同时为 0")
+                return
+            rounded_dx, rounded_dy = round(dx, 4), round(dy, 4)
+            old_dx, old_dy = object_direction_tiled(obj, kind)
+            if abs(rounded_dx - old_dx) < 1e-6 and abs(rounded_dy - old_dy) < 1e-6:
+                self._load_property_values()
+                return
+            self._push_undo()
+            set_property(obj, "dx", "float", rounded_dx)
+            set_property(obj, "dy", "float", rounded_dy)
+            self._after_property_change(
+                f"已更新方向 dx={format_number(rounded_dx)}, dy={format_number(rounded_dy)}"
+            )
+            return
+
+        if kind == "spring":
+            if key != "power":
+                return
+            if value <= 0.0:
+                self._prop_error("弹射速度必须大于 0")
+                return
+            rounded = round(value, 4)
+            old = property_number(obj, "power", DEFAULT_SPRING_POWER)
+            if abs(rounded - old) < 1e-6:
+                self._load_property_values()
+                return
+            self._push_undo()
+            set_property(obj, "power", "float", rounded)
+            self._after_property_change(f"已更新 power = {format_number(rounded)}")
+            return
+
+        if kind == "spike":
+            if key != "damage":
+                return
+            damage = int(round(value))
+            if abs(value - damage) > 1e-6:
+                self._prop_error("伤害必须是整数")
+                return
+            if damage < 0 or damage > 100:
+                self._prop_error("伤害必须在 0..100 之间（与模拟层上限一致）")
+                return
+            old = int(round(property_number(obj, "damage", DEFAULT_SPIKE_DAMAGE)))
+            if damage == old:
+                self._load_property_values()
+                return
+            self._push_undo()
+            set_property(obj, "damage", "int", damage)
+            self._after_property_change(f"已更新 damage = {damage}")
+            return
+
+        if kind == "accel_lane":
+            if key == "accel":
+                if value <= 0.0:
+                    self._prop_error("加速度 accel 必须大于 0")
+                    return
+                rounded = round(value, 4)
+                old = property_number_any(
+                    obj, ("accel", "acceleration", "power", "strength"), DEFAULT_ACCEL_POWER
+                )
+                if abs(rounded - old) < 1e-6:
+                    self._load_property_values()
+                    return
+                self._push_undo()
+                set_property(obj, "accel", "float", rounded)
+                self._after_property_change(f"已更新 accel = {format_number(rounded)}")
+                return
+            if key == "maxSpeed":
+                if value < 0.0:
+                    self._prop_error("最高速度 maxSpeed 不能为负数")
+                    return
+                rounded = round(value, 4)
+                old = property_number_any(
+                    obj, ("maxSpeed", "maxvelocity", "speedlimit"), DEFAULT_ACCEL_MAX_SPEED
+                )
+                if abs(rounded - old) < 1e-6:
+                    self._load_property_values()
+                    return
+                self._push_undo()
+                set_property(obj, "maxSpeed", "float", rounded)
+                self._after_property_change(f"已更新 maxSpeed = {format_number(rounded)}")
+                return
+            return
+
+        if kind == "wormhole":
+            return
+
+        if kind == "moving_platform":
+            if key in ("dx", "dy"):
+                rounded = round(value, 4)
+                old = property_number(obj, key, 0.0)
+                if abs(rounded - old) < 1e-6:
+                    self._load_property_values()
+                    return
+                self._push_undo()
+                set_property(obj, key, "float", rounded)
+                self._after_property_change(f"已更新 {key} = {format_number(rounded)}")
+                return
+            if key == "speed":
+                if value < 0.0:
+                    self._prop_error("速度不能为负数")
+                    return
+                rounded = round(value, 4)
+                old = property_number(obj, "speed", DEFAULT_PLATFORM_SPEED)
+                if abs(rounded - old) < 1e-6:
+                    self._load_property_values()
+                    return
+                self._push_undo()
+                set_property(obj, "speed", "float", rounded)
+                self._after_property_change(f"已更新 speed = {format_number(rounded)}")
+                return
+            if key == "phase":
+                if value < 0.0 or value > 1.0:
+                    self._prop_error("初始相位必须在 0..1 之间")
+                    return
+                rounded = round(value, 4)
+                old = property_number(obj, "phase", 0.0)
+                if abs(rounded - old) < 1e-6:
+                    self._load_property_values()
+                    return
+                self._push_undo()
+                set_property(obj, "phase", "float", rounded)
+                self._after_property_change(f"已更新 phase = {format_number(rounded)}")
+                return
+
+    def delete_selected(self) -> None:
+        if self.selected is None:
+            return
+        obj = self.selected
+        partner = self.mapdoc.wormhole_partner(obj) if classify_object(obj) == "wormhole" else None
+        self._push_undo()
+        self.mapdoc.delete_object(obj)
+        if partner is not None:
+            self.mapdoc.delete_object(partner)
+        self.selected = None
+        self._set_dirty(True)
+        self._refresh_all()
+        self._set_status("已删除虫洞对" if partner is not None else "已删除对象")
+
+    # --- Canvas drawing -----------------------------------------------------
+
+    def redraw(self) -> None:
+        canvas = self.canvas
+        canvas.delete("all")
+        cell_px = self._cell_phys()
+        scale = cell_px / float(TILE_SIZE)
+        map_w = self.mapdoc.width
+        map_h = self.mapdoc.height
+        width_px = map_w * cell_px
+        height_px = map_h * cell_px
+        canvas.configure(scrollregion=(0, 0, width_px, height_px))
+
+        canvas.create_rectangle(0, 0, width_px, height_px, fill=COLOR_BG, outline="")
+        grid_width = max(1, int(round(self._px(1.0))))
+
+        # 背景网格
+        for col in range(map_w + 1):
+            x = col * cell_px
+            major = (col % 5 == 0)
+            canvas.create_line(
+                x,
+                0,
+                x,
+                height_px,
+                fill=COLOR_GRID_MAJOR if major else COLOR_GRID,
+                width=grid_width,
+            )
+        for row in range(map_h + 1):
+            y = row * cell_px
+            major = (row % 5 == 0)
+            canvas.create_line(
+                0,
+                y,
+                width_px,
+                y,
+                fill=COLOR_GRID_MAJOR if major else COLOR_GRID,
+                width=grid_width,
+            )
+
+        # 瓦片
+        solid_data = self.mapdoc.solid_layer["data"]
+        oneway_data = self.mapdoc.one_way_layer["data"]
+        for trow in range(map_h):
+            base = trow * map_w
+            for col in range(map_w):
+                index = base + col
+                x0 = col * cell_px
+                y0 = trow * cell_px
+                x1 = x0 + cell_px
+                y1 = y0 + cell_px
+                if solid_data[index] != 0:
+                    canvas.create_rectangle(
+                        x0,
+                        y0,
+                        x1,
+                        y1,
+                        fill=COLOR_SOLID,
+                        outline=COLOR_SOLID_OUTLINE,
+                    )
+                elif oneway_data[index] != 0:
+                    canvas.create_rectangle(
+                        x0,
+                        y0,
+                        x1,
+                        y1,
+                        fill=COLOR_ONEWAY,
+                        outline=COLOR_ONEWAY_OUTLINE,
+                    )
+                    top_h = max(1.0, 2.0 / 32.0 * cell_px)
+                    canvas.create_rectangle(
+                        x0 + 1,
+                        y0 + 1,
+                        x1 - 1,
+                        y0 + 1 + top_h,
+                        fill=COLOR_ONEWAY_TOP,
+                        outline="",
+                    )
+
+        # 移动平台路径预览先画在对象下面
+        for obj in self.mapdoc.objects:
+            if classify_object(obj) == "moving_platform":
+                self._draw_platform_path(canvas, obj, scale)
+
+        # 对象（按列表顺序绘制，后画的在上）
+        for obj in self.mapdoc.objects:
+            self._draw_object(canvas, obj, obj is self.selected, scale)
+        # 特殊地形绑定到移动平台时，在设计器中明确标出连线与标签。
+        self._draw_binding_marks(canvas, scale)
+        self._draw_pending_wormhole(canvas, scale)
+
+    def _object_rect_canvas(self, obj: dict, scale: float) -> tuple[float, float, float, float]:
+        x = _finite(obj.get("x", 0.0))
+        y = _finite(obj.get("y", 0.0))
+        w = _finite(obj.get("width", 0.0))
+        h = _finite(obj.get("height", 0.0))
+        return x * scale, y * scale, (x + w) * scale, (y + h) * scale
+
+    def _draw_platform_path(self, canvas: tk.Canvas, obj: dict, scale: float) -> None:
+        dx = property_number(obj, "dx", 0.0)
+        dy = property_number(obj, "dy", 0.0)
+        if abs(dx) < 1e-6 and abs(dy) < 1e-6:
+            return
+        x0, y0, x1, y1 = self._object_rect_canvas(obj, scale)
+        path_width = max(1, int(round(self._px(1.0))))
+        dash = (max(2, round(self._px(4.0))), max(2, round(self._px(3.0))))
+        canvas.create_rectangle(
+            x0 + dx * scale,
+            y0 + dy * scale,
+            x1 + dx * scale,
+            y1 + dy * scale,
+            outline=COLOR_PLATFORM_PATH,
+            dash=dash,
+            width=path_width,
+        )
+        cx = (x0 + x1) * 0.5
+        cy = (y0 + y1) * 0.5
+        canvas.create_line(
+            cx,
+            cy,
+            cx + dx * scale,
+            cy + dy * scale,
+            fill=COLOR_PLATFORM_PATH,
+            dash=(max(1, round(self._px(2.0))), max(1, round(self._px(2.0)))),
+            arrow=tk.LAST,
+            width=path_width,
+        )
+
+    @staticmethod
+    def _blend_hex(color_a: str, color_b: str, t: float) -> str:
+        t = max(0.0, min(1.0, t))
+        a = tuple(int(color_a[i : i + 2], 16) for i in (1, 3, 5))
+        b = tuple(int(color_b[i : i + 2], 16) for i in (1, 3, 5))
+        mixed = tuple(int(round(a[i] + (b[i] - a[i]) * t)) for i in range(3))
+        return f"#{mixed[0]:02x}{mixed[1]:02x}{mixed[2]:02x}"
+
+    def _draw_binding_marks(self, canvas: tk.Canvas, scale: float) -> None:
+        line_w = max(1, round(self._px(1.5)))
+        dash = (max(2, round(self._px(4.0))), max(2, round(self._px(3.0))))
+        for obj in self.mapdoc.objects:
+            if classify_object(obj) not in SPECIAL_KINDS:
+                continue
+            platform = self._bound_platform(obj)
+            if platform is None:
+                continue
+            sx0, sy0, sx1, sy1 = self._object_rect_canvas(obj, scale)
+            px0, py0, px1, py1 = self._object_rect_canvas(platform, scale)
+            scx, scy = (sx0 + sx1) * 0.5, (sy0 + sy1) * 0.5
+            pcx, pcy = (px0 + px1) * 0.5, (py0 + py1) * 0.5
+            highlight = obj is self.selected or platform is self.selected
+            color = COLOR_SELECT if highlight else COLOR_BINDING
+            canvas.create_line(
+                scx,
+                scy,
+                pcx,
+                pcy,
+                fill=color,
+                dash=dash,
+                width=line_w + (1 if highlight else 0),
+                arrow=tk.LAST,
+            )
+            label_x = (scx + pcx) * 0.5
+            label_y = min(sy0, py0) - self._px(8.0)
+            canvas.create_text(
+                label_x,
+                max(self._px(7.0), label_y),
+                text=f"绑定平台#{platform.get('id', '?')}",
+                fill=color,
+                font=self._canvas_font(8, "bold"),
+            )
+
+    def _draw_pending_wormhole(self, canvas: tk.Canvas, scale: float) -> None:
+        if self._pending_wormhole is None:
+            return
+        col, trow, orient = self._pending_wormhole
+        if col < 0 or col >= self.mapdoc.width or trow < 0 or trow >= self.mapdoc.height:
+            return
+        if orient == "vertical":
+            w, h = DEFAULT_WORMHOLE_H, DEFAULT_WORMHOLE_W
+            x = col * TILE_SIZE + (TILE_SIZE - w) * 0.5
+            y = trow * TILE_SIZE
+        else:
+            w, h = DEFAULT_WORMHOLE_W, DEFAULT_WORMHOLE_H
+            x = col * TILE_SIZE
+            y = trow * TILE_SIZE + (TILE_SIZE - h) * 0.5
+        x = max(0.0, min(x, max(0.0, self.mapdoc.pixel_width - w)))
+        y = max(0.0, min(y, max(0.0, self.mapdoc.pixel_height - h)))
+        x0, y0, x1, y1 = x * scale, y * scale, (x + w) * scale, (y + h) * scale
+        line_w = max(2, round(self._px(2.0)))
+        dash = (max(2, round(self._px(4.0))), max(2, round(self._px(3.0))))
+        canvas.create_oval(
+            x0,
+            y0,
+            x1,
+            y1,
+            outline=COLOR_PENDING,
+            dash=dash,
+            width=line_w,
+        )
+        canvas.create_text(
+            (x0 + x1) * 0.5,
+            y1 + self._px(9.0),
+            text="虫洞 1（再点一格配对）",
+            fill=COLOR_PENDING,
+            font=self._canvas_font(8, "bold"),
+        )
+
+    def _draw_object(self, canvas: tk.Canvas, obj: dict, selected: bool, scale: float) -> None:
+        kind = classify_object(obj)
+        if kind == "spawn":
+            self._draw_spawn(canvas, obj, scale)
+            return
+        if kind == "unknown":
+            x0, y0, x1, y1 = self._object_rect_canvas(obj, scale)
+            if x1 <= x0:
+                x1 = x0 + self._px(10.0)
+            if y1 <= y0:
+                y1 = y0 + self._px(10.0)
+            canvas.create_rectangle(x0, y0, x1, y1, outline=COLOR_UNKNOWN, dash=(2, 2))
+            canvas.create_text(
+                (x0 + x1) * 0.5,
+                max(self._px(6.0), y0 - self._px(7.0)),
+                text=str(obj.get("name", "?")),
+                fill=COLOR_UNKNOWN,
+                font=self._canvas_font(8),
+            )
+            if selected:
+                self._draw_selection_rect(canvas, x0, y0, x1, y1)
+            return
+
+        x0, y0, x1, y1 = self._object_rect_canvas(obj, scale)
+        if x1 <= x0:
+            x1 = x0 + 2
+        if y1 <= y0:
+            y1 = y0 + 2
+        w_px = x1 - x0
+        h_px = y1 - y0
+        if kind == "spring":
+            canvas.create_rectangle(x0, y0, x1, y1, fill=COLOR_SPRING, outline=COLOR_SPRING_TOP)
+            dx, dy_tiled = object_direction_tiled(obj, "spring")
+            sim_dx, sim_dy = dx, -dy_tiled
+            if h_px > w_px:
+                cap_w = max(self._px(2.0), min(self._px(6.0), w_px * 0.35))
+                cap_left = sim_dx <= 0.0
+                cx0 = x0 if cap_left else x1 - cap_w
+                canvas.create_rectangle(cx0, y0, cx0 + cap_w, y1, fill=COLOR_SPRING_TOP, outline="")
+            else:
+                cap_h = max(self._px(2.0), min(self._px(6.0), h_px * 0.35))
+                cap_top = sim_dy >= 0.0
+                cy0 = y0 if cap_top else y1 - cap_h
+                canvas.create_rectangle(x0, cy0, x1, cy0 + cap_h, fill=COLOR_SPRING_TOP, outline="")
+                if w_px > self._px(26.0):
+                    canvas.create_text(
+                        (x0 + x1) * 0.5,
+                        (y0 + y1) * 0.5 + cap_h * 0.35,
+                        text="弹簧",
+                        fill="#fff2e8",
+                        font=self._canvas_font(8),
+                    )
+        elif kind == "spike":
+            cell_px = self._cell_phys()
+            if h_px > w_px:
+                base_x = x1 - w_px * 0.42
+                canvas.create_rectangle(
+                    base_x, y0, x1, y1, fill=COLOR_SPIKE_BASE, outline=COLOR_SPIKE_BASE
+                )
+                teeth = max(1, int(round(h_px / max(self._px(5.0), cell_px * 0.42))))
+                for index in range(teeth):
+                    ty0 = y0 + h_px * index / teeth
+                    ty1 = y0 + h_px * (index + 1) / teeth
+                    mid = (ty0 + ty1) * 0.5
+                    canvas.create_polygon(
+                        x0,
+                        mid,
+                        base_x,
+                        ty0,
+                        base_x,
+                        ty1,
+                        fill=COLOR_SPIKE,
+                        outline=COLOR_SPIKE_BASE,
+                    )
+            else:
+                base_y = y0 + h_px * 0.58
+                canvas.create_rectangle(
+                    x0, base_y, x1, y1, fill=COLOR_SPIKE_BASE, outline=COLOR_SPIKE_BASE
+                )
+                teeth = max(1, int(round(w_px / max(self._px(5.0), cell_px * 0.42))))
+                for index in range(teeth):
+                    tx0 = x0 + w_px * index / teeth
+                    tx1 = x0 + w_px * (index + 1) / teeth
+                    mid = (tx0 + tx1) * 0.5
+                    canvas.create_polygon(
+                        mid,
+                        y0,
+                        tx0,
+                        base_y,
+                        tx1,
+                        base_y,
+                        fill=COLOR_SPIKE,
+                        outline=COLOR_SPIKE_BASE,
+                    )
+        elif kind == "accel_lane":
+            dx, dy_tiled = object_direction_tiled(obj, "accel_lane")
+            sim_dx, sim_dy = dx, -dy_tiled
+            segments = 14
+            if w_px >= h_px:
+                head_right = sim_dx >= 0.0
+                for i in range(segments):
+                    t = (i + 0.5) / segments
+                    color = (
+                        self._blend_hex(COLOR_ACCEL_TAIL, COLOR_ACCEL_HEAD, t)
+                        if head_right
+                        else self._blend_hex(COLOR_ACCEL_HEAD, COLOR_ACCEL_TAIL, t)
+                    )
+                    sx0 = x0 + w_px * i / segments
+                    sx1 = x0 + w_px * (i + 1) / segments
+                    canvas.create_rectangle(sx0, y0, sx1 + 0.5, y1, fill=color, outline="")
+                if w_px > self._px(34.0):
+                    canvas.create_text(
+                        (x0 + x1) * 0.5,
+                        (y0 + y1) * 0.5,
+                        text="加速 →" if head_right else "← 加速",
+                        fill="#1d6b46",
+                        font=self._canvas_font(8, "bold"),
+                    )
+            else:
+                head_up = sim_dy >= 0.0
+                for i in range(segments):
+                    t = (i + 0.5) / segments
+                    color = (
+                        self._blend_hex(COLOR_ACCEL_HEAD, COLOR_ACCEL_TAIL, t)
+                        if head_up
+                        else self._blend_hex(COLOR_ACCEL_TAIL, COLOR_ACCEL_HEAD, t)
+                    )
+                    sy0 = y0 + h_px * i / segments
+                    sy1 = y0 + h_px * (i + 1) / segments
+                    canvas.create_rectangle(x0, sy0, x1, sy1 + 0.5, fill=color, outline="")
+                if h_px > self._px(46.0):
+                    canvas.create_text(
+                        (x0 + x1) * 0.5,
+                        (y0 + y1) * 0.5,
+                        text="加\n速\n↑" if head_up else "加\n速\n↓",
+                        fill="#1d6b46",
+                        font=self._canvas_font(8, "bold"),
+                        justify=tk.CENTER,
+                    )
+        elif kind == "wormhole":
+            pair_id = wormhole_pair_id(obj)
+            frame = COLOR_WORMHOLE_FRAMES[(max(1, pair_id) - 1) % len(COLOR_WORMHOLE_FRAMES)]
+            canvas.create_oval(x0, y0, x1, y1, fill=frame, outline=frame, width=1)
+            pad_x = max(1.0, w_px * 0.20)
+            pad_y = max(1.0, h_px * 0.20)
+            canvas.create_oval(
+                x0 + pad_x,
+                y0 + pad_y,
+                x1 - pad_x,
+                y1 - pad_y,
+                fill=COLOR_WORMHOLE_INNER,
+                outline="",
+            )
+            if pair_id > 0:
+                canvas.create_text(
+                    (x0 + x1) * 0.5,
+                    (y0 + y1) * 0.5,
+                    text=str(pair_id),
+                    fill=frame,
+                    font=self._canvas_font(8, "bold"),
+                )
+        elif kind == "moving_platform":
+            top_h = max(self._px(2.0), min(self._px(6.0), h_px * 0.32))
+            canvas.create_rectangle(
+                x0, y0, x1, y1, fill=COLOR_PLATFORM, outline=COLOR_PLATFORM_PATH
+            )
+            canvas.create_rectangle(x0, y0, x1, y0 + top_h, fill=COLOR_PLATFORM_TOP, outline="")
+            if w_px > self._px(42.0) and h_px > self._px(10.0):
+                canvas.create_text(
+                    (x0 + x1) * 0.5,
+                    (y0 + y1) * 0.5 + 1,
+                    text=f"移动平台#{obj.get('id', '?')}",
+                    fill="#7a4310",
+                    font=self._canvas_font(8),
+                )
+        if selected:
+            self._draw_selection_rect(canvas, x0, y0, x1, y1)
+
+    def _draw_spawn(self, canvas: tk.Canvas, obj: dict, scale: float) -> None:
+        x = _finite(obj.get("x", 0.0)) * scale
+        y = _finite(obj.get("y", 0.0)) * scale
+        radius = max(self._px(7.0), self._cell_phys() * 0.34)
+        line_w = max(1, round(self._px(1.5)))
+        index = parse_spawn_index(obj)
+        canvas.create_oval(
+            x - radius,
+            y - radius,
+            x + radius,
+            y + radius,
+            fill=COLOR_SPAWN,
+            outline=COLOR_SPAWN_TEXT,
+            width=line_w,
+        )
+        canvas.create_text(
+            x,
+            y,
+            text=f"P{index + 1}" if index >= 0 else "P?",
+            fill=COLOR_SPAWN_TEXT,
+            font=self._canvas_font(8, "bold"),
+        )
+        if obj is self.selected:
+            gap = self._px(3.0)
+            canvas.create_oval(
+                x - radius - gap,
+                y - radius - gap,
+                x + radius + gap,
+                y + radius + gap,
+                outline=COLOR_SELECT,
+                dash=(max(2, round(self._px(4.0))), max(2, round(self._px(3.0)))),
+                width=line_w,
+            )
+
+    def _draw_selection_rect(
+        self, canvas: tk.Canvas, x0: float, y0: float, x1: float, y1: float
+    ) -> None:
+        gap = self._px(2.0)
+        canvas.create_rectangle(
+            x0 - gap,
+            y0 - gap,
+            x1 + gap,
+            y1 + gap,
+            outline=COLOR_SELECT,
+            dash=(max(2, round(self._px(4.0))), max(2, round(self._px(3.0)))),
+            width=max(1, round(self._px(1.5))),
+        )
+
+    # --- Mouse interaction --------------------------------------------------
+
+    def _hit_test(self, mx: float, my: float) -> dict | None:
+        for obj in reversed(self.mapdoc.objects):
+            kind = classify_object(obj)
+            x = _finite(obj.get("x", 0.0))
+            y = _finite(obj.get("y", 0.0))
+            if kind == "spawn":
+                if math.hypot(mx - x, my - y) <= max(12.0, TILE_SIZE * 0.45):
+                    return obj
+            else:
+                w = _finite(obj.get("width", 0.0))
+                h = _finite(obj.get("height", 0.0))
+                pad = 4.0
+                if x - pad <= mx <= x + max(w, 1.0) + pad and y - pad <= my <= y + max(
+                    h, 1.0
+                ) + pad:
+                    return obj
+        return None
+
+    def _select_object(self, obj: dict | None) -> None:
+        self.selected = obj
+        self._refresh_object_list()
+        self._rebuild_properties()
+        self.redraw()
+
+    def _on_mouse_down(self, event: tk.Event) -> None:
+        mx, my = self._canvas_to_map(event)
+        col, trow = self._cell_at(mx, my)
+        mode = self.mode_var.get()
+        self._paint_undo_pushed = False
+        self._last_paint_cell = None
+        self._drag_obj = None
+        self._drag_undo_pushed = False
+
+        if mode in ("paint_solid", "paint_oneway", "erase"):
+            self._paint_cell(col, trow, mode)
+            self._last_paint_cell = (col, trow, mode)
+            return
+        if mode.startswith("place_"):
+            self._place_object(mode, col, trow)
+            return
+
+        # select / move
+        hit = self._hit_test(mx, my)
+        self._select_object(hit)
+        if hit is not None:
+            self._drag_obj = hit
+            self._drag_offset = (
+                mx - _finite(hit.get("x", 0.0)),
+                my - _finite(hit.get("y", 0.0)),
+            )
+            if classify_object(hit) == "spawn":
+                # 出生点按脚底标记拖动更直观
+                self._drag_offset = (0.0, 0.0)
+            self._set_status(f"已选中：{self._object_label(hit)}")
+        else:
+            self._set_status("未选中对象")
+
+    def _paint_cell(self, col: int, trow: int, mode: str) -> None:
+        if mode == "paint_solid":
+            layer = self.mapdoc.solid_layer
+            kind = "solid"
+        elif mode == "paint_oneway":
+            layer = self.mapdoc.one_way_layer
+            kind = "one_way"
+        else:
+            layer = None
+            kind = "erase"
+        if mode == "erase":
+            changed = False
+            if not self._paint_undo_pushed:
+                # 先探测是否有变化，避免无意义撤销快照
+                if self.mapdoc.get_tile(self.mapdoc.solid_layer, col, trow) != 0 or self.mapdoc.get_tile(
+                    self.mapdoc.one_way_layer, col, trow
+                ) != 0:
+                    self._push_undo()
+                    self._paint_undo_pushed = True
+            if self.mapdoc.set_tile(self.mapdoc.solid_layer, col, trow, "erase"):
+                changed = True
+            if self.mapdoc.set_tile(self.mapdoc.one_way_layer, col, trow, "erase"):
+                changed = True
+            if changed:
+                self._set_dirty(True)
+                self.redraw()
+            return
+        current = self.mapdoc.get_tile(layer, col, trow)
+        new_gid = self.mapdoc.solid_gid if kind == "solid" else self.mapdoc.one_way_gid
+        if current == new_gid:
+            return
+        if not self._paint_undo_pushed:
+            self._push_undo()
+            self._paint_undo_pushed = True
+        self.mapdoc.set_tile(layer, col, trow, kind)
+        self._set_dirty(True)
+        self.redraw()
+
+    def _place_object(self, mode: str, col: int, trow: int) -> None:
+        orientation = normalize_orientation(self.orientation_var.get()) or "horizontal"
+        if mode == "place_wormhole":
+            if self._pending_wormhole is None:
+                self._pending_wormhole = (col, trow, orientation)
+                self._set_status(
+                    "已标记第 1 个虫洞：请点击第 2 个格子完成配对（Esc 取消）"
+                )
+                self.redraw()
+                return
+            first_col, first_trow, first_orient = self._pending_wormhole
+            if first_col == col and first_trow == trow:
+                self._set_status("第二个虫洞不能与第一个在同一格")
+                return
+            if self.mapdoc.count_entities() + 2 > MAX_MAP_ENTITIES:
+                messagebox.showwarning("对象过多", f"地图实体数量上限 {MAX_MAP_ENTITIES} 个。")
+                return
+            self._push_undo()
+            try:
+                _first, second = self.mapdoc.add_wormhole_pair(
+                    first_col, first_trow, col, trow, first_orient
+                )
+            except ValueError as exc:
+                self.undo_stack.pop()
+                self._update_undo_buttons()
+                self._pending_wormhole = None
+                self.redraw()
+                messagebox.showerror("虫洞对无效", str(exc))
+                return
+            self._pending_wormhole = None
+            self._set_dirty(True)
+            self.selected = second
+            self._refresh_all()
+            self._set_status(
+                f"已放置虫洞对 #{wormhole_pair_id(second)}：两个虫洞已自动配对"
+            )
+            return
+        if mode.startswith("place_spawn"):
+            index = int(mode[-1]) - 1
+            # 避免重复出生点
+            for obj in self.mapdoc.objects:
+                if classify_object(obj) == "spawn" and parse_spawn_index(obj) == index:
+                    messagebox.showwarning("出生点已存在", f"spawn{index + 1} 已存在，请拖动已有出生点。")
+                    self._set_status(f"spawn{index + 1} 已存在")
+                    return
+            self._push_undo()
+            obj = self.mapdoc.add_spawn(col, trow, index)
+        elif mode == "place_spring":
+            if self.mapdoc.count_entities() >= MAX_MAP_ENTITIES:
+                messagebox.showwarning("对象过多", f"地图实体数量已达上限 {MAX_MAP_ENTITIES} 个。")
+                return
+            self._push_undo()
+            obj = self.mapdoc.add_spring(col, trow, orientation)
+        elif mode == "place_spike":
+            if self.mapdoc.count_entities() >= MAX_MAP_ENTITIES:
+                messagebox.showwarning("对象过多", f"地图实体数量已达上限 {MAX_MAP_ENTITIES} 个。")
+                return
+            self._push_undo()
+            obj = self.mapdoc.add_spike(col, trow, orientation)
+        elif mode == "place_accel":
+            if self.mapdoc.count_entities() >= MAX_MAP_ENTITIES:
+                messagebox.showwarning("对象过多", f"地图实体数量已达上限 {MAX_MAP_ENTITIES} 个。")
+                return
+            self._push_undo()
+            obj = self.mapdoc.add_accel_lane(col, trow, orientation)
+        elif mode == "place_platform":
+            if self.mapdoc.count_entities() >= MAX_MAP_ENTITIES:
+                messagebox.showwarning("对象过多", f"地图实体数量已达上限 {MAX_MAP_ENTITIES} 个。")
+                return
+            self._push_undo()
+            obj = self.mapdoc.add_moving_platform(col, trow)
+        else:
+            return
+        self._set_dirty(True)
+        self.selected = obj
+        self._refresh_all()
+        self._set_status(f"已放置：{self._object_label(obj)}（格 {col},{trow}）")
+
+    def _on_mouse_drag(self, event: tk.Event) -> None:
+        mx, my = self._canvas_to_map(event)
+        mode = self.mode_var.get()
+
+        if mode in ("paint_solid", "paint_oneway", "erase") and self._last_paint_cell is not None:
+            col, trow = self._cell_at(mx, my)
+            last_col, last_trow, last_mode = self._last_paint_cell
+            if col == last_col and trow == last_trow and last_mode == mode:
+                return
+            # 用线性插值补齐快速拖动跳过的格子
+            steps = max(abs(col - last_col), abs(trow - last_trow))
+            for step in range(1, steps + 1):
+                if steps == 0:
+                    cx, cy = col, trow
+                else:
+                    cx = int(round(last_col + (col - last_col) * step / steps))
+                    cy = int(round(last_trow + (trow - last_trow) * step / steps))
+                self._paint_cell(cx, cy, mode)
+            self._last_paint_cell = (col, trow, mode)
+            return
+
+        if self._drag_obj is None:
+            return
+        obj = self._drag_obj
+        nx = mx - self._drag_offset[0]
+        ny = my - self._drag_offset[1]
+        nx = round(nx / DRAG_SNAP) * DRAG_SNAP
+        ny = round(ny / DRAG_SNAP) * DRAG_SNAP
+        width = _finite(obj.get("width", 0.0))
+        height = _finite(obj.get("height", 0.0))
+        # 允许对象略微超出边界，但限制在当前地图范围内，避免拖丢。
+        nx = max(-TILE_SIZE, min(self.mapdoc.pixel_width, nx))
+        ny = max(-TILE_SIZE, min(self.mapdoc.pixel_height, ny))
+        old_x = _finite(obj.get("x", 0.0))
+        old_y = _finite(obj.get("y", 0.0))
+        if nx == old_x and ny == old_y:
+            return
+        bound_specials: list[dict] = []
+        if classify_object(obj) == "moving_platform":
+            bound_specials = self._bound_specials(obj)
+        if not self._drag_undo_pushed:
+            self._push_undo()
+            self._drag_undo_pushed = True
+        dx_move = nx - old_x
+        dy_move = ny - old_y
+        obj["x"] = nx
+        obj["y"] = ny
+        # 拖动移动平台时，连同当前绑定在它上面的特殊地形一起平移，保持绑定关系。
+        for special in bound_specials:
+            special["x"] = _finite(special.get("x", 0.0)) + dx_move
+            special["y"] = _finite(special.get("y", 0.0)) + dy_move
+        self._set_dirty(True)
+        if self.prop_vars:
+            self._load_property_values()
+        # 拖动过程中不重建 Listbox，只重画画布
+        self.redraw()
+        self._set_status(
+            f"移动 {self._object_label(obj)}  尺寸 {format_number(width)}×{format_number(height)}"
+        )
+
+    def _on_mouse_up(self, _event: tk.Event) -> None:
+        moved_or_edited = self._drag_obj is not None and self._drag_undo_pushed
+        if self._paint_undo_pushed:
+            self._last_paint_cell = None
+        self._drag_obj = None
+        self._paint_undo_pushed = False
+        self._last_paint_cell = None
+        self._drag_undo_pushed = False
+        if moved_or_edited:
+            self._refresh_object_list()
+            self._rebuild_properties()
+            self.redraw()
+
+
+def main() -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="StickFight Tiled .tmj 地图编辑器")
+    parser.add_argument(
+        "map",
+        nargs="?",
+        default=str(Path(__file__).resolve().parent.parent / "assets" / "maps" / "arena.tmj"),
+        help="要打开的 .tmj 地图（默认 assets/maps/arena.tmj）",
+    )
+    args = parser.parse_args()
+
+    enable_windows_dpi_awareness()
+    root = tk.Tk()
+    try:
+        mapdoc = MapDocument.load(args.map)
+    except ValueError as exc:
+        messagebox.showerror("打开失败", str(exc))
+        mapdoc = MapDocument.new()
+    app = MapEditorApp(root, mapdoc)
+    if mapdoc.path is not None:
+        app._set_status(f"已打开 {mapdoc.path.name}")
+    else:
+        app._set_status(f"已新建 {mapdoc.width}×{mapdoc.height} 地图")
+    root.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

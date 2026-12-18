@@ -27,10 +27,20 @@ constexpr Color kPlatformTile{92, 201, 176, 255};
 // D10 地图交互实体配色：移动平台（暖橙）、弹簧板（亮红橙）、尖刺（深红）。
 constexpr Color kMovingPlatform{246, 170, 88, 255};
 constexpr Color kMovingPlatformTop{255, 224, 168, 255};
-constexpr Color kSpringBody{244, 118, 96, 255};
-constexpr Color kSpringTop{255, 222, 176, 255};
+// 弹簧板上盖使用深红褐，与橙色主体、浅蓝背景都有明显明度对比。
+constexpr Color kSpringBody{230, 88, 48, 255};
+constexpr Color kSpringTop{96, 24, 20, 255};
 constexpr Color kSpikeBody{205, 72, 86, 255};
 constexpr Color kSpikeBase{158, 52, 66, 255};
+// 加速通道：浅绿色头部到透明尾部渐变。
+constexpr Color kAccelLaneHead{158, 240, 190, 200};
+constexpr Color kAccelLaneTail{158, 240, 190, 0};
+// 虫洞：黑色内部 + 彩色外框，同对的虫洞共用颜色。
+constexpr Color kWormholeInner{8, 10, 14, 255};
+constexpr Color kWormholeFrames[] = {
+    {86, 204, 255, 255},  {190, 128, 255, 255}, {255, 198, 86, 255},
+    {112, 232, 148, 255}, {255, 124, 176, 255}, {255, 150, 90, 255},
+};
 constexpr Color kTextPrimary{36, 48, 68, 255};
 constexpr Color kTextSecondary{90, 106, 132, 255};
 
@@ -220,9 +230,11 @@ void DrawWorld(const World& world, float alpha, const Camera& cam) {
     const float screenH = static_cast<float>(cam.screenH);
     DrawRectangleRec({0.0f, 0.0f, screenW, screenH}, kBackdrop);
 
-    // 实心块与平台都画成完整、无描边的方块。
-    for (int ty = 0; ty < MAP_H; ++ty) {
-        for (int tx = 0; tx < MAP_W; ++tx) {
+    // 实心块与平台都画成完整、无描边的方块；只绘制当前地图宽高内的格子。
+    const int mapW = std::min(std::max(world.map.width, 0), MAP_MAX_W);
+    const int mapH = std::min(std::max(world.map.height, 0), MAP_MAX_H);
+    for (int ty = 0; ty < mapH; ++ty) {
+        for (int tx = 0; tx < mapW; ++tx) {
             const sf::Vec2 center = {
                 (static_cast<float>(tx) + 0.5f) * static_cast<float>(TILE_SIZE),
                 (static_cast<float>(ty) + 0.5f) * static_cast<float>(TILE_SIZE),
@@ -263,18 +275,81 @@ void DrawWorld(const World& world, float alpha, const Camera& cam) {
             DrawRectangleRec({r.x, r.y, r.width, topH}, kMovingPlatformTop);
         } else if (entity.type == MAP_ENTITY_SPRING) {
             DrawRectangleRec(r, kSpringBody);
-            const float topH = std::max(1.0f, 3.0f * cam.zoom);
-            DrawRectangleRec({r.x, r.y, r.width, topH}, kSpringTop);
-        } else if (entity.type == MAP_ENTITY_SPIKE) {
-            const float baseY = r.y + r.height * 0.58f;
-            DrawRectangleRec({r.x, baseY, r.width, r.height - (baseY - r.y)}, kSpikeBase);
-            const int teeth = std::max(1, static_cast<int>(std::lround(w / 10.0f)));
-            for (int t = 0; t < teeth; ++t) {
-                const float x0 = r.x + r.width * static_cast<float>(t) / static_cast<float>(teeth);
-                const float x1 = r.x + r.width * static_cast<float>(t + 1) / static_cast<float>(teeth);
-                const float mid = (x0 + x1) * 0.5f;
-                DrawTriangle({mid, r.y}, {x0, baseY}, {x1, baseY}, kSpikeBody);
+            const float capSize = std::max(1.0f, 3.0f * cam.zoom);
+            if (h > w) {
+                const bool capLeft = entity.springDir.x <= 0.0f;
+                DrawRectangleRec({capLeft ? r.x : r.x + r.width - capSize, r.y, capSize, r.height},
+                                 kSpringTop);
+            } else {
+                const bool capTop = entity.springDir.y >= 0.0f;
+                DrawRectangleRec({r.x, capTop ? r.y : r.y + r.height - capSize, r.width, capSize},
+                                 kSpringTop);
             }
+        } else if (entity.type == MAP_ENTITY_SPIKE) {
+            const int teeth = std::max(1, static_cast<int>(std::lround((h > w ? h : w) / 10.0f)));
+            if (h > w) {
+                // 竖直摆放：锯齿朝左，底座在右侧。
+                const float baseX = r.x + r.width * 0.58f;
+                DrawRectangleRec({baseX, r.y, r.x + r.width - baseX, r.height}, kSpikeBase);
+                const int verticalTeeth =
+                    std::max(1, static_cast<int>(std::lround(h / 10.0f)));
+                for (int t = 0; t < verticalTeeth; ++t) {
+                    const float y0 =
+                        r.y + r.height * static_cast<float>(t) / static_cast<float>(verticalTeeth);
+                    const float y1 =
+                        r.y + r.height * static_cast<float>(t + 1) / static_cast<float>(verticalTeeth);
+                    const float mid = (y0 + y1) * 0.5f;
+                    DrawTriangle({r.x, mid}, {baseX, y0}, {baseX, y1}, kSpikeBody);
+                }
+            } else {
+                const float baseY = r.y + r.height * 0.58f;
+                DrawRectangleRec({r.x, baseY, r.width, r.height - (baseY - r.y)}, kSpikeBase);
+                for (int t = 0; t < teeth; ++t) {
+                    const float x0 =
+                        r.x + r.width * static_cast<float>(t) / static_cast<float>(teeth);
+                    const float x1 =
+                        r.x + r.width * static_cast<float>(t + 1) / static_cast<float>(teeth);
+                    const float mid = (x0 + x1) * 0.5f;
+                    DrawTriangle({mid, r.y}, {x0, baseY}, {x1, baseY}, kSpikeBody);
+                }
+            }
+        } else if (entity.type == MAP_ENTITY_ACCEL_LANE) {
+            Vector2 dir = {entity.accelDir.x, entity.accelDir.y};
+            const float len = std::sqrt(dir.x * dir.x + dir.y * dir.y);
+            if (len > 1e-4f) {
+                dir.x /= len;
+                dir.y /= len;
+            } else {
+                dir = (w >= h) ? Vector2{1.0f, 0.0f} : Vector2{0.0f, 1.0f};
+            }
+            const int rx = static_cast<int>(std::lround(r.x));
+            const int ry = static_cast<int>(std::lround(r.y));
+            const int rw = std::max(1, static_cast<int>(std::lround(r.width)));
+            const int rh = std::max(1, static_cast<int>(std::lround(r.height)));
+            if (std::fabs(dir.x) >= std::fabs(dir.y)) {
+                const Color left = (dir.x >= 0.0f) ? kAccelLaneTail : kAccelLaneHead;
+                const Color right = (dir.x >= 0.0f) ? kAccelLaneHead : kAccelLaneTail;
+                DrawRectangleGradientH(rx, ry, rw, rh, left, right);
+            } else {
+                const Color top = (dir.y > 0.0f) ? kAccelLaneHead : kAccelLaneTail;
+                const Color bottom = (dir.y > 0.0f) ? kAccelLaneTail : kAccelLaneHead;
+                DrawRectangleGradientV(rx, ry, rw, rh, top, bottom);
+            }
+        } else if (entity.type == MAP_ENTITY_WORMHOLE) {
+            const int pairIndex = entity.wormholePair > 0 ? entity.wormholePair - 1 : ei / 2;
+            constexpr int kFrameCount =
+                static_cast<int>(sizeof(kWormholeFrames) / sizeof(kWormholeFrames[0]));
+            const Color frame = kWormholeFrames[pairIndex % kFrameCount];
+            const float cx = r.x + r.width * 0.5f;
+            const float cy = r.y + r.height * 0.5f;
+            const float rx = std::max(2.0f, r.width * 0.5f);
+            const float ry = std::max(2.0f, r.height * 0.5f);
+            DrawEllipse(static_cast<int>(std::lround(cx)), static_cast<int>(std::lround(cy)), rx, ry,
+                        frame);
+            DrawEllipse(static_cast<int>(std::lround(cx)), static_cast<int>(std::lround(cy)),
+                        rx * 0.72f, ry * 0.72f, kWormholeInner);
+            DrawEllipseLines(static_cast<int>(std::lround(cx)), static_cast<int>(std::lround(cy)), rx,
+                             ry, Color{255, 255, 255, 90});
         }
     }
 

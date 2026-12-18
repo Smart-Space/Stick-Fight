@@ -1938,6 +1938,156 @@
        "value": 55.0
       }
      ]
+    },
+    {
+     "id": 9,
+     "name": "accel",
+     "type": "",
+     "point": false,
+     "x": 896.0,
+     "y": 624.0,
+     "width": 96.0,
+     "height": 16.0,
+     "rotation": 0,
+     "visible": true,
+     "properties": [
+      {
+       "name": "accel",
+       "type": "float",
+       "value": 5200.0
+      },
+      {
+       "name": "maxSpeed",
+       "type": "float",
+       "value": 520.0
+      },
+      {
+       "name": "orientation",
+       "type": "string",
+       "value": "horizontal"
+      },
+      {
+       "name": "dx",
+       "type": "float",
+       "value": 1.0
+      },
+      {
+       "name": "dy",
+       "type": "float",
+       "value": 0.0
+      }
+     ]
+    },
+    {
+     "id": 10,
+     "name": "accel",
+     "type": "",
+     "point": false,
+     "x": 0.0,
+     "y": 544.0,
+     "width": 16.0,
+     "height": 96.0,
+     "rotation": 0,
+     "visible": true,
+     "properties": [
+      {
+       "name": "accel",
+       "type": "float",
+       "value": 5200.0
+      },
+      {
+       "name": "maxSpeed",
+       "type": "float",
+       "value": 520.0
+      },
+      {
+       "name": "orientation",
+       "type": "string",
+       "value": "vertical"
+      },
+      {
+       "name": "dx",
+       "type": "float",
+       "value": 0.0
+      },
+      {
+       "name": "dy",
+       "type": "float",
+       "value": -1.0
+      }
+     ]
+    },
+    {
+     "id": 11,
+     "name": "wormhole",
+     "type": "",
+     "point": false,
+     "x": 704.0,
+     "y": 624.0,
+     "width": 32,
+     "height": 16.0,
+     "rotation": 0,
+     "visible": true,
+     "properties": [
+      {
+       "name": "orientation",
+       "type": "string",
+       "value": "horizontal"
+      },
+      {
+       "name": "pair",
+       "type": "int",
+       "value": 1
+      }
+     ]
+    },
+    {
+     "id": 12,
+     "name": "wormhole",
+     "type": "",
+     "point": false,
+     "x": 560.0,
+     "y": 400.0,
+     "width": 32,
+     "height": 16.0,
+     "rotation": 0,
+     "visible": true,
+     "properties": [
+      {
+       "name": "orientation",
+       "type": "string",
+       "value": "horizontal"
+      },
+      {
+       "name": "pair",
+       "type": "int",
+       "value": 1
+      }
+     ]
+    },
+    {
+     "id": 13,
+     "name": "spike",
+     "type": "",
+     "point": false,
+     "x": 640,
+     "y": 502.0,
+     "width": 32.0,
+     "height": 10.0,
+     "rotation": 0,
+     "visible": true,
+     "properties": [
+      {
+       "name": "damage",
+       "type": "int",
+       "value": 15
+      },
+      {
+       "name": "orientation",
+       "type": "string",
+       "value": "horizontal"
+      }
+     ]
     }
    ],
    "opacity": 1,
@@ -1948,7 +2098,7 @@
   }
  ],
  "nextlayerid": 4,
- "nextobjectid": 9,
+ "nextobjectid": 15,
  "orientation": "orthogonal",
  "properties": [],
  "renderorder": "right-down",

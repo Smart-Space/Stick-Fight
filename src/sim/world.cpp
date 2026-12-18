@@ -24,8 +24,14 @@ void WorldInit(World& world, uint32_t seed, const Tuning& tune, const char* mapP
         if (world.map.spawnValid[i] != 0) {
             a.pos = world.map.spawns[i];
         } else {
-            a.pos.x = 4.0f * static_cast<float>(TILE_SIZE) + static_cast<float>(i) * 3.0f * static_cast<float>(TILE_SIZE);
-            a.pos.y = 5.0f * static_cast<float>(TILE_SIZE) + ACTOR_HALF_H;
+            const float maxX = std::max(ACTOR_HALF_W,
+                                       static_cast<float>(world.map.width * TILE_SIZE) - ACTOR_HALF_W);
+            const float maxY = std::max(ACTOR_HALF_H,
+                                       static_cast<float>(world.map.height * TILE_SIZE) - ACTOR_HALF_H);
+            a.pos.x = Clamp(4.0f * static_cast<float>(TILE_SIZE) +
+                                static_cast<float>(i) * 3.0f * static_cast<float>(TILE_SIZE),
+                            ACTOR_HALF_W, maxX);
+            a.pos.y = Clamp(5.0f * static_cast<float>(TILE_SIZE) + ACTOR_HALF_H, ACTOR_HALF_H, maxY);
         }
         a.prevPos = a.pos;
         a.facing = 1;
