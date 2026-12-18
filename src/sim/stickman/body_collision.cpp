@@ -407,12 +407,21 @@ bool HasGroundSupportAtX(const World& world, float x, float surfaceY) {
         return false;
     }
     const int tx = static_cast<int>(std::floor(x / static_cast<float>(TILE_SIZE)));
-    // 探测脚底表面下方一点点的格子；只接受顶面高度与 surfaceY 相符的地面。
-    const int ty = static_cast<int>(std::floor((surfaceY - 0.5f) / static_cast<float>(TILE_SIZE)));
-    if (tx < 0 || tx >= world.map.width || ty < 0 || ty >= world.map.height) {
+    if (tx < 0 || tx >= world.map.width) {
         return false;
     }
-    if (world.map.solid[ty][tx] != 0 || world.map.oneWay[ty][tx] != 0) {
+    // 探测脚底表面附近的格子；只接受顶面高度与 surfaceY 相差 6 以内的地面。
+    // 脚底表面通常略高于格顶（脚节点半径、落地压缩），所以不能只看 surfaceY 所在的那一行：
+    // 例如 surfaceY = 格顶 + 0.6 时所在行已经是上方空格，必须同时检查下面一行。
+    const int tyLo = static_cast<int>(std::floor((surfaceY - 6.0f) / static_cast<float>(TILE_SIZE)));
+    const int tyHi = static_cast<int>(std::floor((surfaceY + 0.5f) / static_cast<float>(TILE_SIZE)));
+    for (int ty = tyLo; ty <= tyHi; ++ty) {
+        if (ty < 0 || ty >= world.map.height) {
+            continue;
+        }
+        if (world.map.solid[ty][tx] == 0 && world.map.oneWay[ty][tx] == 0) {
+            continue;
+        }
         const float tileTop = static_cast<float>((ty + 1) * TILE_SIZE);
         if (std::fabs(tileTop - surfaceY) <= 6.0f) {
             return true;

@@ -356,12 +356,18 @@ void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor,
     };
 
     auto ComputeLandingTargetX = [&](bool movingNow, int side, int remaining) {
-        if (!movingNow) {
-            return Clamp(actor.pos.x + static_cast<float>(side) * spread, 1.0f, worldW - 1.0f);
+        float targetX = actor.pos.x + static_cast<float>(side) * spread;
+        if (movingNow) {
+            const float predictedLandingX = actor.pos.x + actor.vel.x * static_cast<float>(remaining) * DT;
+            const float landOffset = Clamp(static_cast<float>(side) * moveSpread, 
+                                           -maxHorizReach * 0.9f, maxHorizReach * 0.9f);
+            targetX = predictedLandingX + landOffset;
         }
-        const float predictedLandingX = actor.pos.x + actor.vel.x * static_cast<float>(remaining) * DT;
-        const float landOffset = Clamp(static_cast<float>(side) * moveSpread, -maxHorizReach * 0.9f, maxHorizReach * 0.9f);
-        return Clamp(predictedLandingX + landOffset, 1.0f, worldW - 1.0f);
+        // 高速落地（弹簧/加速通道/击退）时预测落点可能远超腿长：夹在可达范围内，
+        // 否则脚会被拉到髋部够不到的位置，腿被完全拉直、看起来像在乱转。
+        targetX = Clamp(targetX, actor.pos.x - maxHorizReach * 0.9f,
+                        actor.pos.x + maxHorizReach * 0.9f);
+        return Clamp(targetX, 1.0f, worldW - 1.0f);
     };
 
     if (justLanded) {
@@ -766,6 +772,13 @@ void StepStickPose(World& world, int actorIndex) {
 
     bool grounded = rawGrounded;
     bool recovering = false;
+    // 重心已回到实地（倾覆后落到下方地面/平台）时结束倾覆，否则倾覆标志会一直粘住：
+    // 身体持续绕髋部旋转、角色被推着滑动，落地后回正弹簧再大幅摆动。
+    if (p.bodyTipping != 0 && rawGrounded &&
+        HasGroundSupportAtX(world, com.x, actor.pos.y - ACTOR_HALF_H)) {
+        p.bodyTipping = 0;
+        p.bodyTipDir = 0;
+    }
     if (p.bodyTipping != 0) {
         // 持续倾覆直到身体完全离开支撑：绕髋部旋转 + 重心向悬空侧加速。
         const int dir = (p.bodyTipDir >= 0) ? 1 : -1;
