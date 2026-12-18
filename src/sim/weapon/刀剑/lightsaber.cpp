@@ -1,3 +1,4 @@
+#include "sim/weapon/weapon_combat.h"
 #include "sim/weapon/weapon_physics.h"
 
 namespace sf::weapon_physics {
@@ -13,3 +14,20 @@ WeaponPhysicsProfile LightsaberPhysics(const WeaponTuning& tuning) {
 }
 
 } // namespace sf::weapon_physics
+
+namespace sf::weapon_combat {
+
+// 光剑普通攻击：草图基准长度 48，剑柄 0.5..8.5、金色护手 8.5..10、
+// 剑身 10..48；只有护手之后的整段剑身接触造成普通伤害，手柄与护手不参与伤害。
+WeaponStrikeProfile LightsaberStrike(const WeaponTuning& tuning) {
+    (void)tuning;
+    WeaponStrikeProfile profile{};
+    profile.enabled = true;
+    profile.bladeStart = 10.0f / 48.0f;
+    profile.bladeEnd = 1.0f;
+    profile.damageScale = 1.0f;
+    profile.hitstopTicks = 3;
+    return profile;
+}
+
+} // namespace sf::weapon_combat

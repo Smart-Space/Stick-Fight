@@ -1,0 +1,33 @@
+#include "sim/weapon/weapon_combat.h"
+
+namespace sf {
+
+namespace {
+
+WeaponStrikeProfile DefaultStrike() {
+    WeaponStrikeProfile profile{};
+    profile.enabled = false;
+    profile.bladeStart = 0.25f;
+    profile.bladeEnd = 1.0f;
+    profile.damageScale = 1.0f;
+    profile.hitstopTicks = 0;
+    return profile;
+}
+
+} // namespace
+
+WeaponStrikeProfile ResolveWeaponStrike(WeaponKind kind, const WeaponTuning& tuning) {
+    switch (kind) {
+    case WeaponKind::Katana:
+        return weapon_combat::KatanaStrike(tuning);
+    case WeaponKind::Lightsaber:
+        return weapon_combat::LightsaberStrike(tuning);
+    case WeaponKind::ThrowingKnife:
+    case WeaponKind::Pistol:
+    case WeaponKind::Generic:
+    default:
+        return DefaultStrike();
+    }
+}
+
+} // namespace sf

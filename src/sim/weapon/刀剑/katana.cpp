@@ -1,3 +1,4 @@
+#include "sim/weapon/weapon_combat.h"
 #include "sim/weapon/weapon_physics.h"
 
 namespace sf::weapon_physics {
@@ -13,3 +14,20 @@ WeaponPhysicsProfile KatanaPhysics(const WeaponTuning& tuning) {
 }
 
 } // namespace sf::weapon_physics
+
+namespace sf::weapon_combat {
+
+// 打刀普通攻击：整段刀身（握点/护手处 x=0 到刀尖 x=length）接触造成普通伤害；
+// 握点后方的刀柄不参与刃部采样，因此不会造成伤害。
+WeaponStrikeProfile KatanaStrike(const WeaponTuning& tuning) {
+    (void)tuning;
+    WeaponStrikeProfile profile{};
+    profile.enabled = true;
+    profile.bladeStart = 0.0f;
+    profile.bladeEnd = 1.0f;
+    profile.damageScale = 1.0f;
+    profile.hitstopTicks = 3;
+    return profile;
+}
+
+} // namespace sf::weapon_combat

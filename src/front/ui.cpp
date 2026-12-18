@@ -214,14 +214,18 @@ void DrawUi(World& world, Tuning& liveTune, WeaponDB& weapons, const AbilityDB& 
         ImGui::Text("torso lean %.2f rad  vel %.2f", a.pose.torsoLean, a.pose.torsoLeanVel);
         ImGui::Text("body angle %.2f rad  vel %.2f  tipping %d dir %d", a.pose.bodyAngle, a.pose.bodyAngVel,
                     static_cast<int>(a.pose.bodyTipping), static_cast<int>(a.pose.bodyTipDir));
-        ImGui::Text("freezeTicks %d", world.freezeTicks);
+        ImGui::Text("hp %d/%d  weaponDmg %d", a.hp, a.maxHp, a.weaponDmg);
+        ImGui::Text("weapon contact 0x%02X  hitMask 0x%02X  freezeTicks %d",
+                    static_cast<unsigned>(a.weaponContactMask), static_cast<unsigned>(a.weaponHitMask),
+                    world.freezeTicks);
+        ImGui::Text("hitSerial %u", static_cast<unsigned>(world.hitSerial));
     }
 
     if (ImGui::CollapsingHeader("Content DB (JSON)")) {
         ImGui::Text("weapons: %zu", weapons.weapons.size());
         for (const WeaponDef& w : weapons.weapons) {
-            ImGui::BulletText("%s  [%s]  dmg %d  windup/active/rec %d/%d/%d", w.id.c_str(), WeaponClassName(w.cls),
-                              w.dmg, w.windup, w.active, w.recovery);
+            ImGui::BulletText("%s  [%s]  dmg %d  knock %.0f  windup/active/rec %d/%d/%d", w.id.c_str(),
+                              WeaponClassName(w.cls), w.dmg, w.knock, w.windup, w.active, w.recovery);
         }
         ImGui::Text("abilities: %zu", abilities.abilities.size());
         for (const AbilityDef& ab : abilities.abilities) {

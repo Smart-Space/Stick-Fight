@@ -145,6 +145,30 @@ enum WeaponGrip : uint8_t {
     WEAPON_GRIP_TWO_HAND = 1,
 };
 
+// 武器刃部接触记录：普通攻击只在剑身/刀身接触其他角色身体时结算。
+// `normal` 从武器接触点指向目标身体节点，`point` 为身体朝向武器的表面接触点。
+struct WeaponContact {
+    Vec2 point{};
+    Vec2 normal{};
+    uint8_t valid = 0;
+};
+static_assert(std::is_trivially_copyable_v<WeaponContact>, "WeaponContact must stay trivially copyable");
+
+// 普通攻击命中事件（POD）：由模拟层写入固定环形缓冲，供渲染层生成各武器专属打击特效。
+// 只作为渲染事件队列使用，不参与任何模拟反馈。
+constexpr int MAX_HIT_EVENTS = 64;
+
+struct HitEvent {
+    Vec2 point{};
+    Vec2 normal{};
+    uint32_t serial = 0;
+    uint8_t weaponKind = 0; // static_cast<uint8_t>(WeaponKind)
+    uint8_t attackerIndex = 0;
+    uint8_t targetIndex = 0;
+    uint8_t valid = 0;
+};
+static_assert(std::is_trivially_copyable_v<HitEvent>, "HitEvent must stay trivially copyable");
+
 // Per-actor persistent simulation state.
 struct Actor {
     uint8_t active = 0;
@@ -178,6 +202,14 @@ struct Actor {
     WeaponTuning weaponTuning{};
     WeaponPose weaponPose{};
 
+    // 普通攻击（D6）：武器 JSON 的 dmg 复制到这里，供接触伤害结算使用。
+    int weaponDmg = 0;
+
+    // 武器接触状态（每 tick 由 StepWeapon 写入，由 StepCombat 结算并维护命中去重）。
+    uint8_t weaponContactMask = 0; // 本 tick 刃部接触到的其他角色位掩码
+    uint8_t weaponHitMask = 0;     // 本次连续接触中已造成伤害的目标位掩码
+    WeaponContact weaponContacts[MAX_ACTORS] = {};
+
     // 本帧落地时的竖直速度（由 controller 记录，pose 消费后清零）。
     float landingImpact = 0.0f;
 
@@ -195,6 +227,10 @@ struct World {
     Tuning tune = {};
     TileMap map = {};
     Actor actors[MAX_ACTORS] = {};
+    // 普通攻击命中事件：递增序号 + 固定环形缓冲，供渲染层生成各武器专属打击特效。
+    uint32_t hitSerial = 0;
+    uint32_t hitEventHead = 0; // 下一个写入的环形槽位
+    HitEvent hitEvents[MAX_HIT_EVENTS] = {};
 };
 static_assert(std::is_trivially_copyable_v<World>, "World must stay trivially copyable (no pointers/vectors)");
 

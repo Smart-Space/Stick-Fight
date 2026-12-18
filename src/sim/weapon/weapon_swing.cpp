@@ -5,6 +5,7 @@
 #include "sim/stickman/body_collision.h"
 #include "sim/stickman/stickman.h"
 #include "sim/types.h"
+#include "sim/weapon/weapon_combat.h"
 #include "sim/weapon/weapon_physics.h"
 #include "sim/weapon/weapon_swing.h"
 #include "sim/world.h"
@@ -26,9 +27,17 @@ float Cross2(Vec2 a, Vec2 b) {
     return a.x * b.y - a.y * b.x;
 }
 
-float WeaponSampleAlong(float length, int sampleIndex) {
+// 在 [startRatio, endRatio] 区间内均匀取采样点（沿握点到尖端长度）。
+float WeaponSampleAlong(float length, float startRatio, float endRatio, int sampleIndex) {
     const float u = static_cast<float>(sampleIndex) / static_cast<float>(kWeaponCollisionSamples - 1);
-    return length * (0.25f + 0.75f * u);
+    return length * (startRatio + (endRatio - startRatio) * u);
+}
+
+void WeaponSampleRange(const WeaponStrikeProfile& strike, float& outStart, float& outEnd) {
+    const float start = Clamp(strike.bladeStart, 0.0f, 1.0f);
+    const float end = Clamp(strike.bladeEnd, start, 1.0f);
+    outStart = start;
+    outEnd = end;
 }
 
 // 用当前角色根位移修正姿势后求骨架，使武器握点紧跟当前帧位置（即使 StepStickPose 尚未运行）。
@@ -66,6 +75,10 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
     WeaponPose& wp = owner.weaponPose;
     const WeaponTuning& wtA = owner.weaponTuning;
     const WeaponPhysicsProfile physicsA = ResolveWeaponPhysics(owner.weaponKind, wtA);
+    const WeaponStrikeProfile strikeA = ResolveWeaponStrike(owner.weaponKind, wtA);
+    float sampleStartA = 0.25f;
+    float sampleEndA = 1.0f;
+    WeaponSampleRange(strikeA, sampleStartA, sampleEndA);
     const float lengthA = std::max(4.0f, wtA.length);
     const float inertiaA = physicsA.inertia;
     const float radiusA = std::max(0.0f, wtA.collisionRadius);
@@ -101,7 +114,7 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
             float bestAlong = 0.0f;
             BodyNode bestBodyNode{};
             for (int si = 0; si < kWeaponCollisionSamples; ++si) {
-                const float s = WeaponSampleAlong(lengthA, si);
+                const float s = WeaponSampleAlong(lengthA, sampleStartA, sampleEndA, si);
                 const Vec2 point = wp.grip + dir * s;
                 for (int ni = 0; ni < body.count; ++ni) {
                     const BodyNode& node = body.nodes[ni];
@@ -130,6 +143,18 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
 
             anyContact = true;
             touched[otherIndex] = true;
+            if (strikeA.enabled) {
+                // 记录本 tick 的刃部接触，交由 StepCombat 统一结算普通伤害/停帧/命中事件。
+                const uint8_t otherBit = static_cast<uint8_t>(1u << otherIndex);
+                owner.weaponContactMask |= otherBit;
+                WeaponContact& wc = owner.weaponContacts[otherIndex];
+                if (wc.valid == 0) {
+                    wc.valid = 1;
+                    // 记录身体朝向武器的表面接触点，便于渲染层在命中位置生成特效。
+                    wc.point = bestContact - bestNormal * bestBodyNode.radius;
+                    wc.normal = bestNormal;
+                }
+            }
 
             const Vec2 r = dir * bestAlong;
             const float j = Cross2(r, bestNormal); // r x n，旋转对法向速度的力臂
@@ -175,6 +200,10 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
             }
             const WeaponTuning& wtB = other.weaponTuning;
             const WeaponPhysicsProfile physicsB = ResolveWeaponPhysics(other.weaponKind, wtB);
+            const WeaponStrikeProfile strikeB = ResolveWeaponStrike(other.weaponKind, wtB);
+            float sampleStartB = 0.25f;
+            float sampleEndB = 1.0f;
+            WeaponSampleRange(strikeB, sampleStartB, sampleEndB);
             const float radiusB = std::max(0.0f, wtB.collisionRadius);
             const float rSum = radiusA + radiusB;
             if (rSum <= 0.0f) {
@@ -195,10 +224,10 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
             float bestSA = 0.0f;
             float bestSB = 0.0f;
             for (int si = 0; si < kWeaponCollisionSamples; ++si) {
-                const float sa = WeaponSampleAlong(lengthA, si);
+                const float sa = WeaponSampleAlong(lengthA, sampleStartA, sampleEndA, si);
                 const Vec2 pa = wp.grip + dirA * sa;
                 for (int sj = 0; sj < kWeaponCollisionSamples; ++sj) {
-                    const float sb = WeaponSampleAlong(lengthB, sj);
+                    const float sb = WeaponSampleAlong(lengthB, sampleStartB, sampleEndB, sj);
                     const Vec2 pb = owp.grip + dirB * sb;
                     const Vec2 delta = pb - pa;
                     const float distSq = LengthSq(delta);
@@ -333,6 +362,12 @@ void StepWeapon(World& world, int actorIndex) {
     const StickPose& sp = actor.pose;
     WeaponPose& wp = actor.weaponPose;
 
+    // 接触掩码每个 tick 重新采集；命中历史（weaponHitMask）由 StepCombat 维护。
+    actor.weaponContactMask = 0;
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        actor.weaponContacts[i] = WeaponContact{};
+    }
+
     wp.prevAngle = wp.angle;
 
     // 更新握点世界位置与速度/加速度估计。
@@ -420,6 +455,10 @@ bool ResolveWeaponVsCircleEntity(World& world, int ownerIndex, Vec2& entityPos, 
 
     const WeaponTuning& wt = owner.weaponTuning;
     const WeaponPhysicsProfile physics = ResolveWeaponPhysics(owner.weaponKind, wt);
+    const WeaponStrikeProfile strike = ResolveWeaponStrike(owner.weaponKind, wt);
+    float sampleStart = 0.25f;
+    float sampleEnd = 1.0f;
+    WeaponSampleRange(strike, sampleStart, sampleEnd);
     const float length = std::max(4.0f, wt.length);
     const float inertia = physics.inertia;
     const float weaponRadius = std::max(0.0f, wt.collisionRadius);
@@ -434,7 +473,7 @@ bool ResolveWeaponVsCircleEntity(World& world, int ownerIndex, Vec2& entityPos, 
     Vec2 bestNormal{1.0f, 0.0f};
     float bestSA = 0.0f;
     for (int si = 0; si < kWeaponCollisionSamples; ++si) {
-        const float s = WeaponSampleAlong(length, si);
+        const float s = WeaponSampleAlong(length, sampleStart, sampleEnd, si);
         const Vec2 point = wp.grip + dir * s;
         const Vec2 delta = entityPos - point;
         const float rSum = entityRadius + weaponRadius;

@@ -8,6 +8,7 @@
 #include "stickman/body_collision.cpp"
 #include "weapon/weapons.cpp"
 #include "weapon/weapon_physics.cpp"
+#include "weapon/weapon_combat.cpp"
 #include "weapon/刀剑/katana.cpp"
 #include "weapon/刀剑/lightsaber.cpp"
 #include "weapon/飞刀/throwing_knife.cpp"

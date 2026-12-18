@@ -12,6 +12,7 @@
 #include "front/app.h"
 #include "front/audio.h"
 #include "front/camera.h"
+#include "front/hit_effect/hit_effect.h"
 #include "front/input.h"
 #include "front/render.h"
 #include "front/tuning_io.h"
@@ -204,6 +205,9 @@ int RunApp() {
     double acc = 0.0;
     double prevTime = GetTime();
 
+    // 渲染层已处理的最后一个命中事件序号；只消费模拟层写入的 HitEvent 环形缓冲。
+    uint32_t processedHitSerial = 0;
+
     front::UiState uiState{};
     uiState.showDebug = false;
 #if defined(SF_DEBUG_UI) && SF_DEBUG_UI
@@ -231,8 +235,16 @@ int RunApp() {
         const WeaponTuning& wt = def.pendulum;
         for (Actor& actor : world.actors) {
             if (actor.active != 0) {
+                if (actor.weaponKind != def.kind) {
+                    actor.weaponContactMask = 0;
+                    actor.weaponHitMask = 0;
+                    for (int i = 0; i < MAX_ACTORS; ++i) {
+                        actor.weaponContacts[i] = WeaponContact{};
+                    }
+                }
                 actor.weaponKind = def.kind;
                 actor.weaponTuning = wt;
+                actor.weaponDmg = def.dmg;
             }
         }
     };
@@ -242,6 +254,8 @@ int RunApp() {
         applyPreviewWeapon();
         acc = 0.0;
         prevTime = GetTime();
+        processedHitSerial = world.hitSerial;
+        front::ClearHitEffects();
         statusMessage = "Live run (seed " + std::to_string(liveSeed) + ")";
     };
 
@@ -329,6 +343,23 @@ int RunApp() {
 
         const float alpha = Clamp(static_cast<float>(acc / DT_D), 0.0f, 1.0f);
 
+        // 消费模拟层新增的命中事件，按武器类型生成渲染层打击特效。
+        if (world.hitSerial > processedHitSerial) {
+            uint32_t startSerial = processedHitSerial + 1u;
+            if (world.hitSerial - processedHitSerial > static_cast<uint32_t>(MAX_HIT_EVENTS)) {
+                startSerial = world.hitSerial - static_cast<uint32_t>(MAX_HIT_EVENTS) + 1u;
+            }
+            for (uint32_t serial = startSerial; serial <= world.hitSerial; ++serial) {
+                const HitEvent& event =
+                    world.hitEvents[(serial - 1u) % static_cast<uint32_t>(MAX_HIT_EVENTS)];
+                if (event.valid != 0 && event.serial == serial) {
+                    front::SpawnHitEffect(event);
+                }
+            }
+            processedHitSerial = world.hitSerial;
+        }
+        front::UpdateHitEffects(static_cast<float>(frameDt));
+
 #if defined(SF_DEBUG_UI) && SF_DEBUG_UI
         // Follow host DPI if the window moves to a monitor with a different scale.
         const Vector2 currentDpi = GetWindowScaleDPI();
@@ -358,6 +389,7 @@ int RunApp() {
         BeginDrawing();
         ClearBackground(Color{236, 244, 252, 255}); // 明亮的浅蓝背景
         front::DrawWorld(world, alpha, cam);
+        front::DrawHitEffects(cam);
         front::DrawHud(hud, cam, uiScale);
 #if defined(SF_DEBUG_UI) && SF_DEBUG_UI
         if (uiState.showDebug) {
