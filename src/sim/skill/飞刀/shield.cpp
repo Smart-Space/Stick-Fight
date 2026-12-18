@@ -305,10 +305,11 @@ void ResolveShieldHeldWeapons(World& world, SkillEntity& entity, float radius) {
             continue;
         }
         const WeaponPose& wp = owner.weaponPose;
-        const WeaponStrikeProfile heldStrike = ResolveWeaponStrike(owner.weaponKind, owner.weaponTuning);
+        const WeaponTuning heldTuning = EffectiveWeaponTuning(owner);
+        const WeaponStrikeProfile heldStrike = ResolveWeaponStrike(owner.weaponKind, heldTuning);
         Vec2 heldPoints[6];
         float heldRadii[6];
-        const int heldSamples = SampleHeldWeaponBody(owner.weaponTuning, wp, heldStrike, 0.0f,
+        const int heldSamples = SampleHeldWeaponBody(heldTuning, wp, heldStrike, 0.0f,
                                                      1.0f, 6, heldPoints, heldRadii, nullptr);
         bool touch = false;
         for (int si = 0; si < heldSamples; ++si) {

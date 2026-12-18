@@ -64,6 +64,7 @@ struct Rng {
 // 各武器专属打击特效生成（位于 front/hit_effect/<武器类型>/<武器名>.cpp）。
 void SpawnKatana(const HitEvent& event);
 void SpawnLightsaber(const HitEvent& event);
+void SpawnRuyiStaff(const HitEvent& event);
 void SpawnPistol(const HitEvent& event);
 void SpawnThrowingKnife(const HitEvent& event);
 void SpawnShield(const HitEvent& event);

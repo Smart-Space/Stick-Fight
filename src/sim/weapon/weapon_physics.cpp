@@ -28,6 +28,8 @@ WeaponPhysicsProfile ResolveWeaponPhysics(WeaponKind kind, const WeaponTuning& t
         return weapon_physics::KatanaPhysics(tuning);
     case WeaponKind::Lightsaber:
         return weapon_physics::LightsaberPhysics(tuning);
+    case WeaponKind::RuyiStaff:
+        return weapon_physics::RuyiStaffPhysics(tuning);
     case WeaponKind::ThrowingKnife:
         return weapon_physics::ThrowingKnifePhysics(tuning);
     case WeaponKind::Pistol:

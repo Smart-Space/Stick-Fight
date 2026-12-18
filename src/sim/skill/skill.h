@@ -58,6 +58,10 @@ void UpdateKatanaRush(World& world, int actorIndex);
 
 bool ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivateLightsaberUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivateRuyiStaffSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivateRuyiStaffUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
+void UpdateRuyiStaffExtension(World& world, int actorIndex);
+void CancelRuyiStaffExtension(Actor& actor);
 bool ActivatePistolSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivatePistolUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivateAk47Small(World& world, int actorIndex, const StickSkeleton& skeleton);

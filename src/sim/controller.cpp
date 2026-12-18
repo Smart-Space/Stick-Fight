@@ -12,8 +12,6 @@ namespace {
 
 // 功能键参数：各键独立生效，不依赖是否按住方向键。
 constexpr float kFastFallAccel = 1200.0f;
-constexpr float kDashSpeed = 600.0f;
-constexpr int kDashCooldownTicks = 24;
 
 // 检测接触实体格子、其他角色的身体（跳跃蓄力起始条件）。
 // 武器/弹药目前尚未进入模拟状态（战斗逻辑待实现），等有了再在此接入接触判定；
@@ -106,14 +104,9 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
     const bool right = Held(cmd.buttons, BTN_RIGHT);
     const bool up = Held(cmd.buttons, BTN_UP);
     const bool down = Held(cmd.buttons, BTN_DOWN);
-    const bool dash = Held(cmd.buttons, BTN_DASH);
     const bool prevUp = Held(a.prevButtons, BTN_UP);
-    const bool prevDash = Held(a.prevButtons, BTN_DASH);
     const int axis = (right ? 1 : 0) - (left ? 1 : 0);
     const bool rushing = (a.katanaRushTicks > 0); // D9：打刀高速冲击期间锁定人物指向方向的冲击速度
-    const bool hasWeaponSkill =
-        (a.weaponKind == WeaponKind::Katana || a.weaponKind == WeaponKind::Lightsaber ||
-         a.weaponKind == WeaponKind::Pistol || a.weaponKind == WeaponKind::AK47); // D9：已有武器技能
 
     if (axis != 0 && !rushing) {
         a.facing = static_cast<int8_t>(axis);
@@ -126,11 +119,6 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
         --a.coyoteTicks;
     }
 
-    // 功能键冷却独立计时，不与方向键共用状态。
-    if (a.dashCooldown > 0) {
-        --a.dashCooldown;
-    }
-
     // Horizontal acceleration / friction（高速冲击期间由技能速度接管，不做普通加减速）。
     bool grounded = a.onGround != 0;
     if (!rushing) {
@@ -141,14 +129,6 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
         } else if (grounded) {
             a.vel.x = MoveToward(a.vel.x, 0.0f, t.groundFriction * DT);
         }
-    }
-
-    // 功能键各自独立触发：按住 A/D/W/S 的同时按 E 也能生效。
-    // D9：katana / lightsaber 的 E 已由武器技能处理，只有其他武器保留旧冲刺占位。
-    if (!rushing && !hasWeaponSkill && dash && !prevDash && a.dashCooldown == 0) {
-        const int dashDir = (axis != 0) ? axis : static_cast<int>(a.facing);
-        a.vel.x = static_cast<float>(dashDir) * kDashSpeed;
-        a.dashCooldown = kDashCooldownTicks;
     }
 
     if (!rushing) {

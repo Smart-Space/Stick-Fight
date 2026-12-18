@@ -85,7 +85,7 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
     const Tuning& t = world.tune;
     Actor& owner = world.actors[ownerIndex];
     WeaponPose& wp = owner.weaponPose;
-    const WeaponTuning& wtA = owner.weaponTuning;
+    const WeaponTuning wtA = EffectiveWeaponTuning(owner);
     const WeaponPhysicsProfile physicsA = ResolveWeaponPhysics(owner.weaponKind, wtA);
     const WeaponStrikeProfile strikeA = ResolveWeaponStrike(owner.weaponKind, wtA);
     float sampleStartA = 0.25f;
@@ -222,7 +222,7 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
             if (other.active == 0) {
                 continue;
             }
-            const WeaponTuning& wtB = other.weaponTuning;
+            const WeaponTuning wtB = EffectiveWeaponTuning(other);
             const WeaponPhysicsProfile physicsB = ResolveWeaponPhysics(other.weaponKind, wtB);
             const WeaponStrikeProfile strikeB = ResolveWeaponStrike(other.weaponKind, wtB);
             float sampleStartB = 0.25f;
@@ -422,7 +422,7 @@ void StepWeapon(World& world, int actorIndex) {
     }
 
     const Tuning& t = world.tune;
-    const WeaponTuning& wt = actor.weaponTuning;
+    const WeaponTuning wt = EffectiveWeaponTuning(actor);
     const StickPose& sp = actor.pose;
     WeaponPose& wp = actor.weaponPose;
 
@@ -525,7 +525,7 @@ bool ResolveWeaponVsCircleEntity(World& world, int ownerIndex, Vec2& entityPos, 
         return false;
     }
 
-    const WeaponTuning& wt = owner.weaponTuning;
+    const WeaponTuning wt = EffectiveWeaponTuning(owner);
     const WeaponPhysicsProfile physics = ResolveWeaponPhysics(owner.weaponKind, wt);
     const WeaponStrikeProfile strike = ResolveWeaponStrike(owner.weaponKind, wt);
     float sampleStart = 0.25f;

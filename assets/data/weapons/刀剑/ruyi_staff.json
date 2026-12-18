@@ -1,0 +1,39 @@
+{
+  "id": "ruyi_staff",
+  "name": "金箍棒",
+  "class": "swing",
+  "dmg": 5,
+  "range": 64,
+  "arc": 1.6,
+  "windup": 5,
+  "active": 4,
+  "recovery": 9,
+  "knock": 420,
+  "weight": 2.0,
+  "moveMul": 0.95,
+  "skills": [
+    {
+      "probability": 70.0,
+      "dmg": 15
+    },
+    {
+      "probability": 30.0,
+      "dmg": 10
+    }
+  ],
+  "ultimate_dmg": 20,
+  "skill_cooldown_sec": 5.0,
+  "ultimate_cooldown_sec": 15.0,
+  "pendulum": {
+    "length": 56.0,
+    "weight": 2.0,
+    "force": 1.15,
+    "followStiffness": 200000.0,
+    "followDamping": 6000.0,
+    "aimFollowMul": 4.0,
+    "gravityScale": 1.0,
+    "accelCoupling": 1.0,
+    "collisionRadius": 4.0,
+    "restitution": 0.35
+  }
+}

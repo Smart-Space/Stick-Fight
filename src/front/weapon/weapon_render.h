@@ -52,6 +52,7 @@ void DrawGeneric(const WeaponRenderContext& ctx);
 // --- 各武器专属渲染实现（位于 front/weapon/<武器类型>/<武器名>.cpp） ---
 void DrawKatana(const WeaponRenderContext& ctx);
 void DrawLightsaber(const WeaponRenderContext& ctx);
+void DrawRuyiStaff(const WeaponRenderContext& ctx);
 void DrawThrowingKnife(const WeaponRenderContext& ctx);
 void DrawPistol(const WeaponRenderContext& ctx);
 void DrawShield(const WeaponRenderContext& ctx);

@@ -22,6 +22,8 @@ WeaponStrikeProfile ResolveWeaponStrike(WeaponKind kind, const WeaponTuning& tun
         return weapon_combat::KatanaStrike(tuning);
     case WeaponKind::Lightsaber:
         return weapon_combat::LightsaberStrike(tuning);
+    case WeaponKind::RuyiStaff:
+        return weapon_combat::RuyiStaffStrike(tuning);
     case WeaponKind::ThrowingKnife:
         return weapon_combat::ThrowingKnifeStrike(tuning);
     case WeaponKind::Shield:

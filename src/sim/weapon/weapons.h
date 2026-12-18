@@ -21,6 +21,7 @@ enum class WeaponKind : uint8_t {
     Generic = 0,
     Katana,
     Lightsaber,
+    RuyiStaff,
     ThrowingKnife,
     Pistol,
     Shield,

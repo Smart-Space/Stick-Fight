@@ -34,8 +34,15 @@ Color ActorBaseColor(const World& world, int actorIndex) {
 
 void DrawOrb(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam) {
     const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+    const float radius = std::max(0.5f, entity.radius * cam.zoom);
+    if (static_cast<WeaponKind>(entity.weaponKind) == WeaponKind::RuyiStaff) {
+        DrawCircleV(cam.ToScreen(pos), radius, Color{255, 188, 35, 185});
+        DrawCircleV(cam.ToScreen(pos - entity.dir * (entity.radius * 0.22f)),
+                    std::max(0.8f, radius * 0.38f), Color{255, 244, 176, 230});
+        return;
+    }
     const Color color{base.r, base.g, base.b, static_cast<unsigned char>(kOrbAlpha)};
-    DrawCircleV(cam.ToScreen(pos), std::max(0.5f, entity.radius * cam.zoom), color);
+    DrawCircleV(cam.ToScreen(pos), radius, color);
 }
 
 void DrawThrownWeapon(const World& world, const SkillEntity& entity, Vec2 pos, float alpha,

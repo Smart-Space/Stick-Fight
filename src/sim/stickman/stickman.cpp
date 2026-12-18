@@ -355,15 +355,12 @@ void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor,
         return std::min(configured, std::max(2, maxTicks));
     };
 
-    auto ComputeLandingTargetX = [&](bool movingNow, int side, int duration, int remaining) {
+    auto ComputeLandingTargetX = [&](bool movingNow, int side, int remaining) {
         if (!movingNow) {
             return Clamp(actor.pos.x + static_cast<float>(side) * spread, 1.0f, worldW - 1.0f);
         }
-        const float durationSec = static_cast<float>(duration) * DT;
         const float predictedLandingX = actor.pos.x + actor.vel.x * static_cast<float>(remaining) * DT;
-        const float landOffset = Clamp(
-            static_cast<float>(side) * moveSpread + actor.vel.x * durationSec * 0.5f,
-            -maxHorizReach * 0.9f, maxHorizReach * 0.9f);
+        const float landOffset = Clamp(static_cast<float>(side) * moveSpread, -maxHorizReach * 0.9f, maxHorizReach * 0.9f);
         return Clamp(predictedLandingX + landOffset, 1.0f, worldW - 1.0f);
     };
 
@@ -399,12 +396,15 @@ void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor,
         const int side = (p.stepFoot == 0) ? -1 : 1;
         const int remaining = std::max(0, p.stepDuration - p.stepElapsed);
         // 摆腿过程中持续按当前速度修正落点，加速时也不会踩到身体后面。
-        p.stepTarget.x = ComputeLandingTargetX(movingNow, side, p.stepDuration, remaining);
+        p.stepTarget.x = ComputeLandingTargetX(movingNow, side, remaining);
         p.stepTarget.y = groundY;
 
         const float duration = static_cast<float>(std::max(1, p.stepDuration));
         const float u = Clamp(static_cast<float>(p.stepElapsed) / duration, 0.0f, 1.0f);
-        Vec2 pos = Lerp(p.stepFrom, p.stepTarget, u);
+        // 水平方向用 smoothstep：抬脚/落脚时水平速度归零，脚掌不会以全速贴地滑过；
+        // 竖直抬脚仍用抛物线，保持原有的迈步弧线。
+        const float smooth = u * u * (3.0f - 2.0f * u);
+        Vec2 pos = Lerp(p.stepFrom, p.stepTarget, smooth);
         pos.y += 4.0f * u * (1.0f - u) * std::max(0.0f, t.stepLift);
         if (p.stepFoot == 0) {
             p.footL = pos;
@@ -470,7 +470,7 @@ void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor,
     }
 
     const int side = useLeft ? -1 : 1;
-    const float targetX = ComputeLandingTargetX(moving, side, duration, duration);
+    const float targetX = ComputeLandingTargetX(moving, side, duration);
 
     p.stepActive = 1;
     p.stepFoot = useLeft ? 0 : 1;

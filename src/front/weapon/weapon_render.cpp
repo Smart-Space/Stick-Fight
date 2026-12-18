@@ -133,7 +133,7 @@ void DrawWeapon(const World& world, const Actor& actor, const StickSkeleton& ske
     if (actor.weaponThrown != 0) {
         return; // D9：武器掷出离手期间隐藏手持绘制，飞行实体由技能渲染层绘制
     }
-    const WeaponTuning& wt = actor.weaponTuning;
+    const WeaponTuning wt = EffectiveWeaponTuning(actor);
     const WeaponPose& wp = actor.weaponPose;
     const float a = Clamp(alpha, 0.0f, 1.0f);
     const float angle = WrapAngle(wp.prevAngle + WrapAngle(wp.angle - wp.prevAngle) * a);
@@ -158,6 +158,9 @@ void DrawWeapon(const World& world, const Actor& actor, const StickSkeleton& ske
         break;
     case WeaponKind::Lightsaber:
         weapon::DrawLightsaber(ctx);
+        break;
+    case WeaponKind::RuyiStaff:
+        weapon::DrawRuyiStaff(ctx);
         break;
     case WeaponKind::ThrowingKnife:
         weapon::DrawThrowingKnife(ctx);

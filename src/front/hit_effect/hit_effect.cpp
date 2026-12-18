@@ -56,6 +56,9 @@ void SpawnHitEffect(const HitEvent& event) {
     case WeaponKind::Lightsaber:
         hit_effect::SpawnLightsaber(event);
         break;
+    case WeaponKind::RuyiStaff:
+        hit_effect::SpawnRuyiStaff(event);
+        break;
     case WeaponKind::ThrowingKnife:
         hit_effect::SpawnThrowingKnife(event);
         break;

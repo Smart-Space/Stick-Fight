@@ -186,6 +186,9 @@ WeaponKind WeaponKindFromId(std::string_view id) {
     if (id == "lightsaber") {
         return WeaponKind::Lightsaber;
     }
+    if (id == "ruyi_staff") {
+        return WeaponKind::RuyiStaff;
+    }
     if (id == "throwing_knife") {
         return WeaponKind::ThrowingKnife;
     }

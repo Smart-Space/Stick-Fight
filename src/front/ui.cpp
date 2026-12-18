@@ -233,8 +233,8 @@ void DrawUi(World& world, Tuning& liveTune, WeaponDB& weapons, const AbilityDB& 
         ImGui::Text("vel   %.1f, %.1f", a.vel.x, a.vel.y);
         ImGui::Text("ground %d  facing %d  charge %d/%d", static_cast<int>(a.onGround),
                     static_cast<int>(a.facing), a.jumpCharge, JUMP_CHARGE_TICKS);
-        ImGui::Text("coyote %d  jumpBuf %d  dashCd %d  skillCd %d  ultCd %d", a.coyoteTicks,
-                    a.jumpBufferTicks, a.dashCooldown, a.skillCooldown, a.ultimateCooldown);
+        ImGui::Text("coyote %d  jumpBuf %d  skillCd %d  ultCd %d", a.coyoteTicks,
+                    a.jumpBufferTicks, a.skillCooldown, a.ultimateCooldown);
         ImGui::Text("buttons 0x%02X", static_cast<unsigned>(a.prevButtons));
         ImGui::Text("hip   %.1f, %.1f  vel %.1f, %.1f", a.pose.hip.x, a.pose.hip.y, a.pose.hipVel.x,
                     a.pose.hipVel.y);

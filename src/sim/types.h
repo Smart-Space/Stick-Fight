@@ -272,9 +272,6 @@ struct Actor {
     int jumpBufferTicks = 0;
     int jumpCharge = 0; // 0..JUMP_CHARGE_TICKS，蓄力进行中
 
-    // 冲刺冷却独立计时，不与方向键状态共用。
-    int dashCooldown = 0;
-
     int hp = 100;
     int maxHp = 100;
 
@@ -307,6 +304,9 @@ struct Actor {
     // 每个高速冲击目标的接触点/法向（由角色碰撞写入，技能结算消费）。
     WeaponContact rushContacts[MAX_ACTORS] = {};
     uint8_t weaponThrown = 0;  // 武器是否正离手飞行（1=隐藏手持武器/禁用普通接触）
+    int ruyiStaffExtendTicks = 0; // 金箍棒伸长技能剩余 tick
+    float ruyiStaffExtendLength = 0.0f; // 金箍棒伸长期间的有效长度
+    uint8_t ruyiStaffExtendHitMask = 0; // 本次伸长技能已命中的角色位掩码
 
     // D9 技能冷却剩余 tick（0 = 可用；技能成功施放时写入完整冷却，每 tick 递减）。
     int skillCooldown = 0;    // E 小技能剩余冷却（当前武器支持时；开局即可用）
@@ -322,6 +322,14 @@ struct Actor {
 
 };
 static_assert(std::is_trivially_copyable_v<Actor>, "Actor must stay trivially copyable");
+
+inline WeaponTuning EffectiveWeaponTuning(const Actor& actor) {
+    WeaponTuning tuning = actor.weaponTuning;
+    if (actor.weaponKind == WeaponKind::RuyiStaff && actor.ruyiStaffExtendTicks > 0) {
+        tuning.length = actor.ruyiStaffExtendLength;
+    }
+    return tuning;
+}
 
 // The entire simulation state is one flat trivially-copyable struct:
 // snapshot = memcpy, future rollback/frame-sync needs no rewrite.

@@ -13,7 +13,7 @@ constexpr int MAX_SKILL_ENTITIES = 96; // 同时存在的技能实体上限（�
 // 技能实体类型；None 表示空槽。
 enum SkillEntityKind : uint8_t {
     SKILL_ENTITY_NONE = 0,              // 空槽位
-    SKILL_ENTITY_LIGHTSABER_ORB = 1,    // 光剑小技能：大光球
+    SKILL_ENTITY_LIGHTSABER_ORB = 1,    // 光剑/金箍棒小技能：大光球
     SKILL_ENTITY_THROWN_WEAPON = 2,     // 小技能：掷出后飞回的武器本体（光剑/飞刀）
     SKILL_ENTITY_CRESCENT_WAVE = 3,     // 刀剑类大招：新月形冲击波
     SKILL_ENTITY_PISTOL_BULLET = 4,     // 手枪小技能：抛物线普通子弹

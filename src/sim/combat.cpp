@@ -27,6 +27,9 @@ void StepCombat(World& world) {
         if (attacker.katanaRushTicks > 0) {
             continue;
         }
+        if (attacker.ruyiStaffExtendTicks > 0) {
+            continue; // 金箍棒伸长期间的接触伤害由技能模块结算
+        }
 
         const WeaponStrikeProfile strike = ResolveWeaponStrike(attacker.weaponKind, attacker.weaponTuning);
         if (!strike.enabled || attacker.weaponDmg <= 0) {

@@ -429,11 +429,12 @@ bool FindPistolWeaponHit(const World& world, const SkillEntity& entity, Vec2 sta
                 continue;
             }
             const WeaponPose& pose = owner.weaponPose;
-            const WeaponStrikeProfile heldStrike = ResolveWeaponStrike(owner.weaponKind, owner.weaponTuning);
+            const WeaponTuning heldTuning = EffectiveWeaponTuning(owner);
+            const WeaponStrikeProfile heldStrike = ResolveWeaponStrike(owner.weaponKind, heldTuning);
             Vec2 heldPoints[kWeaponClashSamples];
             float heldRadii[kWeaponClashSamples];
             const int heldSamples =
-                SampleHeldWeaponBody(owner.weaponTuning, pose, heldStrike, 0.25f, 1.0f,
+                SampleHeldWeaponBody(heldTuning, pose, heldStrike, 0.25f, 1.0f,
                                      kWeaponClashSamples, heldPoints, heldRadii, nullptr);
             for (int sample = 0; sample < heldSamples; ++sample) {
                 const float sumRadius = entity.radius + heldRadii[sample];
@@ -595,7 +596,7 @@ void ResolveCrescentWaveWeaponPush(World& world, SkillEntity& wave) {
         if (owner.active == 0 || owner.dead != 0 || owner.weaponThrown != 0) {
             continue;
         }
-        const WeaponTuning& wt = owner.weaponTuning;
+        const WeaponTuning wt = EffectiveWeaponTuning(owner);
         const WeaponPose& wp = owner.weaponPose;
         const Vec2 weaponDir = {std::cos(wp.angle), std::sin(wp.angle)};
         const WeaponStrikeProfile heldStrike = ResolveWeaponStrike(owner.weaponKind, wt);
@@ -759,7 +760,7 @@ void ResolveThrownVsHeldWeapons(World& world, SkillEntity& thrown) {
         if (owner.active == 0 || owner.dead != 0 || owner.weaponThrown != 0) {
             continue;
         }
-        const WeaponTuning& wt = owner.weaponTuning;
+        const WeaponTuning wt = EffectiveWeaponTuning(owner);
         const WeaponPose& wp = owner.weaponPose;
         const WeaponStrikeProfile heldStrike = ResolveWeaponStrike(owner.weaponKind, wt);
         Vec2 heldPoints[kWeaponClashSamples];
@@ -823,6 +824,7 @@ void ResolveThrownVsHeldWeapons(World& world, SkillEntity& thrown) {
 } // namespace
 
 void ResetActorSkillState(Actor& actor) {
+    skill::CancelRuyiStaffExtension(actor); // 切换武器/重置时恢复伸长前的碰撞尺寸
     actor.katanaRushTicks = 0;       // 取消进行中的打刀冲击
     actor.katanaRushDirX = 1.0f;     // 复位冲击方向 x 分量
     actor.katanaRushDirY = 0.0f;     // 复位冲击方向 y 分量
@@ -840,12 +842,14 @@ namespace skill {
 
 bool HasSmallSkill(WeaponKind kind) {
     return kind == WeaponKind::Katana || kind == WeaponKind::Lightsaber ||
+           kind == WeaponKind::RuyiStaff ||
            kind == WeaponKind::Pistol || kind == WeaponKind::ThrowingKnife ||
            kind == WeaponKind::Shield || kind == WeaponKind::AK47;
 }
 
 bool HasUltimate(WeaponKind kind) {
     return kind == WeaponKind::Katana || kind == WeaponKind::Lightsaber ||
+           kind == WeaponKind::RuyiStaff ||
            kind == WeaponKind::Pistol || kind == WeaponKind::ThrowingKnife ||
            kind == WeaponKind::Shield || kind == WeaponKind::AK47;
 }
@@ -1043,6 +1047,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 if (skill::ActivateLightsaberSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 光剑专属小技能冷却
                 }
+            } else if (actor.weaponKind == WeaponKind::RuyiStaff && actor.skillCooldown == 0) {
+                if (skill::ActivateRuyiStaffSmall(world, i, skel)) {
+                    actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 金箍棒专属小技能冷却
+                }
             } else if (actor.weaponKind == WeaponKind::Pistol && actor.skillCooldown == 0) {
                 if (skill::ActivatePistolSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 手枪专属小技能冷却
@@ -1060,7 +1068,6 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 盾牌专属小技能冷却
                 }
             }
-            // 其他武器尚未实现技能：E 仍走 controller 中旧的冲刺占位。
         }
 
         if (ultPressed) {
@@ -1073,6 +1080,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 } else if (actor.weaponKind == WeaponKind::Lightsaber) {
                     if (skill::ActivateLightsaberUltimate(world, i, skel)) {
                         actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 光剑专属大招冷却
+                    }
+                } else if (actor.weaponKind == WeaponKind::RuyiStaff) {
+                    if (skill::ActivateRuyiStaffUltimate(world, i, skel)) {
+                        actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 金箍棒刀剑通用大招冷却
                     }
                 } else if (actor.weaponKind == WeaponKind::Pistol) {
                     if (skill::ActivatePistolUltimate(world, i, skel)) {
@@ -1110,6 +1121,9 @@ void StepSkillEntities(World& world) {
         }
         if (actor.katanaRushTicks > 0 || actor.rushContactMask != 0) {
             skill::UpdateKatanaRush(world, i);
+        }
+        if (actor.ruyiStaffExtendTicks > 0) {
+            skill::UpdateRuyiStaffExtension(world, i);
         }
     }
 
