@@ -165,6 +165,9 @@ void DrawWeapon(const World& world, const Actor& actor, const StickSkeleton& ske
     case WeaponKind::Pistol:
         weapon::DrawPistol(ctx);
         break;
+    case WeaponKind::Shield:
+        weapon::DrawShield(ctx);
+        break;
     case WeaponKind::Generic:
     default:
         weapon::DrawGeneric(ctx);

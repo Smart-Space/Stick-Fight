@@ -1,10 +1,19 @@
 #pragma once
 
+#include <cstdint>
 #include <type_traits>
 
 #include "sim/weapon/weapons.h"
 
 namespace sf {
+
+// 手持武器本体的碰撞形状：所有“武器本体 vs 身体/武器/技能实体”的碰撞采样共用。
+// - Line：沿握点(0)到尖端(Length)的胶囊长条（刀剑/飞刀等默认长条武器）；
+// - Disc：以握点为圆心的圆盘（盾牌：盾面中心与握点重合，抛掷时也是圆形盾体）。
+enum class WeaponBodyShape : uint8_t {
+    Line = 0,
+    Disc = 1,
+};
 
 // 单把武器的普通攻击接触剖面（POD）：由 sim/weapon/<武器类型>/<武器名>.cpp 实现。
 // - enabled：是否启用普通攻击的刃部接触伤害；刀剑类与飞刀开启。
@@ -12,12 +21,15 @@ namespace sf {
 //   其他角色才会造成伤害；手柄/柄帽/护手不参与伤害，也不作为刃部碰撞采样区。
 // - damageScale：对武器 JSON 中 dmg 的倍率。
 // - hitstopTicks：命中时写入 world.freezeTicks 的停帧 tick 数。
+// - bodyShape / bodyRadiusScale：手持武器本体的碰撞形状；Disc 时圆盘半径 = Length * 比例。
 struct WeaponStrikeProfile {
     bool enabled = false;
     float bladeStart = 0.25f;
     float bladeEnd = 1.0f;
     float damageScale = 1.0f;
     int hitstopTicks = 0;
+    WeaponBodyShape bodyShape = WeaponBodyShape::Line;
+    float bodyRadiusScale = 0.72f;
 };
 static_assert(std::is_trivially_copyable_v<WeaponStrikeProfile>,
               "WeaponStrikeProfile must stay trivially copyable");
@@ -31,6 +43,7 @@ namespace weapon_combat {
 WeaponStrikeProfile KatanaStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile LightsaberStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile ThrowingKnifeStrike(const WeaponTuning& tuning);
+WeaponStrikeProfile ShieldStrike(const WeaponTuning& tuning);
 
 } // namespace weapon_combat
 

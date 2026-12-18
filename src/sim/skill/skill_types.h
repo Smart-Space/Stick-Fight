@@ -20,6 +20,8 @@ enum SkillEntityKind : uint8_t {
     SKILL_ENTITY_PISTOL_RAY = 5,        // 手枪小技能：直线射线子弹
     SKILL_ENTITY_PISTOL_GRENADE = 6,    // 手枪大招：碰撞爆炸榴弹
     SKILL_ENTITY_KNIFE_FAN = 7,         // 飞刀大招：扇形展开的单色飞刀
+    SKILL_ENTITY_SHIELD_THROWN = 8,     // 盾牌小技能1：可弹射的飞行盾牌本体
+    SKILL_ENTITY_SHIELD_RING = 9,       // 盾牌大招：从小到大的亮色隔离光圈
 };
 
 struct SkillEntity {
@@ -60,6 +62,8 @@ struct SkillEntity {
     float restitution = 0.0f; // 与角色/武器碰撞的恢复系数（0..1）
     float collisionSpin = 0.0f; // 碰撞接触力对旋转的响应系数（rad/s per impulse）
     float knockMass = 0.0f;  // 动量定理击退用的等效质量（0=用通用默认值）
+    uint64_t effectHitLo = 0; // 盾牌光圈已处理技能实体槽位 0..63 的位掩码
+    uint64_t effectHitHi = 0; // 盾牌光圈已处理技能实体槽位 64..95 的位掩码
 };
 static_assert(std::is_trivially_copyable_v<SkillEntity>, "SkillEntity must stay trivially copyable");
 

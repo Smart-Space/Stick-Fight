@@ -6,6 +6,7 @@
 #include "sim/stickman/body_collision.h"
 #include "sim/stickman/stickman.h"
 #include "sim/types.h"
+#include "sim/weapon/weapon_combat.h"
 #include "sim/weapon/weapon_swing.h"
 #include "sim/world.h"
 
@@ -417,14 +418,15 @@ bool FindPistolWeaponHit(const World& world, const SkillEntity& entity, Vec2 sta
                 continue;
             }
             const WeaponPose& pose = owner.weaponPose;
-            const Vec2 weaponDir{std::cos(pose.angle), std::sin(pose.angle)};
-            const float length = std::max(4.0f, owner.weaponTuning.length);
-            const float sumRadius = entity.radius + std::max(0.0f, owner.weaponTuning.collisionRadius);
-            for (int sample = 0; sample < kWeaponClashSamples; ++sample) {
-                const float along = 0.25f + 0.75f * static_cast<float>(sample) /
-                                                   static_cast<float>(kWeaponClashSamples - 1);
-                const Vec2 weaponPoint = pose.grip + weaponDir * (length * along);
-                if (LengthSq(projectilePos - weaponPoint) < sumRadius * sumRadius) {
+            const WeaponStrikeProfile heldStrike = ResolveWeaponStrike(owner.weaponKind, owner.weaponTuning);
+            Vec2 heldPoints[kWeaponClashSamples];
+            float heldRadii[kWeaponClashSamples];
+            const int heldSamples =
+                SampleHeldWeaponBody(owner.weaponTuning, pose, heldStrike, 0.25f, 1.0f,
+                                     kWeaponClashSamples, heldPoints, heldRadii, nullptr);
+            for (int sample = 0; sample < heldSamples; ++sample) {
+                const float sumRadius = entity.radius + heldRadii[sample];
+                if (LengthSq(projectilePos - heldPoints[sample]) < sumRadius * sumRadius) {
                     result.kind = PISTOL_COLLISION_WEAPON;
                     result.actorIndex = ownerIndex;
                     result.fraction = fraction;
@@ -454,15 +456,18 @@ bool FindPistolSkillEntityHit(const World& world, const SkillEntity& entity, int
         if (other.active == 0 || other.ownerIndex == entity.ownerIndex) {
             continue;
         }
-        const bool thrownWeapon = other.kind == SKILL_ENTITY_THROWN_WEAPON;
+        const bool spinningBlade = other.kind == SKILL_ENTITY_THROWN_WEAPON;
+        const bool thrownShield = other.kind == SKILL_ENTITY_SHIELD_THROWN;
+        const bool thrownWeapon = spinningBlade || thrownShield;
         if (weaponsOnly && !thrownWeapon) {
             continue;
         }
-        const int samples = thrownWeapon ? kThrownBladeSamples : 1;
-        const float halfLen = thrownWeapon ? std::max(0.0f, other.length) * 0.5f : 0.0f;
+        const int samples = spinningBlade ? kThrownBladeSamples : 1;
+        const float halfLen = spinningBlade ? std::max(0.0f, other.length) * 0.5f : 0.0f;
         const Vec2 bladeDir{std::cos(other.angle), std::sin(other.angle)};
         const float otherRadius =
-            thrownWeapon ? std::max(0.5f, other.bladeRadius) : std::max(0.5f, other.radius);
+            spinningBlade ? std::max(0.5f, other.bladeRadius)
+                          : std::max(0.5f, other.radius > 0.0f ? other.radius : other.bladeRadius);
         const float sumRadius = entity.radius + otherRadius;
         for (int si = 0; si < samples; ++si) {
             const float u = (samples > 1) ? static_cast<float>(si) /
@@ -569,13 +574,16 @@ void ResolveCrescentWaveWeaponPush(World& world, SkillEntity& wave) {
         const WeaponTuning& wt = owner.weaponTuning;
         const WeaponPose& wp = owner.weaponPose;
         const Vec2 weaponDir = {std::cos(wp.angle), std::sin(wp.angle)};
-        const float length = std::max(4.0f, wt.length);
+        const WeaponStrikeProfile heldStrike = ResolveWeaponStrike(owner.weaponKind, wt);
+        Vec2 heldPoints[kWeaponClashSamples];
+        float heldRadii[kWeaponClashSamples];
+        const int heldSamples =
+            SampleHeldWeaponBody(wt, wp, heldStrike, 0.0f, 1.0f, kWeaponClashSamples, heldPoints,
+                                 heldRadii, nullptr);
         bool hit = false;
-        for (int si = 0; si < kWeaponClashSamples; ++si) {
-            const float u = static_cast<float>(si) / static_cast<float>(kWeaponClashSamples - 1);
-            const Vec2 sample = wp.grip + weaponDir * (length * u);
-            const float rSum = std::max(0.0f, wt.collisionRadius) + wave.radius;
-            if (LengthSq(sample - wave.pos) < rSum * rSum) {
+        for (int si = 0; si < heldSamples; ++si) {
+            const float rSum = heldRadii[si] + wave.radius;
+            if (LengthSq(heldPoints[si] - wave.pos) < rSum * rSum) {
                 hit = true;
                 break;
             }
@@ -729,9 +737,12 @@ void ResolveThrownVsHeldWeapons(World& world, SkillEntity& thrown) {
         }
         const WeaponTuning& wt = owner.weaponTuning;
         const WeaponPose& wp = owner.weaponPose;
-        const Vec2 heldDir = {std::cos(wp.angle), std::sin(wp.angle)};
-        const float heldLength = std::max(4.0f, wt.length);
-        const float heldRadius = std::max(0.0f, wt.collisionRadius);
+        const WeaponStrikeProfile heldStrike = ResolveWeaponStrike(owner.weaponKind, wt);
+        Vec2 heldPoints[kWeaponClashSamples];
+        float heldRadii[kWeaponClashSamples];
+        const int heldSamples =
+            SampleHeldWeaponBody(wt, wp, heldStrike, 0.0f, 1.0f, kWeaponClashSamples, heldPoints,
+                                 heldRadii, nullptr);
 
         bool found = false;
         float bestDepth = 0.0f;
@@ -740,11 +751,9 @@ void ResolveThrownVsHeldWeapons(World& world, SkillEntity& thrown) {
         for (int si = 0; si < kThrownBladeSamples; ++si) {
             const float u = static_cast<float>(si) / static_cast<float>(kThrownBladeSamples - 1);
             const Vec2 thrownSample = thrown.pos + thrownDir * ((-1.0f + 2.0f * u) * halfLen);
-            for (int hi = 0; hi < kWeaponClashSamples; ++hi) {
-                const float hu = static_cast<float>(hi) / static_cast<float>(kWeaponClashSamples - 1);
-                const Vec2 heldSample = wp.grip + heldDir * (heldLength * hu);
-                const Vec2 delta = heldSample - thrownSample;
-                const float rSum = thrownRadius + heldRadius;
+            for (int hi = 0; hi < heldSamples; ++hi) {
+                const Vec2 delta = heldPoints[hi] - thrownSample;
+                const float rSum = thrownRadius + heldRadii[hi];
                 const float distSq = LengthSq(delta);
                 if (distSq >= rSum * rSum) {
                     continue;
@@ -755,7 +764,7 @@ void ResolveThrownVsHeldWeapons(World& world, SkillEntity& thrown) {
                     found = true;
                     bestDepth = depth;
                     bestNormal = (dist > 1e-4f) ? (delta / dist) : Vec2{1.0f, 0.0f};
-                    bestPoint = heldSample;
+                    bestPoint = heldPoints[hi];
                 }
             }
         }
@@ -807,12 +816,14 @@ namespace skill {
 
 bool HasSmallSkill(WeaponKind kind) {
     return kind == WeaponKind::Katana || kind == WeaponKind::Lightsaber ||
-           kind == WeaponKind::Pistol || kind == WeaponKind::ThrowingKnife;
+           kind == WeaponKind::Pistol || kind == WeaponKind::ThrowingKnife ||
+           kind == WeaponKind::Shield;
 }
 
 bool HasUltimate(WeaponKind kind) {
     return kind == WeaponKind::Katana || kind == WeaponKind::Lightsaber ||
-           kind == WeaponKind::Pistol || kind == WeaponKind::ThrowingKnife;
+           kind == WeaponKind::Pistol || kind == WeaponKind::ThrowingKnife ||
+           kind == WeaponKind::Shield;
 }
 
 SkillEntity* SpawnSkillEntity(World& world) {
@@ -1016,6 +1027,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 if (skill::ActivateThrowingKnifeSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 飞刀专属小技能冷却
                 }
+            } else if (actor.weaponKind == WeaponKind::Shield && actor.skillCooldown == 0) {
+                if (skill::ActivateShieldSmall(world, i, skel)) {
+                    actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 盾牌专属小技能冷却
+                }
             }
             // 其他武器尚未实现技能：E 仍走 controller 中旧的冲刺占位。
         }
@@ -1038,6 +1053,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 } else if (actor.weaponKind == WeaponKind::ThrowingKnife) {
                     if (skill::ActivateThrowingKnifeUltimate(world, i, skel)) {
                         actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 飞刀专属大招冷却
+                    }
+                } else if (actor.weaponKind == WeaponKind::Shield) {
+                    if (skill::ActivateShieldUltimate(world, i, skel)) {
+                        actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 盾牌专属大招冷却
                     }
                 }
             }
@@ -1072,6 +1091,16 @@ void StepSkillEntities(World& world) {
         entity.prevPos = entity.pos;
         entity.prevAngle = entity.angle;
         ++entity.ageTicks;
+
+        // 盾牌专属技能实体：可弹射的盾牌本体与大招隔离光圈。
+        if (entity.kind == SKILL_ENTITY_SHIELD_THROWN) {
+            skill::UpdateShieldThrown(world, ei);
+            continue;
+        }
+        if (entity.kind == SKILL_ENTITY_SHIELD_RING) {
+            skill::UpdateShieldRing(world, ei);
+            continue;
+        }
 
         if (entity.kind == SKILL_ENTITY_PISTOL_BULLET ||
             entity.kind == SKILL_ENTITY_PISTOL_RAY ||

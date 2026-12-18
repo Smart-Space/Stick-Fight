@@ -62,6 +62,12 @@ bool ActivatePistolSmall(World& world, int actorIndex, const StickSkeleton& skel
 bool ActivatePistolUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivateThrowingKnifeSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivateThrowingKnifeUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivateShieldSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivateShieldUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
+
+// 盾牌技能实体逐 tick 推进与碰撞结算（实现位于 sim/skill/飞刀/shield.cpp）。
+void UpdateShieldThrown(World& world, int entityIndex);
+void UpdateShieldRing(World& world, int entityIndex);
 
 } // namespace skill
 

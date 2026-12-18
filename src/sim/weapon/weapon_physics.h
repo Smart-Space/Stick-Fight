@@ -29,6 +29,7 @@ WeaponPhysicsProfile KatanaPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile LightsaberPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile ThrowingKnifePhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile PistolPhysics(const WeaponTuning& tuning);
+WeaponPhysicsProfile ShieldPhysics(const WeaponTuning& tuning);
 
 } // namespace weapon_physics
 

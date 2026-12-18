@@ -62,6 +62,9 @@ void SpawnHitEffect(const HitEvent& event) {
     case WeaponKind::Pistol:
         hit_effect::SpawnPistol(event);
         break;
+    case WeaponKind::Shield:
+        hit_effect::SpawnShield(event);
+        break;
     case WeaponKind::Generic:
     default:
         break;

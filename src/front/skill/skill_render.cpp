@@ -79,6 +79,57 @@ void DrawThrownWeapon(const World& world, const SkillEntity& entity, Vec2 pos, f
     }
 }
 
+// 盾牌飞盾：盾面中心与实体位置重合，不按长条武器把握点后移半长。
+void DrawThrownShield(const World& world, const SkillEntity& entity, Vec2 pos, float alpha,
+                      const Camera& cam) {
+    const float a = Clamp(alpha, 0.0f, 1.0f);
+    const float angle = WrapAngle(entity.prevAngle + WrapAngle(entity.angle - entity.prevAngle) * a);
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+
+    WeaponRenderContext ctx{};
+    ctx.world = &world;
+    ctx.actor = (entity.ownerIndex < MAX_ACTORS) ? &world.actors[entity.ownerIndex] : nullptr;
+    ctx.cam = &cam;
+    ctx.angle = angle;
+    ctx.dir = {std::cos(angle), std::sin(angle)};
+    ctx.perp = {-ctx.dir.y, ctx.dir.x};
+    ctx.length = std::max(kWeaponRenderMinLength, entity.length);
+    ctx.grip = pos;
+    ctx.alpha = a;
+    ctx.actorColor = base;
+    weapon::DrawShield(ctx);
+}
+
+// 盾牌大招隔离光圈：从小到大扩张的亮色光圈，外/内叠加持有者颜色。
+void DrawShieldRing(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam) {
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+    const Color bright = LerpColor(base, Color{255, 255, 255, 255}, 0.55f);
+    const Color core = LerpColor(base, Color{255, 255, 255, 255}, 0.82f);
+    const float zoom = cam.zoom;
+    const float outerR = std::max(1.0f, entity.radius) * zoom;
+    const float life = static_cast<float>(std::max(1, entity.lifeTicks));
+    const float ageT = Clamp(static_cast<float>(entity.ageTicks) / life, 0.0f, 1.0f);
+    const float fade = Clamp(1.0f - ageT * ageT, 0.0f, 1.0f);
+    if (fade <= 0.001f) {
+        return;
+    }
+    const Vector2 center = cam.ToScreen(pos);
+    const float glowW = std::max(2.0f, 7.0f * zoom);
+    const float mainW = std::max(1.4f, 3.6f * zoom);
+
+    // 外发光：持有者颜色半透明宽环。
+    DrawRing(center, std::max(0.0f, outerR - glowW), outerR, 0.0f, 360.0f, 64,
+             Color{base.r, base.g, base.b, static_cast<unsigned char>(125.0f * fade)});
+    // 主环：亮色叠加持有者颜色。
+    DrawRing(center, std::max(0.0f, outerR - mainW), outerR, 0.0f, 360.0f, 64,
+             Color{bright.r, bright.g, bright.b, static_cast<unsigned char>(245.0f * fade)});
+    // 内侧细高光，增强光圈层次。
+    if (outerR > mainW * 2.2f) {
+        DrawRing(center, outerR - mainW * 2.0f, outerR - mainW * 1.25f, 0.0f, 360.0f, 64,
+                 Color{core.r, core.g, core.b, static_cast<unsigned char>(190.0f * fade)});
+    }
+}
+
 void DrawCrescentWave(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam) {
     const Vec2 dir = Normalize(entity.dir);
     if (LengthSq(dir) < 1e-6f) {
@@ -176,6 +227,12 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam) {
             break;
         case SKILL_ENTITY_KNIFE_FAN:
             DrawKnifeFan(world, entity, pos, cam);
+            break;
+        case SKILL_ENTITY_SHIELD_THROWN:
+            DrawThrownShield(world, entity, pos, a, cam);
+            break;
+        case SKILL_ENTITY_SHIELD_RING:
+            DrawShieldRing(world, entity, pos, cam);
             break;
         case SKILL_ENTITY_NONE:
         default:

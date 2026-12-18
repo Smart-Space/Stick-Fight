@@ -1,0 +1,39 @@
+{
+  "id": "shield",
+  "name": "Shield",
+  "class": "swing",
+  "dmg": 8,
+  "range": 32,
+  "arc": 1.4,
+  "windup": 3,
+  "active": 1,
+  "recovery": 8,
+  "knock": 220,
+  "weight": 3.0,
+  "moveMul": 0.95,
+  "skills": [
+    {
+      "probability": 50.0,
+      "dmg": 12
+    },
+    {
+      "probability": 50.0,
+      "dmg": 8
+    }
+  ],
+  "ultimate_dmg": 5,
+  "skill_cooldown_sec": 5.0,
+  "ultimate_cooldown_sec": 15.0,
+  "pendulum": {
+    "length": 18.0,
+    "weight": 3.0,
+    "force": 1.2,
+    "followStiffness": 180000.0,
+    "followDamping": 8000.0,
+    "aimFollowMul": 4.0,
+    "gravityScale": 0.75,
+    "accelCoupling": 1.0,
+    "collisionRadius": 10.0,
+    "restitution": 0.45
+  }
+}

@@ -4,6 +4,7 @@
 #include <type_traits>
 
 #include "sim/math.h"
+#include "sim/weapon/weapon_combat.h"
 #include "sim/weapon/weapons.h"
 
 namespace sf {
@@ -44,6 +45,17 @@ void StepWeapon(World& world, int actorIndex);
 // 当前世界暂无实体，供 D9 技能 / 后续实体系统调用。
 bool ResolveWeaponVsCircleEntity(World& world, int ownerIndex, Vec2& entityPos, float entityRadius,
                                  Vec2& entityVel, float entityMass);
+
+// 手持武器本体的碰撞采样（武器-身体 / 武器-武器 / 武器-技能实体共用）：
+// - 长条武器（默认）：沿握点到尖端在 [startRatio, endRatio] 均匀取 count 个点，
+//   每个采样点半径为 pendulum.collisionRadius；
+// - 圆盘武器（盾牌）：盾面以握点为圆心，只返回 1 个采样点，
+//   半径为 Length * bodyRadiusScale。
+// outAlong 输出各采样点沿武器方向到握点的距离（旋转力臂；圆盘为 0），可为 nullptr。
+// 返回实际写入的采样点数（圆盘为 1，长条为 count）。
+int SampleHeldWeaponBody(const WeaponTuning& wt, const WeaponPose& pose,
+                         const WeaponStrikeProfile& strike, float startRatio, float endRatio,
+                         int count, Vec2* outPoints, float* outRadii, float* outAlong);
 
 // Hitstop 期间冻结武器姿态，保证渲染插值不漂移。
 void HoldWeaponPose(Actor& actor);

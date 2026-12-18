@@ -54,6 +54,7 @@ void DrawKatana(const WeaponRenderContext& ctx);
 void DrawLightsaber(const WeaponRenderContext& ctx);
 void DrawThrowingKnife(const WeaponRenderContext& ctx);
 void DrawPistol(const WeaponRenderContext& ctx);
+void DrawShield(const WeaponRenderContext& ctx);
 
 } // namespace weapon
 

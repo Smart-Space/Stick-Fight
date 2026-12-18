@@ -24,6 +24,8 @@ WeaponStrikeProfile ResolveWeaponStrike(WeaponKind kind, const WeaponTuning& tun
         return weapon_combat::LightsaberStrike(tuning);
     case WeaponKind::ThrowingKnife:
         return weapon_combat::ThrowingKnifeStrike(tuning);
+    case WeaponKind::Shield:
+        return weapon_combat::ShieldStrike(tuning);
     case WeaponKind::Pistol:
     case WeaponKind::Generic:
     default:
