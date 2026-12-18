@@ -12,6 +12,7 @@
 #include "hit_effect/hit_effect.cpp"
 #include "hit_effect/刀剑/katana.cpp"
 #include "hit_effect/刀剑/lightsaber.cpp"
+#include "hit_effect/手枪/pistol.cpp"
 #include "render.cpp"
 #include "tuning_io.cpp"
 #include "ui.cpp"

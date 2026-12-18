@@ -105,6 +105,28 @@ void DrawCrescentWave(const World& world, const SkillEntity& entity, Vec2 pos, c
     DrawTriangleStrip(strip, kCrescentPointCount, color);
 }
 
+void DrawPistolProjectile(const SkillEntity& entity, Vec2 pos, const Camera& cam) {
+    if (entity.kind == SKILL_ENTITY_PISTOL_RAY) {
+        const Vector2 from = cam.ToScreen(entity.prevPos);
+        const Vector2 to = cam.ToScreen(pos);
+        const float outlineWidth = std::max(1.0f, cam.zoom);
+        const float coreWidth = std::max(2.0f, 2.0f * entity.radius * cam.zoom);
+        const float coreRadius = std::max(1.5f, entity.radius * cam.zoom);
+        DrawLineEx(from, to, coreWidth + outlineWidth * 2.0f, BLACK);
+        DrawCircleV(to, coreRadius + outlineWidth, BLACK);
+        DrawLineEx(from, to, coreWidth, Color{255, 255, 255, 255});
+        DrawCircleV(to, coreRadius, Color{255, 255, 255, 255});
+    } else if (entity.kind == SKILL_ENTITY_PISTOL_GRENADE) {
+        DrawCircleV(cam.ToScreen(pos), std::max(2.0f, entity.radius * cam.zoom),
+                    Color{67, 73, 78, 255});
+        DrawCircleV(cam.ToScreen(pos), std::max(1.0f, entity.radius * 0.45f * cam.zoom),
+                    Color{147, 153, 157, 255});
+    } else {
+        DrawCircleV(cam.ToScreen(pos), std::max(1.0f, entity.radius * cam.zoom),
+                    Color{224, 194, 139, 255});
+    }
+}
+
 } // namespace
 
 void DrawSkillEntities(const World& world, float alpha, const Camera& cam) {
@@ -124,6 +146,11 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam) {
             break;
         case SKILL_ENTITY_CRESCENT_WAVE:
             DrawCrescentWave(world, entity, pos, cam);
+            break;
+        case SKILL_ENTITY_PISTOL_BULLET:
+        case SKILL_ENTITY_PISTOL_RAY:
+        case SKILL_ENTITY_PISTOL_GRENADE:
+            DrawPistolProjectile(entity, pos, cam);
             break;
         case SKILL_ENTITY_NONE:
         default:

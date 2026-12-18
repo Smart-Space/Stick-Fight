@@ -95,7 +95,8 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
     const int axis = (right ? 1 : 0) - (left ? 1 : 0);
     const bool rushing = (a.katanaRushTicks > 0); // D9：打刀高速冲击期间锁定人物指向方向的冲击速度
     const bool hasWeaponSkill =
-        (a.weaponKind == WeaponKind::Katana || a.weaponKind == WeaponKind::Lightsaber); // D9：已有武器技能
+        (a.weaponKind == WeaponKind::Katana || a.weaponKind == WeaponKind::Lightsaber ||
+         a.weaponKind == WeaponKind::Pistol); // D9：已有武器技能
 
     if (axis != 0 && !rushing) {
         a.facing = static_cast<int8_t>(axis);

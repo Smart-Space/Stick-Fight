@@ -58,6 +58,8 @@ void UpdateKatanaRush(World& world, int actorIndex);
 
 bool ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivateLightsaberUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivatePistolSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivatePistolUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
 
 } // namespace skill
 

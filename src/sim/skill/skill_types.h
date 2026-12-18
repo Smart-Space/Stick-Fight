@@ -8,7 +8,7 @@
 namespace sf {
 
 // D9 武器技能实体（全部 POD，随 World 快照直接复制，不动态分配）。
-constexpr int MAX_SKILL_ENTITIES = 96; // 同时存在的技能实体上限（光球/飞剑/新月波）
+constexpr int MAX_SKILL_ENTITIES = 96; // 同时存在的技能实体上限（光球/飞剑/波/手枪弹）
 
 // 技能实体类型；None 表示空槽。
 enum SkillEntityKind : uint8_t {
@@ -16,6 +16,9 @@ enum SkillEntityKind : uint8_t {
     SKILL_ENTITY_LIGHTSABER_ORB = 1,    // 光剑小技能：大光球
     SKILL_ENTITY_THROWN_LIGHTSABER = 2, // 光剑小技能：掷出后飞回的光剑本体
     SKILL_ENTITY_CRESCENT_WAVE = 3,     // 刀剑类大招：新月形冲击波
+    SKILL_ENTITY_PISTOL_BULLET = 4,     // 手枪小技能：抛物线普通子弹
+    SKILL_ENTITY_PISTOL_RAY = 5,        // 手枪小技能：直线射线子弹
+    SKILL_ENTITY_PISTOL_GRENADE = 6,    // 手枪大招：碰撞爆炸榴弹
 };
 
 struct SkillEntity {
@@ -33,6 +36,7 @@ struct SkillEntity {
     int lifeTicks = 0;       // 最大存活 tick（<=0 表示不按时间过期）
     int damage = 0;          // 命中伤害
     int hitstopTicks = 0;    // 命中时写入 world.freezeTicks 的停帧 tick
+    float knockback = 0.0f;  // 命中角色时施加的击退冲量（0 = 不击退）
     Vec2 pos{};              // 当前世界位置（光球/飞剑中心/冲击波中心）
     Vec2 prevPos{};          // 上一 tick 位置（渲染插值用）
     Vec2 vel{};              // 当前速度（世界单位/秒）

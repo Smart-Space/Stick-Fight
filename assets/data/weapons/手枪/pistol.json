@@ -2,8 +2,8 @@
   "id": "pistol",
   "name": "Pistol",
   "class": "hitscan",
-  "dmg": 14,
-  "range": 520,
+  "dmg": 0,
+  "range": 0,
   "arc": 0.0,
   "windup": 3,
   "active": 1,
@@ -12,6 +12,19 @@
   "weight": 0.6,
   "moveMul": 1.0,
   "pierce": 0,
+  "skills": [
+    {
+      "probability": 70.0,
+      "dmg": 8
+    },
+    {
+      "probability": 30.0,
+      "dmg": 5
+    }
+  ],
+  "ultimate_dmg": 25,
+  "skill_cooldown_sec": 1.0,
+  "ultimate_cooldown_sec": 10.0,
   "pendulum": {
     "length": 18.0,
     "weight": 0.6,

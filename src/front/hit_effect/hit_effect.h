@@ -15,6 +15,7 @@ namespace sf::front {
 enum HitEffectStyle : uint8_t {
     HIT_FX_SPARK = 0,  // 短亮线火花（光剑白色火花）
     HIT_FX_THREAD = 1, // 细长弯曲血丝（刀剑红色丝线）
+    HIT_FX_SMOKE = 2,  // 通用白色小烟雾爆炸
 };
 
 // 单个命中特效粒子（仅存在于 front，不进入 sim/World）。
@@ -63,6 +64,8 @@ struct Rng {
 // 各武器专属打击特效生成（位于 front/hit_effect/<武器类型>/<武器名>.cpp）。
 void SpawnKatana(const HitEvent& event);
 void SpawnLightsaber(const HitEvent& event);
+void SpawnPistol(const HitEvent& event);
+void SpawnGenericSmoke(const HitEvent& event);
 
 } // namespace hit_effect
 

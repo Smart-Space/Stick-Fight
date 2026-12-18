@@ -31,6 +31,17 @@ void DrawPolygon(const Camera& cam, const Vec2* worldPoints, int count, Color co
     for (int i = 0; i < count; ++i) {
         screenPoints[i] = cam.ToScreen(worldPoints[i]);
     }
+    // raylib 默认开启背面剔除，正面为屏幕坐标下的顺时针（有向面积为负）。
+    // 武器轮廓是手工点序，绕向不统一：先统一绕向，避免某个多边形整片被剔除。
+    float doubleArea = 0.0f;
+    for (int i = 0; i < count; ++i) {
+        const Vector2& a = screenPoints[i];
+        const Vector2& b = screenPoints[(i + 1) % count];
+        doubleArea += a.x * b.y - b.x * a.y;
+    }
+    if (doubleArea > 0.0f) {
+        std::reverse(screenPoints, screenPoints + count);
+    }
     DrawTriangleFan(screenPoints, count, color);
 }
 

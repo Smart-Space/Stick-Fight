@@ -41,6 +41,14 @@ void SpawnHitEffect(const HitEvent& event) {
     if (event.valid == 0) {
         return;
     }
+    if (event.effectKind == HIT_EVENT_GENERIC_SMOKE) {
+        hit_effect::SpawnGenericSmoke(event);
+        return;
+    }
+    if (event.effectKind == HIT_EVENT_PISTOL_GRENADE) {
+        hit_effect::SpawnPistol(event);
+        return;
+    }
     switch (static_cast<WeaponKind>(event.weaponKind)) {
     case WeaponKind::Katana:
         hit_effect::SpawnKatana(event);
@@ -50,9 +58,30 @@ void SpawnHitEffect(const HitEvent& event) {
         break;
     case WeaponKind::Generic:
     case WeaponKind::ThrowingKnife:
-    case WeaponKind::Pistol:
     default:
         break;
+    case WeaponKind::Pistol:
+        hit_effect::SpawnPistol(event);
+        break;
+    }
+}
+
+void hit_effect::SpawnGenericSmoke(const HitEvent& event) {
+    Rng rng(event.serial * 0x85EBCA6Bu + 0xC2B2AE35u);
+    constexpr int kPuffCount = 5; // 通用消失烟雾粒子数量
+    for (int i = 0; i < kPuffCount; ++i) {
+        const float angle = rng.Range(0.0f, 6.2831853f);
+        const float speed = rng.Range(12.0f, 38.0f);
+        HitEffectParticle p{};
+        p.pos = event.point + Vec2{rng.Range(-1.5f, 1.5f), rng.Range(-1.5f, 1.5f)};
+        p.vel = {std::cos(angle) * speed, std::sin(angle) * speed};
+        p.life = rng.Range(0.16f, 0.26f);
+        p.drag = 3.0f;
+        p.width = rng.Range(1.5f, 2.8f);
+        p.tail = rng.Range(5.0f, 9.0f);
+        p.color = Color{235, 239, 242, 220};
+        p.style = HIT_FX_SMOKE;
+        AddHitEffectParticle(p);
     }
 }
 
@@ -102,7 +131,7 @@ void DrawHitEffects(const Camera& cam) {
             DrawLineEx(cam.ToScreen(p.pos), cam.ToScreen(tailPoint), lineW, color);
             const float headR = std::max(0.8f, lineW * 0.45f);
             DrawCircleV(cam.ToScreen(p.pos), headR, color);
-        } else {
+        } else if (p.style == HIT_FX_THREAD) {
             // 红色血丝：沿速度方向拖出一条略带弯曲的细线。
             const Vec2 side = {-dir.y, dir.x};
             constexpr int kSegments = 4;
@@ -116,6 +145,9 @@ void DrawHitEffects(const Camera& cam) {
             for (int i = 0; i < kSegments; ++i) {
                 DrawLineEx(pts[i], pts[i + 1], lineW, color);
             }
+        } else if (p.style == HIT_FX_SMOKE) {
+            const float radius = std::max(1.0f, (p.width + t * p.tail) * cam.zoom);
+            DrawCircleV(cam.ToScreen(p.pos), radius, color);
         }
     }
 }

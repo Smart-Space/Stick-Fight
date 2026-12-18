@@ -34,6 +34,11 @@ constexpr float kCrescentWavePushSpeed = 140.0f;          // 新月推开其他�
 constexpr float kThrownWeaponClashRecoil = 4.0f;          // 投掷光剑撞到其他手持武器时给武器的角速度反冲（rad/s）
 constexpr float kThrownWeaponClashSpinKick = 3.0f;        // 投掷光剑撞到其他手持武器时自身的角速度扰动（rad/s）
 constexpr float kThrownAngularSpeedFallback = 60.0f;      // 未设置角速度上限时的统一上限（rad/s）
+constexpr float kSkillPistolBulletGravity = 420.0f; // 手枪普通子弹重力加速度（世界单位/秒²）
+constexpr float kSkillPistolGrenadeGravity = 260.0f; // 手枪榴弹重力加速度（世界单位/秒²）
+constexpr float kSkillPistolExplosionRadius = 42.0f; // 手枪榴弹爆炸伤害半径（世界单位）
+constexpr float kPistolProjectileMass = 0.1f; // 武器挡弹解算的投射物质量
+constexpr float kPistolSweepStep = 2.0f; // 子弹连续碰撞采样间距（世界单位）
 
 float SkillCross2(Vec2 a, Vec2 b) {
     return a.x * b.y - a.y * b.x;
@@ -190,12 +195,240 @@ void DeactivateSkillEntity(SkillEntity& entity) {
 }
 
 // 技能实体命中角色后统一走 ApplySkillDamage 并标记本次实体对该目标只命中一次。
+// 带击退的实体（手枪子弹/榴弹爆炸）在伤害后额外向躯干施加一次身体冲量。
 void HitActorWithEntity(World& world, SkillEntity& entity, int targetIndex, Vec2 point,
                         Vec2 normal) {
     const uint8_t bit = static_cast<uint8_t>(1u << targetIndex);
     entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
     skill::ApplySkillDamage(world, entity.ownerIndex, targetIndex, entity.damage, point, normal,
                             entity.weaponKind, entity.hitstopTicks, entity.spawnHitEffect != 0);
+    if (entity.knockback > 0.0f && LengthSq(normal) > 1e-8f) {
+        ApplyActorBodyImpulse(world, targetIndex, normal * entity.knockback, point, BODY_TORSO,
+                              LIMB_NONE, 0, 0.5f, normal);
+    }
+}
+
+void EmitSkillEffectEvent(World& world, const SkillEntity& entity, uint8_t effectKind) {
+    const uint32_t serial = world.hitSerial + 1u;
+    world.hitSerial = serial;
+    HitEvent& event = world.hitEvents[world.hitEventHead];
+    event = HitEvent{};
+    event.serial = serial;
+    event.weaponKind = entity.weaponKind;
+    event.attackerIndex = entity.ownerIndex;
+    event.targetIndex = entity.ownerIndex;
+    event.point = entity.pos;
+    event.valid = 1;
+    event.effectKind = effectKind;
+    world.hitEventHead = (world.hitEventHead + 1u) % static_cast<uint32_t>(MAX_HIT_EVENTS);
+}
+
+bool FindSweptCircleBodyOverlap(const World& world, const Actor& actor, Vec2 start, Vec2 end,
+                                float radius, float& outFraction, Vec2& outPoint,
+                                Vec2& outNormal) {
+    StickBody body{};
+    BuildStickBody(world, actor, {0.0f, 0.0f}, body);
+    const Vec2 segment = end - start;
+    const float segmentLenSq = LengthSq(segment);
+    bool found = false;
+    outFraction = 1.0f;
+    for (int i = 0; i < body.count; ++i) {
+        const BodyNode& node = body.nodes[i];
+        const float fraction = (segmentLenSq > 1e-8f)
+                                   ? Clamp(Dot(node.center - start, segment) / segmentLenSq,
+                                           0.0f, 1.0f)
+                                   : 0.0f;
+        const Vec2 center = start + segment * fraction;
+        const Vec2 delta = node.center - center;
+        const float combinedRadius = radius + node.radius;
+        const float distSq = LengthSq(delta);
+        if (distSq >= combinedRadius * combinedRadius || (found && fraction >= outFraction)) {
+            continue;
+        }
+        const float dist = std::sqrt(distSq);
+        outFraction = fraction;
+        outNormal = (dist > 1e-4f) ? delta / dist : Vec2{0.0f, 1.0f};
+        outPoint = node.center - outNormal * node.radius;
+        found = true;
+    }
+    return found;
+}
+
+bool CircleTouchesPistolTerrain(const World& world, Vec2 center, float radius) {
+    const float worldWidth = static_cast<float>(MAP_W * TILE_SIZE);
+    if (center.x - radius < 0.0f || center.x + radius > worldWidth ||
+        center.y - radius < 0.0f) {
+        return true;
+    }
+
+    const int tx0 = std::max(0, static_cast<int>(std::floor((center.x - radius) / TILE_SIZE)));
+    const int tx1 = std::min(MAP_W - 1, static_cast<int>(std::floor((center.x + radius) / TILE_SIZE)));
+    const int ty0 = std::max(0, static_cast<int>(std::floor((center.y - radius) / TILE_SIZE)));
+    const int ty1 = std::min(MAP_H - 1, static_cast<int>(std::floor((center.y + radius) / TILE_SIZE)));
+    for (int ty = ty0; ty <= ty1; ++ty) {
+        for (int tx = tx0; tx <= tx1; ++tx) {
+            if (world.map.solid[ty][tx] == 0) {
+                continue;
+            }
+            const float minX = static_cast<float>(tx * TILE_SIZE);
+            const float minY = static_cast<float>(ty * TILE_SIZE);
+            const float maxX = minX + static_cast<float>(TILE_SIZE);
+            const float maxY = minY + static_cast<float>(TILE_SIZE);
+            const Vec2 closest{Clamp(center.x, minX, maxX), Clamp(center.y, minY, maxY)};
+            if (LengthSq(center - closest) < radius * radius) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+enum PistolCollisionKind : uint8_t {
+    PISTOL_COLLISION_NONE = 0,
+    PISTOL_COLLISION_ACTOR = 1,
+    PISTOL_COLLISION_WEAPON = 2,
+    PISTOL_COLLISION_TERRAIN = 3,
+};
+
+struct PistolCollision {
+    uint8_t kind = PISTOL_COLLISION_NONE;
+    int actorIndex = -1;
+    float fraction = 1.0f;
+    Vec2 point{};
+    Vec2 normal{};
+};
+
+bool FindPistolTerrainHit(const World& world, const SkillEntity& entity, Vec2 start, Vec2 end,
+                          PistolCollision& result) {
+    const float distance = Length(end - start);
+    const int steps = std::max(1, static_cast<int>(std::ceil(distance / kPistolSweepStep)));
+    for (int step = 1; step <= steps; ++step) {
+        const float fraction = static_cast<float>(step) / static_cast<float>(steps);
+        const Vec2 pos = start + (end - start) * fraction;
+        bool hit = CircleTouchesPistolTerrain(world, pos, entity.radius);
+        if (!hit) {
+            const int tx0 = std::max(0, static_cast<int>(std::floor((pos.x - entity.radius) / TILE_SIZE)));
+            const int tx1 = std::min(MAP_W - 1, static_cast<int>(std::floor((pos.x + entity.radius) / TILE_SIZE)));
+            for (int tx = tx0; tx <= tx1 && !hit; ++tx) {
+                for (int ty = 0; ty < MAP_H; ++ty) {
+                    if (world.map.oneWay[ty][tx] == 0) {
+                        continue;
+                    }
+                    const float platformTop = static_cast<float>((ty + 1) * TILE_SIZE);
+                    const float prevY = start.y + (end.y - start.y) *
+                                                       (static_cast<float>(step - 1) /
+                                                        static_cast<float>(steps));
+                    if (prevY >= platformTop + entity.radius && pos.y <= platformTop + entity.radius &&
+                        pos.x + entity.radius >= static_cast<float>(tx * TILE_SIZE) &&
+                        pos.x - entity.radius <= static_cast<float>((tx + 1) * TILE_SIZE)) {
+                        hit = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (hit) {
+            result.kind = PISTOL_COLLISION_TERRAIN;
+            result.fraction = fraction;
+            result.point = pos;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool FindPistolWeaponHit(const World& world, const SkillEntity& entity, Vec2 start, Vec2 end,
+                         PistolCollision& result) {
+    const float distance = Length(end - start);
+    const int steps = std::max(1, static_cast<int>(std::ceil(distance / kPistolSweepStep)));
+    for (int step = 1; step <= steps; ++step) {
+        const float fraction = static_cast<float>(step) / static_cast<float>(steps);
+        const Vec2 projectilePos = start + (end - start) * fraction;
+        for (int ownerIndex = 0; ownerIndex < MAX_ACTORS; ++ownerIndex) {
+            if (ownerIndex == entity.ownerIndex) {
+                continue;
+            }
+            const Actor& owner = world.actors[ownerIndex];
+            if (owner.active == 0 || owner.dead != 0 || owner.lightsaberThrown != 0) {
+                continue;
+            }
+            const WeaponPose& pose = owner.weaponPose;
+            const Vec2 weaponDir{std::cos(pose.angle), std::sin(pose.angle)};
+            const float length = std::max(4.0f, owner.weaponTuning.length);
+            const float sumRadius = entity.radius + std::max(0.0f, owner.weaponTuning.collisionRadius);
+            for (int sample = 0; sample < kWeaponClashSamples; ++sample) {
+                const float along = 0.25f + 0.75f * static_cast<float>(sample) /
+                                                   static_cast<float>(kWeaponClashSamples - 1);
+                const Vec2 weaponPoint = pose.grip + weaponDir * (length * along);
+                if (LengthSq(projectilePos - weaponPoint) < sumRadius * sumRadius) {
+                    result.kind = PISTOL_COLLISION_WEAPON;
+                    result.actorIndex = ownerIndex;
+                    result.fraction = fraction;
+                    result.point = projectilePos;
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+PistolCollision FindPistolProjectileCollision(const World& world, const SkillEntity& entity,
+                                              Vec2 start, Vec2 end, bool checkTerrain) {
+    PistolCollision collision{};
+    for (int actorIndex = 0; actorIndex < MAX_ACTORS; ++actorIndex) {
+        if (actorIndex == entity.ownerIndex) {
+            continue;
+        }
+        const Actor& target = world.actors[actorIndex];
+        if (target.active == 0) {
+            continue;
+        }
+        float fraction = 1.0f;
+        Vec2 point{};
+        Vec2 normal{};
+        if (FindSweptCircleBodyOverlap(world, target, start, end, entity.radius, fraction,
+                                       point, normal) &&
+            (collision.kind == PISTOL_COLLISION_NONE || fraction < collision.fraction)) {
+            collision.kind = PISTOL_COLLISION_ACTOR;
+            collision.actorIndex = actorIndex;
+            collision.fraction = fraction;
+            collision.point = point;
+            collision.normal = normal;
+        }
+    }
+    PistolCollision candidate{};
+    if (checkTerrain && FindPistolTerrainHit(world, entity, start, end, candidate) &&
+        (collision.kind == PISTOL_COLLISION_NONE || candidate.fraction < collision.fraction)) {
+        collision = candidate;
+    }
+    candidate = PistolCollision{};
+    if (FindPistolWeaponHit(world, entity, start, end, candidate) &&
+        (collision.kind == PISTOL_COLLISION_NONE || candidate.fraction < collision.fraction)) {
+        collision = candidate;
+    }
+    return collision;
+}
+
+void ExplodePistolGrenade(World& world, SkillEntity& entity) {
+    for (int targetIndex = 0; targetIndex < MAX_ACTORS; ++targetIndex) {
+        if (targetIndex == entity.ownerIndex) {
+            continue;
+        }
+        Actor& target = world.actors[targetIndex];
+        if (target.active == 0 || target.dead != 0) {
+            continue;
+        }
+        Vec2 point{};
+        Vec2 normal{};
+        if (!FindCircleBodyOverlap(world, target, entity.pos, kSkillPistolExplosionRadius,
+                                   point, normal)) {
+            continue;
+        }
+        HitActorWithEntity(world, entity, targetIndex, point, normal);
+    }
+    EmitSkillEffectEvent(world, entity, HIT_EVENT_PISTOL_GRENADE);
+    entity.active = 0;
 }
 
 // 新月冲击波与角色手持武器/投掷光剑的碰撞：冲击波不会被挡下或消失，
@@ -442,6 +675,8 @@ void ResolveThrownVsHeldWeapons(World& world, SkillEntity& thrown) {
 // - 新月冲击波：无限射程且无视地形，不会因碰撞消失（仅飞出地图外时回收）；对角色持续
 //   推着走（每 tick 推开直到不再重叠，伤害每目标一次），并推开手持武器、投掷光剑、光球
 //   与其他批次的新月波，自身保持原速度前进。
+// - 手枪普通弹：抛物线飞行，无视平台地形，命中角色/手持武器或落到地图底部时消失；
+//   手枪射线考虑角色、武器和地形碰撞，榴弹碰撞后爆炸。
 // 具体参数由各武器文件设置，这里只实现通用的实体推进与命中。
 
 } // namespace
@@ -463,11 +698,13 @@ void ResetActorSkillState(Actor& actor) {
 namespace skill {
 
 bool HasSmallSkill(WeaponKind kind) {
-    return kind == WeaponKind::Katana || kind == WeaponKind::Lightsaber;
+    return kind == WeaponKind::Katana || kind == WeaponKind::Lightsaber ||
+           kind == WeaponKind::Pistol;
 }
 
 bool HasUltimate(WeaponKind kind) {
-    return kind == WeaponKind::Katana || kind == WeaponKind::Lightsaber;
+    return kind == WeaponKind::Katana || kind == WeaponKind::Lightsaber ||
+           kind == WeaponKind::Pistol;
 }
 
 SkillEntity* SpawnSkillEntity(World& world) {
@@ -525,6 +762,7 @@ void ApplySkillDamage(World& world, int attackerIndex, int targetIndex, int dama
         event.point = point;
         event.normal = normal;
         event.valid = 1;
+        event.effectKind = HIT_EVENT_DAMAGE;
         world.hitEventHead = (world.hitEventHead + 1u) % static_cast<uint32_t>(MAX_HIT_EVENTS);
     }
 
@@ -662,6 +900,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 if (skill::ActivateLightsaberSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 光剑专属小技能冷却
                 }
+            } else if (actor.weaponKind == WeaponKind::Pistol && actor.skillCooldown == 0) {
+                if (skill::ActivatePistolSmall(world, i, skel)) {
+                    actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 手枪专属小技能冷却
+                }
             }
             // 其他武器尚未实现技能：E 仍走 controller 中旧的冲刺占位。
         }
@@ -676,6 +918,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 } else if (actor.weaponKind == WeaponKind::Lightsaber) {
                     if (skill::ActivateLightsaberUltimate(world, i, skel)) {
                         actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 光剑专属大招冷却
+                    }
+                } else if (actor.weaponKind == WeaponKind::Pistol) {
+                    if (skill::ActivatePistolUltimate(world, i, skel)) {
+                        actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 手枪专属大招冷却
                     }
                 }
             }
@@ -710,6 +956,95 @@ void StepSkillEntities(World& world) {
         entity.prevPos = entity.pos;
         entity.prevAngle = entity.angle;
         ++entity.ageTicks;
+
+        if (entity.kind == SKILL_ENTITY_PISTOL_BULLET ||
+            entity.kind == SKILL_ENTITY_PISTOL_RAY ||
+            entity.kind == SKILL_ENTITY_PISTOL_GRENADE) {
+            if (entity.kind == SKILL_ENTITY_PISTOL_RAY &&
+                entity.ageTicks <= static_cast<int>(entity.phase)) {
+                continue; // 三连射按间隔依次出膛
+            }
+            if (entity.kind == SKILL_ENTITY_PISTOL_BULLET) {
+                entity.vel.y -= kSkillPistolBulletGravity * DT;
+            } else if (entity.kind == SKILL_ENTITY_PISTOL_GRENADE) {
+                entity.vel.y -= kSkillPistolGrenadeGravity * DT;
+            }
+
+            const Vec2 start = entity.pos;
+            const Vec2 end = start + entity.vel * DT;
+            const bool grenade = entity.kind == SKILL_ENTITY_PISTOL_GRENADE;
+            const bool checkTerrain = grenade || entity.kind == SKILL_ENTITY_PISTOL_RAY;
+            PistolCollision collision =
+                FindPistolProjectileCollision(world, entity, start, end, checkTerrain);
+            if (entity.kind == SKILL_ENTITY_PISTOL_BULLET) {
+                const float groundTop = static_cast<float>(TILE_SIZE);
+                const bool landed = start.y > groundTop + entity.radius &&
+                                    end.y <= groundTop + entity.radius;
+                const float mapWidth = static_cast<float>(MAP_W * TILE_SIZE);
+                bool expiresAtBoundary = false;
+                float boundaryFraction = 1.0f;
+                if (landed) {
+                    boundaryFraction = (start.y - groundTop - entity.radius) /
+                                       std::max(1e-5f, start.y - end.y);
+                    expiresAtBoundary = true;
+                }
+                if (end.x - entity.radius < 0.0f) {
+                    const float fraction = (start.x - entity.radius) /
+                                           std::max(1e-5f, start.x - end.x);
+                    if (!expiresAtBoundary || fraction < boundaryFraction) {
+                        boundaryFraction = fraction;
+                    }
+                    expiresAtBoundary = true;
+                }
+                if (end.x + entity.radius > mapWidth) {
+                    const float fraction = (mapWidth - start.x - entity.radius) /
+                                           std::max(1e-5f, end.x - start.x);
+                    if (!expiresAtBoundary || fraction < boundaryFraction) {
+                        boundaryFraction = fraction;
+                    }
+                    expiresAtBoundary = true;
+                }
+                if (expiresAtBoundary &&
+                    (collision.kind == PISTOL_COLLISION_NONE ||
+                     boundaryFraction < collision.fraction)) {
+                    entity.pos = start + (end - start) * Clamp(boundaryFraction, 0.0f, 1.0f);
+                    EmitSkillEffectEvent(world, entity, HIT_EVENT_GENERIC_SMOKE);
+                    entity.active = 0;
+                    continue;
+                }
+            }
+            entity.pos = end;
+            entity.traveled += Length(end - start);
+
+            if (collision.kind != PISTOL_COLLISION_NONE) {
+                entity.pos = start + (end - start) * collision.fraction;
+                if (collision.kind == PISTOL_COLLISION_ACTOR && !grenade) {
+                    if (collision.actorIndex >= 0 && collision.actorIndex < MAX_ACTORS) {
+                        HitActorWithEntity(world, entity, collision.actorIndex,
+                                           collision.point, collision.normal);
+                    }
+                } else if (collision.kind == PISTOL_COLLISION_WEAPON &&
+                           collision.actorIndex >= 0 && collision.actorIndex < MAX_ACTORS) {
+                    (void)ResolveWeaponVsCircleEntity(
+                        world, collision.actorIndex, entity.pos, entity.radius, entity.vel,
+                        kPistolProjectileMass);
+                }
+                if (grenade) {
+                    ExplodePistolGrenade(world, entity);
+                } else {
+                    EmitSkillEffectEvent(world, entity, HIT_EVENT_GENERIC_SMOKE);
+                    entity.active = 0;
+                }
+                continue;
+            }
+
+            entity.pos = end;
+            if (!grenade && entity.lifeTicks > 0 && entity.ageTicks >= entity.lifeTicks) {
+                EmitSkillEffectEvent(world, entity, HIT_EVENT_GENERIC_SMOKE);
+                entity.active = 0;
+            }
+            continue;
+        }
 
         if (entity.kind == SKILL_ENTITY_LIGHTSABER_ORB) {
             entity.pos += entity.vel * DT;

@@ -165,6 +165,12 @@ static_assert(std::is_trivially_copyable_v<WeaponContact>, "WeaponContact must s
 // 只作为渲染事件队列使用，不参与任何模拟反馈。
 constexpr int MAX_HIT_EVENTS = 64;
 
+enum HitEventEffect : uint8_t {
+    HIT_EVENT_DAMAGE = 0,         // 普通命中反馈
+    HIT_EVENT_GENERIC_SMOKE = 1,  // 通用消失烟雾
+    HIT_EVENT_PISTOL_GRENADE = 2, // 手枪榴弹专属爆炸
+};
+
 struct HitEvent {
     Vec2 point{};
     Vec2 normal{};
@@ -173,6 +179,7 @@ struct HitEvent {
     uint8_t attackerIndex = 0;
     uint8_t targetIndex = 0;
     uint8_t valid = 0;
+    uint8_t effectKind = HIT_EVENT_DAMAGE; // 渲染层选择通用/专属特效
 };
 static_assert(std::is_trivially_copyable_v<HitEvent>, "HitEvent must stay trivially copyable");
 
