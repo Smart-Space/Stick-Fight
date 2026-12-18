@@ -9,6 +9,7 @@
 #include "weapon/飞刀/throwing_knife.cpp"
 #include "weapon/飞刀/shield.cpp"
 #include "weapon/手枪/pistol.cpp"
+#include "weapon/手枪/ak47.cpp"
 #include "skill/skill_render.cpp"
 #include "hit_effect/hit_effect.cpp"
 #include "hit_effect/刀剑/katana.cpp"

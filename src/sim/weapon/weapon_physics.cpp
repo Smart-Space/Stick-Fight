@@ -34,6 +34,8 @@ WeaponPhysicsProfile ResolveWeaponPhysics(WeaponKind kind, const WeaponTuning& t
         return weapon_physics::PistolPhysics(tuning);
     case WeaponKind::Shield:
         return weapon_physics::ShieldPhysics(tuning);
+    case WeaponKind::AK47:
+        return weapon_physics::Ak47Physics(tuning);
     case WeaponKind::Generic:
     default:
         return GenericPhysics(tuning);

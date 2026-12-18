@@ -55,9 +55,13 @@ int PistolGrenadeDamage(const Actor& actor) {
                                                  : kPistolGrenadeDamageFallback;
 }
 
+// 枪口位置：手心沿枪管方向越过武器长度一点。方向取枪身（武器二级摆）的角度，
+// 而不是小臂方向，保证子弹沿枪管指向射出。
 Vec2 PistolMuzzle(const Actor& actor, const StickSkeleton& skeleton, Vec2& outDirection) {
     Vec2 hand{};
-    skill::SolveWeaponHandAim(actor, skeleton, hand, outDirection);
+    Vec2 handDir{};
+    skill::SolveWeaponHandAim(actor, skeleton, hand, handDir);
+    outDirection = {std::cos(actor.weaponPose.angle), std::sin(actor.weaponPose.angle)};
     const float barrelLength = std::max(4.0f, actor.weaponTuning.length) + kPistolMuzzleOffset;
     return hand + outDirection * barrelLength;
 }

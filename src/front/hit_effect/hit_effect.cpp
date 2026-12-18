@@ -62,6 +62,9 @@ void SpawnHitEffect(const HitEvent& event) {
     case WeaponKind::Pistol:
         hit_effect::SpawnPistol(event);
         break;
+    case WeaponKind::AK47:
+        hit_effect::SpawnPistol(event); // AK47 击伤特效与手枪小技能一致
+        break;
     case WeaponKind::Shield:
         hit_effect::SpawnShield(event);
         break;

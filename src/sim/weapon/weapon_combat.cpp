@@ -27,6 +27,7 @@ WeaponStrikeProfile ResolveWeaponStrike(WeaponKind kind, const WeaponTuning& tun
     case WeaponKind::Shield:
         return weapon_combat::ShieldStrike(tuning);
     case WeaponKind::Pistol:
+    case WeaponKind::AK47:
     case WeaponKind::Generic:
     default:
         return DefaultStrike();

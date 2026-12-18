@@ -24,6 +24,7 @@ enum class WeaponKind : uint8_t {
     ThrowingKnife,
     Pistol,
     Shield,
+    AK47,
 };
 
 WeaponKind WeaponKindFromId(std::string_view id);

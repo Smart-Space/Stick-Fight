@@ -43,6 +43,9 @@ constexpr float kPistolProjectileMass = 0.1f; // 武器挡弹解算的投射物�
 constexpr float kPistolSweepStep = 2.0f; // 子弹连续碰撞采样间距（世界单位）
 constexpr float kPistolBounceRestitution = 0.9f; // 手枪小技能子弹撞地形反弹的速度保留系数
 constexpr int kPistolMaxBounces = 5; // 小技能子弹最大反弹次数（超过后消散）
+constexpr int kAkUltMaxBounces = 2; // AK47 大招子弹最多反弹次数（第三次碰撞碎裂消失）
+constexpr float kAkUltWeaponRecoil = 5.0f; // AK47 大招子弹撞武器时给武器的角速度反冲（rad/s）
+constexpr float kAkOutOfBoundsMargin = 96.0f; // AK47 子弹飞出地图该距离后回收（无限射程的地图外清理）
 
 float SkillCross2(Vec2 a, Vec2 b) {
     return a.x * b.y - a.y * b.x;
@@ -236,7 +239,7 @@ bool FindSweptCircleBodyOverlap(const World& world, const Actor& actor, Vec2 sta
     return found;
 }
 
-bool CircleTouchesPistolTerrain(const World& world, Vec2 center, float radius) {
+bool CircleTouchesPistolTerrain(const World& world, Vec2 center, float radius, bool platformsSolid) {
     const float worldWidth = static_cast<float>(MAP_W * TILE_SIZE);
     if (center.x - radius < 0.0f || center.x + radius > worldWidth ||
         center.y - radius < 0.0f) {
@@ -249,7 +252,10 @@ bool CircleTouchesPistolTerrain(const World& world, Vec2 center, float radius) {
     const int ty1 = std::min(MAP_H - 1, static_cast<int>(std::floor((center.y + radius) / TILE_SIZE)));
     for (int ty = ty0; ty <= ty1; ++ty) {
         for (int tx = tx0; tx <= tx1; ++tx) {
-            if (world.map.solid[ty][tx] == 0) {
+            // platformsSolid：单向平台按完整实体块参与碰撞（AK47 大招四面反弹）。
+            const bool solidTile = world.map.solid[ty][tx] != 0;
+            const bool platformTile = platformsSolid && world.map.oneWay[ty][tx] != 0;
+            if (!solidTile && !platformTile) {
                 continue;
             }
             const float minX = static_cast<float>(tx * TILE_SIZE);
@@ -281,8 +287,10 @@ struct PistolCollision {
     Vec2 normal{};
 };
 
-// 地形接触外法向（用于连射射线反弹）：实体格子取重叠最深的一面，单向平台按顶面向上。
-void SolveTerrainContactNormal(const World& world, Vec2 center, float radius, Vec2& outNormal) {
+// 地形接触外法向（用于子弹反弹）：实体格子取重叠最深的一面，单向平台按顶面向上；
+// platformsSolid 时单向平台与实体格子一样按完整方块求法向（AK47 大招四面反弹）。
+void SolveTerrainContactNormal(const World& world, Vec2 center, float radius,
+                               bool platformsSolid, Vec2& outNormal) {
     const float worldWidth = static_cast<float>(MAP_W * TILE_SIZE);
     outNormal = {0.0f, 1.0f};
     if (center.x - radius < 0.0f) {
@@ -310,7 +318,9 @@ void SolveTerrainContactNormal(const World& world, Vec2 center, float radius, Ve
             const float minY = static_cast<float>(ty * TILE_SIZE);
             const float maxX = minX + static_cast<float>(TILE_SIZE);
             const float maxY = minY + static_cast<float>(TILE_SIZE);
-            if (world.map.solid[ty][tx] != 0) {
+            const bool solidTile = world.map.solid[ty][tx] != 0;
+            const bool platformTile = world.map.oneWay[ty][tx] != 0;
+            if (solidTile || (platformsSolid && platformTile)) {
                 const Vec2 closest{Clamp(center.x, minX, maxX), Clamp(center.y, minY, maxY)};
                 const Vec2 delta = center - closest;
                 const float distSq = LengthSq(delta);
@@ -346,7 +356,7 @@ void SolveTerrainContactNormal(const World& world, Vec2 center, float radius, Ve
                     bestDepth = depth;
                     outNormal = normal;
                 }
-            } else if (world.map.oneWay[ty][tx] != 0) {
+            } else if (platformTile) {
                 const float platformTop = maxY;
                 if (center.y >= platformTop - radius && center.y <= platformTop + radius &&
                     center.x + radius >= minX && center.x - radius <= maxX) {
@@ -363,14 +373,15 @@ void SolveTerrainContactNormal(const World& world, Vec2 center, float radius, Ve
 }
 
 bool FindPistolTerrainHit(const World& world, const SkillEntity& entity, Vec2 start, Vec2 end,
-                          PistolCollision& result) {
+                          bool platformsSolid, PistolCollision& result) {
     const float distance = Length(end - start);
     const int steps = std::max(1, static_cast<int>(std::ceil(distance / kPistolSweepStep)));
     for (int step = 1; step <= steps; ++step) {
         const float fraction = static_cast<float>(step) / static_cast<float>(steps);
         const Vec2 pos = start + (end - start) * fraction;
-        bool hit = CircleTouchesPistolTerrain(world, pos, entity.radius);
-        if (!hit) {
+        bool hit = CircleTouchesPistolTerrain(world, pos, entity.radius, platformsSolid);
+        if (!hit && !platformsSolid) {
+            // 普通子弹/射线：单向平台只在从上方越过时挡下（下方可穿过）。
             const int tx0 = std::max(0, static_cast<int>(std::floor((pos.x - entity.radius) / TILE_SIZE)));
             const int tx1 = std::min(MAP_W - 1, static_cast<int>(std::floor((pos.x + entity.radius) / TILE_SIZE)));
             for (int tx = tx0; tx <= tx1 && !hit; ++tx) {
@@ -395,7 +406,7 @@ bool FindPistolTerrainHit(const World& world, const SkillEntity& entity, Vec2 st
             result.kind = PISTOL_COLLISION_TERRAIN;
             result.fraction = fraction;
             result.point = pos;
-            SolveTerrainContactNormal(world, pos, entity.radius, result.normal);
+            SolveTerrainContactNormal(world, pos, entity.radius, platformsSolid, result.normal);
             return true;
         }
     }
@@ -426,11 +437,18 @@ bool FindPistolWeaponHit(const World& world, const SkillEntity& entity, Vec2 sta
                                      kWeaponClashSamples, heldPoints, heldRadii, nullptr);
             for (int sample = 0; sample < heldSamples; ++sample) {
                 const float sumRadius = entity.radius + heldRadii[sample];
-                if (LengthSq(projectilePos - heldPoints[sample]) < sumRadius * sumRadius) {
+                const Vec2 delta = projectilePos - heldPoints[sample];
+                const float distSq = LengthSq(delta);
+                if (distSq < sumRadius * sumRadius) {
                     result.kind = PISTOL_COLLISION_WEAPON;
                     result.actorIndex = ownerIndex;
                     result.fraction = fraction;
                     result.point = projectilePos;
+                    // 从武器表面指向子弹的法向（供大招反弹使用）。
+                    result.normal = (distSq > 1e-8f)
+                                        ? Normalize(delta)
+                                        : ((LengthSq(start - end) > 1e-8f) ? Normalize(start - end)
+                                                                          : Vec2{0.0f, 1.0f});
                     return true;
                 }
             }
@@ -489,13 +507,19 @@ bool FindPistolSkillEntityHit(const World& world, const SkillEntity& entity, int
             result.kind = PISTOL_COLLISION_SKILL_ENTITY;
             result.fraction = fraction;
             result.point = closest;
+            // 从技能实体指向弹道的法向（供大招反弹使用）。
+            result.normal = (LengthSq(closest - sample) > 1e-8f)
+                                ? Normalize(closest - sample)
+                                : ((LengthSq(start - end) > 1e-8f) ? Normalize(start - end)
+                                                                  : Vec2{0.0f, 1.0f});
         }
     }
     return found;
 }
 
 PistolCollision FindPistolProjectileCollision(const World& world, const SkillEntity& entity,
-                                              Vec2 start, Vec2 end, bool checkTerrain) {
+                                              Vec2 start, Vec2 end, bool checkTerrain,
+                                              bool platformsSolid) {
     PistolCollision collision{};
     for (int actorIndex = 0; actorIndex < MAX_ACTORS; ++actorIndex) {
         if (actorIndex == entity.ownerIndex) {
@@ -519,7 +543,7 @@ PistolCollision FindPistolProjectileCollision(const World& world, const SkillEnt
         }
     }
     PistolCollision candidate{};
-    if (checkTerrain && FindPistolTerrainHit(world, entity, start, end, candidate) &&
+    if (checkTerrain && FindPistolTerrainHit(world, entity, start, end, platformsSolid, candidate) &&
         (collision.kind == PISTOL_COLLISION_NONE || candidate.fraction < collision.fraction)) {
         collision = candidate;
     }
@@ -817,13 +841,13 @@ namespace skill {
 bool HasSmallSkill(WeaponKind kind) {
     return kind == WeaponKind::Katana || kind == WeaponKind::Lightsaber ||
            kind == WeaponKind::Pistol || kind == WeaponKind::ThrowingKnife ||
-           kind == WeaponKind::Shield;
+           kind == WeaponKind::Shield || kind == WeaponKind::AK47;
 }
 
 bool HasUltimate(WeaponKind kind) {
     return kind == WeaponKind::Katana || kind == WeaponKind::Lightsaber ||
            kind == WeaponKind::Pistol || kind == WeaponKind::ThrowingKnife ||
-           kind == WeaponKind::Shield;
+           kind == WeaponKind::Shield || kind == WeaponKind::AK47;
 }
 
 SkillEntity* SpawnSkillEntity(World& world) {
@@ -1023,6 +1047,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 if (skill::ActivatePistolSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 手枪专属小技能冷却
                 }
+            } else if (actor.weaponKind == WeaponKind::AK47 && actor.skillCooldown == 0) {
+                if (skill::ActivateAk47Small(world, i, skel)) {
+                    actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // AK47 专属小技能冷却
+                }
             } else if (actor.weaponKind == WeaponKind::ThrowingKnife && actor.skillCooldown == 0) {
                 if (skill::ActivateThrowingKnifeSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 飞刀专属小技能冷却
@@ -1049,6 +1077,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 } else if (actor.weaponKind == WeaponKind::Pistol) {
                     if (skill::ActivatePistolUltimate(world, i, skel)) {
                         actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 手枪专属大招冷却
+                    }
+                } else if (actor.weaponKind == WeaponKind::AK47) {
+                    if (skill::ActivateAk47Ultimate(world, i, skel)) {
+                        actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // AK47 专属大招冷却
                     }
                 } else if (actor.weaponKind == WeaponKind::ThrowingKnife) {
                     if (skill::ActivateThrowingKnifeUltimate(world, i, skel)) {
@@ -1102,13 +1134,17 @@ void StepSkillEntities(World& world) {
             continue;
         }
 
+        const bool akBurst = entity.kind == SKILL_ENTITY_AK47_BURST;
+        const bool akSingle = entity.kind == SKILL_ENTITY_AK47_BULLET;
+        const bool akUlt = entity.kind == SKILL_ENTITY_AK47_ULT_BULLET;
+        const bool akSmall = akBurst || akSingle;
         if (entity.kind == SKILL_ENTITY_PISTOL_BULLET ||
             entity.kind == SKILL_ENTITY_PISTOL_RAY ||
             entity.kind == SKILL_ENTITY_PISTOL_GRENADE ||
-            entity.kind == SKILL_ENTITY_KNIFE_FAN) {
-            if (entity.kind == SKILL_ENTITY_PISTOL_RAY &&
+            entity.kind == SKILL_ENTITY_KNIFE_FAN || akSmall || akUlt) {
+            if ((entity.kind == SKILL_ENTITY_PISTOL_RAY || akBurst) &&
                 entity.ageTicks <= static_cast<int>(entity.phase)) {
-                continue; // 三连射按间隔依次出膛
+                continue; // 三连射/三连发按间隔依次出膛
             }
             if (entity.kind == SKILL_ENTITY_PISTOL_BULLET) {
                 entity.vel.y -= kSkillPistolBulletGravity * DT;
@@ -1122,15 +1158,17 @@ void StepSkillEntities(World& world) {
             const bool ray = entity.kind == SKILL_ENTITY_PISTOL_RAY;
             const bool bullet = entity.kind == SKILL_ENTITY_PISTOL_BULLET;
             const bool fan = entity.kind == SKILL_ENTITY_KNIFE_FAN; // 飞刀大招的扇形飞刀
-            const bool bounced = ray || bullet; // 小技能子弹撞地形反弹
-            const bool checkTerrain = !fan && (grenade || bounced); // 扇形飞刀无视地形
+            const bool bounced = ray || bullet; // 手枪小技能子弹撞地形反弹
+            // 扇形飞刀与 AK 小技能子弹无视地形；AK 大招会在地形上反弹。
+            const bool checkTerrain = !fan && (grenade || bounced || akUlt);
             PistolCollision collision =
-                FindPistolProjectileCollision(world, entity, start, end, checkTerrain);
+                FindPistolProjectileCollision(world, entity, start, end, checkTerrain, akUlt);
             {
-                // 所有武器都能挡子弹：连射射线被任意技能实体挡下（含飞行中的投掷武器），
-                // 其他子弹只被飞行中的投掷武器（武器本体）挡下。
+                // 所有武器都能挡子弹：连射射线与 AK 子弹被任意技能实体挡下
+                // （AK 大招反弹），其他子弹只被飞行中的投掷武器（武器本体）挡下。
                 PistolCollision candidate{};
-                if (FindPistolSkillEntityHit(world, entity, ei, start, end, !ray, candidate) &&
+                if (FindPistolSkillEntityHit(world, entity, ei, start, end,
+                                            !(ray || akSmall || akUlt), candidate) &&
                     (collision.kind == PISTOL_COLLISION_NONE ||
                      candidate.fraction < collision.fraction)) {
                     collision = candidate;
@@ -1141,6 +1179,48 @@ void StepSkillEntities(World& world) {
 
             if (collision.kind != PISTOL_COLLISION_NONE) {
                 entity.pos = start + (end - start) * collision.fraction;
+
+                // AK47 大招：打到角色即消失并结算伤害；撞地形/武器/技能实体反弹，
+                // 反弹两次后第三次碰撞碎裂消失。
+                if (akUlt) {
+                    if (collision.kind == PISTOL_COLLISION_ACTOR) {
+                        if (collision.actorIndex >= 0 && collision.actorIndex < MAX_ACTORS) {
+                            HitActorWithEntity(world, entity, collision.actorIndex,
+                                               collision.point, collision.normal);
+                        }
+                        EmitSkillEffectEvent(world, entity, HIT_EVENT_GENERIC_SMOKE);
+                        entity.active = 0;
+                        continue;
+                    }
+                    if (entity.bounceCount >= kAkUltMaxBounces) {
+                        EmitSkillEffectEvent(world, entity, HIT_EVENT_GENERIC_SMOKE);
+                        entity.active = 0;
+                        continue;
+                    }
+                    const Vec2 normal =
+                        (LengthSq(collision.normal) > 1e-8f) ? Normalize(collision.normal)
+                                                            : Normalize(start - end);
+                    const float vn = Dot(entity.vel, normal);
+                    entity.pos = collision.point + normal * (entity.radius + 0.5f);
+                    if (vn < 0.0f) {
+                        const float rest = Clamp(entity.restitution, 0.0f, 1.0f);
+                        entity.vel -= normal * ((1.0f + rest) * vn); // 按法向反射
+                        ++entity.bounceCount;
+                    }
+                    if (collision.kind == PISTOL_COLLISION_WEAPON &&
+                        collision.actorIndex >= 0 && collision.actorIndex < MAX_ACTORS) {
+                        // 被撞的武器也获得反作用角速度（子弹本身已经反弹）。
+                        Actor& weaponOwner = world.actors[collision.actorIndex];
+                        const Vec2 lever = collision.point - weaponOwner.weaponPose.grip;
+                        const float side = lever.x * normal.y - lever.y * normal.x;
+                        weaponOwner.weaponPose.angularVel = Clamp(
+                            weaponOwner.weaponPose.angularVel +
+                                (side >= 0.0f ? 1.0f : -1.0f) * kAkUltWeaponRecoil,
+                            -kWeaponAngularSpeedLimit, kWeaponAngularSpeedLimit);
+                    }
+                    continue;
+                }
+
                 if (bounced && collision.kind == PISTOL_COLLISION_TERRAIN) {
                     // 撞地形（地板/平台/墙壁）反弹：按接触法向反射并保留部分速度，不消失。
                     const Vec2 normal =
@@ -1178,6 +1258,18 @@ void StepSkillEntities(World& world) {
             }
 
             entity.pos = end;
+            if (akSmall || akUlt) {
+                // 无限射程：飞出地图足够远后回收，避免实体永久占用池位。
+                const float worldW = static_cast<float>(MAP_W * TILE_SIZE);
+                const float worldH = static_cast<float>(MAP_H * TILE_SIZE);
+                if (entity.pos.x < -kAkOutOfBoundsMargin ||
+                    entity.pos.x > worldW + kAkOutOfBoundsMargin ||
+                    entity.pos.y < -kAkOutOfBoundsMargin ||
+                    entity.pos.y > worldH + kAkOutOfBoundsMargin) {
+                    entity.active = 0;
+                    continue;
+                }
+            }
             if (!grenade && entity.lifeTicks > 0 && entity.ageTicks >= entity.lifeTicks) {
                 EmitSkillEffectEvent(world, entity, HIT_EVENT_GENERIC_SMOKE);
                 entity.active = 0;

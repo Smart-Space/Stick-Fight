@@ -156,6 +156,39 @@ void DrawCrescentWave(const World& world, const SkillEntity& entity, Vec2 pos, c
     DrawTriangleStrip(strip, kCrescentPointCount, color);
 }
 
+void DrawOutlinedDot(Vector2 center, float radius, Color fill) {
+    DrawCircleV(center, radius + std::max(1.0f, radius * 0.55f), Color{18, 20, 24, 235});
+    DrawCircleV(center, radius, fill);
+}
+
+// AK47 黄铜弹头：沿飞行方向的尖头弹形，比其它小技能子弹大一圈，带深色描边。
+void DrawAk47BrassBullet(const SkillEntity& entity, Vec2 pos, const Camera& cam) {
+    Vec2 dir = (LengthSq(entity.vel) > 1e-6f) ? Normalize(entity.vel) : entity.dir;
+    if (LengthSq(dir) < 1e-6f) {
+        dir = {1.0f, 0.0f};
+    }
+    const Vec2 side{-dir.y, dir.x};
+    const float r = std::max(2.2f, entity.radius * cam.zoom * 1.5f); // 视觉半径比普通子弹大一圈
+    auto drawBullet = [&](float scale, Color color) {
+        const Vec2 pts[] = {
+            pos + dir * (r * 2.4f * scale),
+            pos + dir * (r * 1.7f * scale) + side * (r * 0.55f * scale),
+            pos + dir * (r * 1.0f * scale) + side * (r * 0.95f * scale),
+            pos - dir * (r * 1.4f * scale) + side * (r * 0.9f * scale),
+            pos - dir * (r * 1.4f * scale) - side * (r * 0.9f * scale),
+            pos + dir * (r * 1.0f * scale) - side * (r * 0.95f * scale),
+            pos + dir * (r * 1.7f * scale) - side * (r * 0.55f * scale),
+        };
+        weapon::DrawPolygon(cam, pts, 7, color);
+    };
+    drawBullet(1.42f, Color{18, 20, 24, 235});  // 深色描边
+    drawBullet(1.0f, Color{212, 175, 55, 255}); // 黄铜弹头
+    // 弹头上缘高光。
+    DrawLineEx(cam.ToScreen(pos + dir * (r * 1.9f) + side * (r * 0.2f)),
+               cam.ToScreen(pos - dir * (r * 0.8f) + side * (r * 0.45f)),
+               std::max(1.0f, r * 0.22f), Color{255, 232, 160, 220});
+}
+
 void DrawPistolProjectile(const SkillEntity& entity, Vec2 pos, const Camera& cam) {
     if (entity.kind == SKILL_ENTITY_PISTOL_RAY) {
         const Vector2 from = cam.ToScreen(entity.prevPos);
@@ -172,10 +205,47 @@ void DrawPistolProjectile(const SkillEntity& entity, Vec2 pos, const Camera& cam
                     Color{67, 73, 78, 255});
         DrawCircleV(cam.ToScreen(pos), std::max(1.0f, entity.radius * 0.45f * cam.zoom),
                     Color{147, 153, 157, 255});
+    } else if (entity.kind == SKILL_ENTITY_AK47_BURST) {
+        // AK47 三连发：暖白色短弹道 + 弹头，深色描边提高对比度。
+        const Vector2 from = cam.ToScreen(entity.prevPos);
+        const Vector2 to = cam.ToScreen(pos);
+        const float head = std::max(1.4f, entity.radius * cam.zoom);
+        DrawLineEx(from, to, head * 2.0f + std::max(1.5f, cam.zoom), Color{18, 20, 24, 210});
+        DrawLineEx(from, to, head * 2.0f, Color{255, 236, 190, 230});
+        DrawOutlinedDot(to, head, Color{255, 248, 220, 255});
+    } else if (entity.kind == SKILL_ENTITY_AK47_BULLET) {
+        // AK47 单发黄铜弹头。
+        DrawAk47BrassBullet(entity, pos, cam);
     } else {
         DrawCircleV(cam.ToScreen(pos), std::max(1.0f, entity.radius * cam.zoom),
                     Color{224, 194, 139, 255});
     }
+}
+
+// AK47 大招：黄铜色圆形子弹 + 短彗星拖尾（拖尾为持有者颜色）。
+void DrawAk47Ultimate(const World& world, const SkillEntity& entity, Vec2 pos,
+                      const Camera& cam) {
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+    const Vec2 dir = (LengthSq(entity.vel) > 1e-6f) ? Normalize(entity.vel) : Vec2{1.0f, 0.0f};
+    constexpr int kTrailSegments = 6;      // 拖尾分段数
+    constexpr float kTrailLength = 30.0f;  // 短彗星拖尾长度（世界单位）
+    const float zoom = cam.zoom;
+    for (int i = 0; i < kTrailSegments; ++i) {
+        const float u0 = static_cast<float>(i) / static_cast<float>(kTrailSegments);
+        const float u1 = static_cast<float>(i + 1) / static_cast<float>(kTrailSegments);
+        const float fade = 1.0f - u0;
+        const Color color{base.r, base.g, base.b,
+                          static_cast<unsigned char>(Clamp(190.0f * fade, 0.0f, 255.0f))};
+        DrawLineEx(cam.ToScreen(pos - dir * (kTrailLength * u0)),
+                   cam.ToScreen(pos - dir * (kTrailLength * u1)),
+                   std::max(1.0f, (3.5f - 2.2f * u0) * zoom), color);
+    }
+    DrawCircleV(cam.ToScreen(pos), std::max(1.5f, entity.radius * zoom) + std::max(0.8f, zoom),
+                Color{18, 20, 24, 220}); // 深色描边
+    DrawCircleV(cam.ToScreen(pos), std::max(1.5f, entity.radius * zoom),
+                Color{212, 175, 55, 255}); // 黄铜色弹头
+    DrawCircleV(cam.ToScreen(pos), std::max(0.8f, entity.radius * 0.45f * zoom),
+                Color{255, 226, 150, 255});
 }
 
 // 飞刀大招：单色飞刀（使用者颜色提亮），刀身多边形 + 短柄，不复制手持飞刀的细节。
@@ -223,7 +293,12 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam) {
         case SKILL_ENTITY_PISTOL_BULLET:
         case SKILL_ENTITY_PISTOL_RAY:
         case SKILL_ENTITY_PISTOL_GRENADE:
+        case SKILL_ENTITY_AK47_BURST:
+        case SKILL_ENTITY_AK47_BULLET:
             DrawPistolProjectile(entity, pos, cam);
+            break;
+        case SKILL_ENTITY_AK47_ULT_BULLET:
+            DrawAk47Ultimate(world, entity, pos, cam);
             break;
         case SKILL_ENTITY_KNIFE_FAN:
             DrawKnifeFan(world, entity, pos, cam);

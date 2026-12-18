@@ -22,6 +22,9 @@ enum SkillEntityKind : uint8_t {
     SKILL_ENTITY_KNIFE_FAN = 7,         // 飞刀大招：扇形展开的单色飞刀
     SKILL_ENTITY_SHIELD_THROWN = 8,     // 盾牌小技能1：可弹射的飞行盾牌本体
     SKILL_ENTITY_SHIELD_RING = 9,       // 盾牌大招：从小到大的亮色隔离光圈
+    SKILL_ENTITY_AK47_BURST = 10,       // AK47 小技能：三连发直线子弹
+    SKILL_ENTITY_AK47_BULLET = 11,      // AK47 小技能：单发黄铜色直线子弹
+    SKILL_ENTITY_AK47_ULT_BULLET = 12,  // AK47 大招：可反弹的圆形子弹
 };
 
 struct SkillEntity {
@@ -36,7 +39,7 @@ struct SkillEntity {
     uint8_t effectHitMask = 0;  // 已推开过的技能效果所属角色位掩码（光球/其他新月波，每波每目标一次）
     int spawnTick = 0;       // 生成时的 world.tick（同一大招批次的新月波组号）
     int ageTicks = 0;        // 已存活 tick
-    int bounceCount = 0;     // 已反弹次数（手枪连射射线撞地形反弹计数）
+    int bounceCount = 0;     // 已反弹次数
     int lifeTicks = 0;       // 最大存活 tick（<=0 表示不按时间过期）
     int damage = 0;          // 命中伤害
     int hitstopTicks = 0;    // 命中时写入 world.freezeTicks 的停帧 tick

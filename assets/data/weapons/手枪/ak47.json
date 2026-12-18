@@ -1,0 +1,40 @@
+{
+  "id": "ak47",
+  "name": "AK47",
+  "class": "hitscan",
+  "dmg": 0,
+  "range": 0,
+  "arc": 0.0,
+  "windup": 3,
+  "active": 1,
+  "recovery": 10,
+  "knock": 200,
+  "weight": 5.0,
+  "moveMul": 1.0,
+  "pierce": 0,
+  "skills": [
+    {
+      "probability": 80.0,
+      "dmg": 7
+    },
+    {
+      "probability": 20.0,
+      "dmg": 11
+    }
+  ],
+  "ultimate_dmg": 20,
+  "skill_cooldown_sec": 3.0,
+  "ultimate_cooldown_sec": 17.0,
+  "pendulum": {
+    "length": 34.0,
+    "weight": 5.0,
+    "force": 1.0,
+    "followStiffness": 200000.0,
+    "followDamping": 5000.0,
+    "aimFollowMul": 4.0,
+    "gravityScale": 1.0,
+    "accelCoupling": 1.0,
+    "collisionRadius": 4.0,
+    "restitution": 0.25
+  }
+}
