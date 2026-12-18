@@ -15,7 +15,7 @@ namespace sf {
 void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]);
 void StepSkillEntities(World& world);
 void HoldSkillEntities(World& world); // Hitstop 冻结期间保持技能实体插值不漂移
-void ResetActorSkillState(Actor& actor); // 切换预览武器/重置时清空角色技能运行状态
+void ResetActorSkillState(Actor& actor); // 切换预览武器/重置时清空技能运行状态并恢复开局冷却
 
 namespace skill {
 
@@ -34,8 +34,9 @@ void ApplySkillDamage(World& world, int attackerIndex, int targetIndex, int dama
 
 // 刀剑类大招通用：从 origin 沿 baseDir 生成三个新月形冲击波，
 // 方向相对 baseDir 为 -30°/0°/+30°（相邻夹角 30°）。
+// 返回是否至少生成了一个冲击波（技能池满时失败，不进入冷却）。
 // 打刀传持武器手位置与手方向；光剑传光剑剑尖与光剑指向（见 lightsaber.cpp）。
-void SpawnCrescentUltimate(World& world, int actorIndex, Vec2 origin, Vec2 baseDir, int damage,
+bool SpawnCrescentUltimate(World& world, int actorIndex, Vec2 origin, Vec2 baseDir, int damage,
                            uint8_t weaponKind);
 
 // 打刀 E 高速冲击：碰撞对记录接触点/法向（由 body_collision.cpp 在角色碰撞时调用），
@@ -43,15 +44,20 @@ void SpawnCrescentUltimate(World& world, int actorIndex, Vec2 origin, Vec2 baseD
 void RecordKatanaRushContact(World& world, int attackerIndex, int targetIndex, Vec2 point,
                              Vec2 normal);
 
+// 当前武器是否实现了对应技能（供技能输入门控与右下角技能 HUD 使用）。
+bool HasSmallSkill(WeaponKind kind);
+bool HasUltimate(WeaponKind kind);
+
 // 各武器专属技能实现（位于 sim/skill/<武器类型>/<武器名>.cpp）。
-void ActivateKatanaSmall(World& world, int actorIndex, const StickSkeleton& skeleton,
+// 返回是否成功施放；成功才由 StepSkillInput 写入冷却。
+bool ActivateKatanaSmall(World& world, int actorIndex, const StickSkeleton& skeleton,
                          Vec2 aimDir);
-void ActivateKatanaUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivateKatanaUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
 void ApplyKatanaRushVelocity(Actor& actor);
 void UpdateKatanaRush(World& world, int actorIndex);
 
-void ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
-void ActivateLightsaberUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivateLightsaberUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
 
 } // namespace skill
 

@@ -35,6 +35,176 @@ constexpr float kHealthBarHeight = 4.0f;
 constexpr float kOverheadBaseOffset = 12.0f; // 头顶基准位置（与既有蓄力条一致）
 constexpr float kOverheadStackGap = 12.0f;   // 血条显示时，把蓄力条再往上错开
 
+// --- D9 右下角技能 HUD 配色与尺寸（逻辑像素，绘制时乘以 uiScale） ---
+constexpr Color kSkillRimReady{78, 205, 255, 255};        // 可用：高亮冰蓝外环
+constexpr Color kSkillRimCooling{116, 130, 150, 255};    // 冷却/施放占用：灰蓝外环
+constexpr Color kSkillRimDisabled{94, 103, 116, 255};    // 武器无技能或死亡：灰外环
+constexpr Color kSkillPlate{30, 43, 62, 255};            // 徽章深色底盘
+constexpr Color kSkillPlateDisabled{52, 60, 71, 255};    // 不可用时的暗灰底盘
+constexpr Color kSkillIconReady{236, 248, 255, 255};     // 可用图标：近白冷色
+constexpr Color kSkillIconCooling{190, 206, 224, 255};   // 冷却中图标
+constexpr Color kSkillIconDisabled{130, 140, 154, 255};  // 不可用图标
+constexpr Color kSkillCooldownGray{108, 116, 128, 190};  // 叠在图标上的半透明灰色冷却扇形
+constexpr Color kSkillPillReady{78, 205, 255, 255};      // 可用按键标签底色
+constexpr Color kSkillPillMuted{82, 96, 114, 255};       // 冷却/不可用按键标签底色
+constexpr Color kSkillPillTextReady{15, 29, 45, 255};    // 可用按键文字
+constexpr Color kSkillPillTextMuted{226, 234, 244, 255}; // 冷却/不可用按键文字
+constexpr int kSkillCrescentSegments = 16;               // 新月图标弧线分段数
+constexpr float kSkillSmallRadius = 32.0f;               // 小技能圆形半径（逻辑像素）
+constexpr float kSkillUltimateRadius = 40.0f;            // 大招圆形半径（逻辑像素）
+constexpr float kSkillBadgeGap = 18.0f;                  // 两个圆形徽章之间的间距
+constexpr float kSkillScreenMargin = 24.0f;              // 距屏幕右/下边缘的留白
+constexpr float kSkillPillHeight = 21.0f;                // 按键标签高度
+constexpr float kSkillPillGap = 7.0f;                    // 圆形徽章与按键标签的间距
+
+// 以 arcCenter 为弧心绘制一枚向右、两端收尖的新月形图标（使用屏幕坐标）。
+void DrawCrescentMark(Vector2 arcCenter, float outerRadius, float innerRadius, float halfAngle,
+                      Color color) {
+    Vector2 strip[(kSkillCrescentSegments + 1) * 2];
+    for (int i = 0; i <= kSkillCrescentSegments; ++i) {
+        const float u = static_cast<float>(i) / static_cast<float>(kSkillCrescentSegments);
+        const float theta = -halfAngle + 2.0f * halfAngle * u;
+        const float taper = std::sin(kPi * u); // 两端收尖、中部最厚
+        const float rInner = outerRadius - (outerRadius - innerRadius) * taper;
+        const float cs = std::cos(theta);
+        const float sn = std::sin(theta);
+        // 屏幕坐标 Y 向下，按外弧在前/内弧在后的顺序组成逆时针三角带（匹配 raylib 背面剔除）。
+        strip[i * 2] = {arcCenter.x + cs * outerRadius, arcCenter.y + sn * outerRadius};
+        strip[i * 2 + 1] = {arcCenter.x + cs * rInner, arcCenter.y + sn * rInner};
+    }
+    DrawTriangleStrip(strip, (kSkillCrescentSegments + 1) * 2, color);
+}
+
+// 四角星点（小技能图标左侧的速度/能量点缀）。
+void DrawFourPointSpark(Vector2 center, float outerRadius, float innerRadius, Color color) {
+    Vector2 points[9];
+    points[0] = center;
+    for (int i = 0; i < 8; ++i) {
+        const float angle = -kPi * 0.5f - static_cast<float>(i) * (kPi * 0.25f);
+        const float r = ((i & 1) == 0) ? outerRadius : innerRadius;
+        points[i + 1] = {center.x + std::cos(angle) * r, center.y + std::sin(angle) * r};
+    }
+    DrawTriangleFan(points, 9, color);
+}
+
+// 小技能图标：单枚向右的新月斩击 + 星点（与三重新月大招统一为一套弧形语言）。
+void DrawSmallSkillIcon(Vector2 center, float radius, Color color) {
+    const Vector2 arcCenter{center.x - radius * 0.62f, center.y};
+    DrawCrescentMark(arcCenter, radius * 0.80f, radius * 0.50f, 1.0f, color);
+    DrawFourPointSpark({center.x - radius * 0.43f, center.y}, radius * 0.15f, radius * 0.05f,
+                       color);
+}
+
+// 大招图标：三道同心向右的新月冲击波。
+void DrawUltimateSkillIcon(Vector2 center, float radius, Color color) {
+    const Vector2 arcCenter{center.x - radius * 0.54f, center.y};
+    constexpr float kHalfAngle = 0.95f;
+    constexpr float kOuterRatios[3] = {0.86f, 0.62f, 0.38f}; // 外/中/内三道新月的半径比例
+    for (int i = 0; i < 3; ++i) {
+        const float outerRadius = radius * kOuterRatios[i];
+        const float innerRadius = outerRadius - radius * 0.13f;
+        DrawCrescentMark(arcCenter, outerRadius, innerRadius, kHalfAngle, color);
+    }
+}
+
+// 绘制一个圆形技能徽章：外环 + 深色圆盘 + 统一风格图标 + 灰色半透明扇形冷却面板。
+void DrawSkillBadge(Vector2 center, float radius, bool supported, bool alive, bool ready,
+                    float cooldownRatio, bool ultimate, float scale) {
+    const bool enabled = supported && alive;
+    const bool cooling = enabled && cooldownRatio > 0.001f;
+    const Color rimColor =
+        !enabled ? kSkillRimDisabled : (ready ? kSkillRimReady : kSkillRimCooling);
+    const Color plateColor = enabled ? kSkillPlate : kSkillPlateDisabled;
+    const Color iconColor =
+        !enabled ? kSkillIconDisabled : (ready ? kSkillIconReady : kSkillIconCooling);
+
+    // 可用时加一圈淡淡的冰蓝光晕，便于一眼分辨技能已就绪。
+    if (ready) {
+        DrawCircleV(center, radius + 3.5f * scale, Color{78, 205, 255, 48});
+    }
+    // 轻微投影与圆形边框/底盘。
+    DrawCircleV({center.x, center.y + 3.0f * scale}, radius + 1.0f * scale,
+                Color{18, 28, 44, 60});
+    DrawCircleV(center, radius, rimColor);
+    const float plateRadius = radius - 3.5f * scale;
+    DrawCircleV(center, plateRadius, plateColor);
+    // 左上角细高光弧，增加徽章层次。
+    DrawRing(center, plateRadius * 0.74f, plateRadius * 0.79f, 205.0f, 252.0f, 12,
+             Color{255, 255, 255, static_cast<unsigned char>(enabled ? 26 : 14)});
+
+    if (ultimate) {
+        DrawUltimateSkillIcon(center, radius, iconColor);
+    } else {
+        DrawSmallSkillIcon(center, radius, iconColor);
+    }
+
+    // 冷却扇形叠在图标之上：从正上方开始顺时针覆盖“剩余冷却比例”对应的扇区。
+    if (cooling) {
+        const float frac = Clamp(cooldownRatio, 0.0f, 1.0f);
+        if (frac >= 0.9995f) {
+            DrawCircleV(center, plateRadius, kSkillCooldownGray);
+        } else if (frac > 0.0005f) {
+            DrawCircleSector(center, plateRadius, -90.0f, -90.0f + 360.0f * frac, 56,
+                             kSkillCooldownGray);
+        }
+    }
+}
+
+// 绘制徽章下方的按键标签（E / Space）。
+void DrawSkillKeyPill(float centerX, float centerY, const char* label, bool ready, float scale) {
+    const int fontSize = std::max(10, static_cast<int>(std::lround(13.0f * scale)));
+    const int textW = MeasureText(label, fontSize);
+    const float height = kSkillPillHeight * scale;
+    const float width =
+        std::max(30.0f * scale, static_cast<float>(textW) + 18.0f * scale);
+    const Rectangle rec{centerX - width * 0.5f, centerY - height * 0.5f, width, height};
+    DrawRectangleRounded(rec, 0.5f, 12, ready ? kSkillPillReady : kSkillPillMuted);
+    const int tx = static_cast<int>(std::lround(centerX - static_cast<float>(textW) * 0.5f));
+    const int ty =
+        static_cast<int>(std::lround(centerY - static_cast<float>(fontSize) * 0.5f + 1.0f * scale));
+    DrawText(label, tx, ty, fontSize, ready ? kSkillPillTextReady : kSkillPillTextMuted);
+}
+
+// 右下角技能 UI：小技能（E）在左，大招（Space）在右，底边对齐。
+void DrawSkillHud(const HudInfo& hud, const Camera& cam, float scale) {
+    const float screenW = static_cast<float>(cam.screenW);
+    const float screenH = static_cast<float>(cam.screenH);
+    const float radiusSmall = kSkillSmallRadius * scale;
+    const float radiusUlt = kSkillUltimateRadius * scale;
+    const float gap = kSkillBadgeGap * scale;
+    const float margin = kSkillScreenMargin * scale;
+    const float pillHeight = kSkillPillHeight * scale;
+    const float pillGap = kSkillPillGap * scale;
+
+    const float ultCenterX = screenW - margin - radiusUlt;
+    const float smallCenterX = ultCenterX - radiusUlt - gap - radiusSmall;
+    const float circleBottom = screenH - margin - pillHeight - pillGap;
+    const Vector2 smallCenter{smallCenterX, circleBottom - radiusSmall};
+    const Vector2 ultCenter{ultCenterX, circleBottom - radiusUlt};
+
+    const float smallRatio =
+        (hud.smallCooldownTotal > 0)
+            ? Clamp(static_cast<float>(hud.smallCooldown) /
+                        static_cast<float>(hud.smallCooldownTotal),
+                    0.0f, 1.0f)
+            : 0.0f;
+    const float ultRatio =
+        (hud.ultimateCooldownTotal > 0)
+            ? Clamp(static_cast<float>(hud.ultimateCooldown) /
+                        static_cast<float>(hud.ultimateCooldownTotal),
+                    0.0f, 1.0f)
+            : 0.0f;
+
+    DrawSkillBadge(smallCenter, radiusSmall, hud.smallSkillSupported, hud.playerAlive,
+                   hud.smallSkillReady, smallRatio, false, scale);
+    DrawSkillBadge(ultCenter, radiusUlt, hud.ultimateSupported, hud.playerAlive,
+                   hud.ultimateReady, ultRatio, true, scale);
+
+    const float pillCenterY = screenH - margin - pillHeight * 0.5f;
+    DrawSkillKeyPill(smallCenterX, pillCenterY, "E", hud.smallSkillReady, scale);
+    DrawSkillKeyPill(ultCenterX, pillCenterY, "Space", hud.ultimateReady, scale);
+}
+
 } // namespace
 
 void DrawWorld(const World& world, float alpha, const Camera& cam) {
@@ -173,8 +343,8 @@ void DrawHud(const HudInfo& hud, const Camera& cam, float uiScale) {
         DrawText(line3, x, y + lineH * 2, fontSize, kTextSecondary);
     }
 
-    // Bottom-right tiny marker so screenshots keep context.
-    (void)cam;
+    // D9 右下角技能 UI（圆形技能图标 + 灰色半透明扇形冷却面板）。
+    DrawSkillHud(hud, cam, s);
 }
 
 } // namespace sf::front

@@ -22,6 +22,8 @@
     }
   ],
   "ultimate_dmg": 20,
+  "skill_cooldown_sec": 3.0,
+  "ultimate_cooldown_sec": 13.0,
   "pendulum": {
     "length": 48.0,
     "weight": 0.9,

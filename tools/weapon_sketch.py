@@ -59,6 +59,11 @@ ATTACK_KIND_LABELS = {
 }
 SHAPE_KIND_LABELS = {"line": "线段", "polyline": "折线", "polygon": "多边形"}
 
+# 每把武器独立的技能冷却（秒）；与武器 JSON 的 skill_cooldown_sec / ultimate_cooldown_sec 对应。
+DEFAULT_SKILL_COOLDOWN_SEC = 3.0
+DEFAULT_ULTIMATE_COOLDOWN_SEC = 15.0
+MAX_COOLDOWN_SEC = 3600.0
+
 # Palette shared by Tk canvas, SVG and PNG exports.
 COLOR_BG = "#fbfcfe"
 COLOR_GRID_MINOR = "#edf1f6"
@@ -106,6 +111,11 @@ def _damage(value: object, fallback: int = 0) -> int:
     return max(0, int(_finite(value, fallback) + 0.5))
 
 
+def _cooldown_sec(value: object, fallback: float) -> float:
+    """Clamp cooldown seconds to 0..MAX_COOLDOWN_SEC with millisecond precision."""
+    return round(_clamp(_finite(value, fallback), 0.0, MAX_COOLDOWN_SEC), 3)
+
+
 def _valid_color(value: object, fallback: str) -> str:
     if isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value.strip()):
         return value.strip().lower()
@@ -132,6 +142,8 @@ def default_doc() -> dict:
                 {"probability": 0.0, "dmg": 0},
             ],
             "ultimate_dmg": 0,
+            "skill_cooldown_sec": DEFAULT_SKILL_COOLDOWN_SEC,
+            "ultimate_cooldown_sec": DEFAULT_ULTIMATE_COOLDOWN_SEC,
         },
         "view": {"center": [20.0, 0.0], "zoom": 6.0},
         "grid": {
@@ -232,6 +244,12 @@ def normalize_doc(raw: object) -> dict:
                     )
                     doc["weapon"]["skills"][index]["dmg"] = _damage(skill.get("dmg"))
         doc["weapon"]["ultimate_dmg"] = _damage(weapon.get("ultimate_dmg"))
+        doc["weapon"]["skill_cooldown_sec"] = _cooldown_sec(
+            weapon.get("skill_cooldown_sec"), DEFAULT_SKILL_COOLDOWN_SEC
+        )
+        doc["weapon"]["ultimate_cooldown_sec"] = _cooldown_sec(
+            weapon.get("ultimate_cooldown_sec"), DEFAULT_ULTIMATE_COOLDOWN_SEC
+        )
 
     view = raw.get("view")
     if isinstance(view, dict):
@@ -409,6 +427,12 @@ def apply_weapon_json(doc: dict, weapon_data: dict, grip_style: str | None = Non
                 doc["weapon"]["skills"][index]["dmg"] = _damage(skill.get("dmg"))
     doc["weapon"]["ultimate_dmg"] = _damage(
         weapon_data.get("ultimate_dmg"), doc["weapon"]["ultimate_dmg"]
+    )
+    doc["weapon"]["skill_cooldown_sec"] = _cooldown_sec(
+        weapon_data.get("skill_cooldown_sec"), doc["weapon"]["skill_cooldown_sec"]
+    )
+    doc["weapon"]["ultimate_cooldown_sec"] = _cooldown_sec(
+        weapon_data.get("ultimate_cooldown_sec"), doc["weapon"]["ultimate_cooldown_sec"]
     )
     cls = str(weapon_data.get("class", "swing")).strip().lower()
     if cls not in WEAPON_CLASSES:
@@ -2023,6 +2047,22 @@ class WeaponSketchApp:
             lambda v: self.doc["weapon"].update(ultimate_dmg=_damage(v)),
             width=9,
         )
+        self._num_row(
+            weapon_frame, 10, "小技能冷却 (秒)",
+            lambda: self.doc["weapon"]["skill_cooldown_sec"],
+            lambda v: self.doc["weapon"].update(
+                skill_cooldown_sec=_cooldown_sec(v, DEFAULT_SKILL_COOLDOWN_SEC)
+            ),
+            width=9,
+        )
+        self._num_row(
+            weapon_frame, 11, "大招冷却 (秒)",
+            lambda: self.doc["weapon"]["ultimate_cooldown_sec"],
+            lambda v: self.doc["weapon"].update(
+                ultimate_cooldown_sec=_cooldown_sec(v, DEFAULT_ULTIMATE_COOLDOWN_SEC)
+            ),
+            width=9,
+        )
 
         # --- Grip ---
         grip_frame = ttk.LabelFrame(side, text="握持", padding=(8, 5))
@@ -3222,7 +3262,8 @@ class WeaponSketchApp:
             "Delete 删除所选图形；Ctrl+Z / Ctrl+Y 撤销 / 重做。\n"
             "视图：滚轮以鼠标为中心缩放，中键拖动或 Space+左键拖动平移，F 适应内容。\n"
             "开关：M 镜像预览，G 网格，S 吸附，H 标注。\n"
-            "文件：Ctrl+N 新建，Ctrl+O 打开，Ctrl+S 保存，Ctrl+Shift+S 另存为。\n\n"
+            "文件：Ctrl+N 新建，Ctrl+O 打开，Ctrl+S 保存，Ctrl+Shift+S 另存为。\n"
+            "武器面板：可编辑小技能/大招的概率、伤害与冷却（秒），也可从武器 JSON 导入数值基线。\n\n"
             "坐标：主握点固定为 (0,0)，+X 指向尖端，+Y 向上；"
             "镜像预览沿武器轴线上下翻转（Y -> -Y）。",
             parent=self.root,

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -9,6 +10,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "sim/types.h"
 #include "sim/weapon/weapons.h"
 
 namespace sf {
@@ -57,6 +59,23 @@ JsonW PendulumToJson(const WeaponTuning& t) {
     j["collisionRadius"] = t.collisionRadius;
     j["restitution"] = t.restitution;
     return j;
+}
+
+// 读取武器 JSON 中以秒为单位的冷却字段，换算为固定 tick；缺省时使用该武器类别的默认 tick。
+int ParseCooldownTicks(const JsonW& item, const char* key, int fallbackTicks) {
+    if (!item.contains(key)) {
+        return fallbackTicks;
+    }
+    const auto& value = item.at(key);
+    if (!value.is_number()) {
+        throw std::runtime_error(std::string("'") + key + "' must be a number");
+    }
+    const float seconds = value.get<float>();
+    if (!std::isfinite(seconds) || seconds < 0.0f || seconds > 3600.0f) {
+        throw std::runtime_error(std::string("'") + key + "' out of range (0..3600 seconds)");
+    }
+    return static_cast<int>(
+        std::lround(static_cast<double>(seconds) * static_cast<double>(TICK_RATE)));
 }
 
 WeaponClass ParseWeaponClass(const std::string& cls) {
@@ -146,6 +165,11 @@ std::optional<WeaponDef> ParseWeaponFile(const fs::path& filePath, const std::st
     if (def.weaponSkills.ultimateDamage < 0) {
         throw std::runtime_error("weapon ultimate damage must be non-negative: " + def.id);
     }
+    // D9 每把武器独立的技能冷却（秒 -> tick）：刀剑等各自在 JSON 中特例化配置。
+    def.weaponSkills.skillCooldownTicks = ParseCooldownTicks(
+        item, "skill_cooldown_sec", DEFAULT_WEAPON_SKILL_COOLDOWN_TICKS); // E 小技能冷却
+    def.weaponSkills.ultimateCooldownTicks = ParseCooldownTicks(
+        item, "ultimate_cooldown_sec", DEFAULT_WEAPON_ULTIMATE_COOLDOWN_TICKS); // Space 大招冷却
 
     if (def.windup < 0 || def.active <= 0 || def.recovery < 0) {
         throw std::runtime_error("invalid tick counts for weapon: " + def.id);

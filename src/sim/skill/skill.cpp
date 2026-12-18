@@ -456,9 +456,19 @@ void ResetActorSkillState(Actor& actor) {
         actor.rushContacts[i] = WeaponContact{};
     }
     actor.lightsaberThrown = 0;      // 恢复光剑在手状态
+    actor.skillCooldown = 0;         // 小技能开局即可用（不进入初始冷却）
+    actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 大招从开局起按该武器时长完整冷却
 }
 
 namespace skill {
+
+bool HasSmallSkill(WeaponKind kind) {
+    return kind == WeaponKind::Katana || kind == WeaponKind::Lightsaber;
+}
+
+bool HasUltimate(WeaponKind kind) {
+    return kind == WeaponKind::Katana || kind == WeaponKind::Lightsaber;
+}
 
 SkillEntity* SpawnSkillEntity(World& world) {
     for (int i = 0; i < MAX_SKILL_ENTITIES; ++i) {
@@ -528,10 +538,10 @@ void ApplySkillDamage(World& world, int attackerIndex, int targetIndex, int dama
     }
 }
 
-void SpawnCrescentUltimate(World& world, int actorIndex, Vec2 origin, Vec2 baseDir, int damage,
+bool SpawnCrescentUltimate(World& world, int actorIndex, Vec2 origin, Vec2 baseDir, int damage,
                            uint8_t weaponKind) {
     if (!IsValidActorIndex(actorIndex) || damage <= 0) {
-        return;
+        return false;
     }
     const Actor& actor = world.actors[actorIndex];
     Vec2 handDir = baseDir;
@@ -540,6 +550,7 @@ void SpawnCrescentUltimate(World& world, int actorIndex, Vec2 origin, Vec2 baseD
     }
     handDir = Normalize(handDir);
     const Vec2 handPos = origin;
+    int spawned = 0; // 本次大招实际生成的冲击波数量
 
     for (int step = -1; step <= 1; ++step) {
         const float angleOffset = static_cast<float>(step) * kUltimateWaveAngleStep; // 三道波按步长对称展开
@@ -576,7 +587,9 @@ void SpawnCrescentUltimate(World& world, int actorIndex, Vec2 origin, Vec2 baseD
         entity->maxDistance = 0.0f; // 无限射程：不按飞行距离过期
         entity->returnSpeed = 0.0f;
         entity->catchRadius = 0.0f;
+        ++spawned;
     }
+    return spawned > 0;
 }
 
 } // namespace skill
@@ -596,6 +609,14 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
         Actor& actor = world.actors[i];
         if (actor.active == 0 || actor.dead != 0) {
             continue;
+        }
+
+        // 技能冷却按固定 tick 递减（hitstop 期间 sim 冻结、此处不执行，冷却同步暂停）。
+        if (actor.skillCooldown > 0) {
+            --actor.skillCooldown;
+        }
+        if (actor.ultimateCooldown > 0) {
+            --actor.ultimateCooldown;
         }
 
         const bool eHeld = Held(cmds[i].buttons, BTN_DASH);  // E = 武器小技能
@@ -620,7 +641,8 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
         SolveStickSkeleton(world.tune, actor.pose, skel);
 
         if (ePressed) {
-            if (actor.weaponKind == WeaponKind::Katana) {
+            // 只有冷却归零才允许施放；成功施放后进入完整小技能冷却。
+            if (actor.weaponKind == WeaponKind::Katana && actor.skillCooldown == 0) {
                 const bool left = Held(cmds[i].buttons, BTN_LEFT);
                 const bool right = Held(cmds[i].buttons, BTN_RIGHT);
                 const bool up = Held(cmds[i].buttons, BTN_UP);
@@ -633,18 +655,29 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 } else {
                     aimDir = {static_cast<float>(actor.facing >= 0 ? 1 : -1), 0.0f};
                 }
-                skill::ActivateKatanaSmall(world, i, skel, aimDir);
-            } else if (actor.weaponKind == WeaponKind::Lightsaber) {
-                skill::ActivateLightsaberSmall(world, i, skel);
+                if (skill::ActivateKatanaSmall(world, i, skel, aimDir)) {
+                    actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 打刀专属小技能冷却
+                }
+            } else if (actor.weaponKind == WeaponKind::Lightsaber && actor.skillCooldown == 0) {
+                if (skill::ActivateLightsaberSmall(world, i, skel)) {
+                    actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 光剑专属小技能冷却
+                }
             }
             // 其他武器尚未实现技能：E 仍走 controller 中旧的冲刺占位。
         }
 
         if (ultPressed) {
-            if (actor.weaponKind == WeaponKind::Katana) {
-                skill::ActivateKatanaUltimate(world, i, skel);
-            } else if (actor.weaponKind == WeaponKind::Lightsaber) {
-                skill::ActivateLightsaberUltimate(world, i, skel);
+            // 大招冷却从开局开始计时；归零后成功施放才重新进入完整冷却。
+            if (actor.ultimateCooldown == 0) {
+                if (actor.weaponKind == WeaponKind::Katana) {
+                    if (skill::ActivateKatanaUltimate(world, i, skel)) {
+                        actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 打刀专属大招冷却
+                    }
+                } else if (actor.weaponKind == WeaponKind::Lightsaber) {
+                    if (skill::ActivateLightsaberUltimate(world, i, skel)) {
+                        actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 光剑专属大招冷却
+                    }
+                }
             }
         }
     }

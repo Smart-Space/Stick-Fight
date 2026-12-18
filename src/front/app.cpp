@@ -236,18 +236,22 @@ int RunApp() {
         const WeaponTuning& wt = def.pendulum;
         for (Actor& actor : world.actors) {
             if (actor.active != 0) {
-                if (actor.weaponKind != def.kind) {
+                const bool weaponChanged = (actor.weaponKind != def.kind);
+                if (weaponChanged) {
                     actor.weaponContactMask = 0;
                     actor.weaponHitMask = 0;
                     for (int i = 0; i < MAX_ACTORS; ++i) {
                         actor.weaponContacts[i] = WeaponContact{};
                     }
-                    ResetActorSkillState(actor);
                 }
                 actor.weaponKind = def.kind;
                 actor.weaponTuning = wt;
                 actor.weaponDmg = def.dmg;
                 actor.weaponSkills = def.weaponSkills;
+                if (weaponChanged) {
+                    // 先复制新武器的技能冷却配置，再重置技能运行状态与开局冷却。
+                    ResetActorSkillState(actor);
+                }
             }
         }
     };
@@ -382,6 +386,26 @@ int RunApp() {
         front::HudInfo hud{};
         hud.fps = GetFPS();
         hud.tick = world.tick;
+        {
+            // D9 技能 HUD 只读取玩家角色（Actor 0）的技能状态，不反向影响模拟。
+            const Actor& player = world.actors[0];
+            const bool playerAlive = (player.active != 0 && player.dead == 0);
+            const bool smallSupported = skill::HasSmallSkill(player.weaponKind);
+            const bool ultSupported = skill::HasUltimate(player.weaponKind);
+            const bool smallBusy =
+                (player.weaponKind == WeaponKind::Katana && player.katanaRushTicks > 0) ||
+                (player.weaponKind == WeaponKind::Lightsaber && player.lightsaberThrown != 0);
+            hud.playerAlive = playerAlive;
+            hud.smallSkillSupported = smallSupported;
+            hud.ultimateSupported = ultSupported;
+            hud.smallSkillReady = playerAlive && smallSupported &&
+                                  player.skillCooldown == 0 && !smallBusy;
+            hud.ultimateReady = playerAlive && ultSupported && player.ultimateCooldown == 0;
+            hud.smallCooldown = std::max(0, player.skillCooldown);
+            hud.smallCooldownTotal = std::max(1, player.weaponSkills.skillCooldownTicks);
+            hud.ultimateCooldown = std::max(0, player.ultimateCooldown);
+            hud.ultimateCooldownTotal = std::max(1, player.weaponSkills.ultimateCooldownTicks);
+        }
 
         uiState.fps = hud.fps;
         uiState.tick = hud.tick;

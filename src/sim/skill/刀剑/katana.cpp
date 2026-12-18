@@ -34,18 +34,18 @@ int ResolveKatanaUltDamage(const Actor& actor) {
 
 namespace skill {
 
-void ActivateKatanaSmall(World& world, int actorIndex, const StickSkeleton& skeleton,
+bool ActivateKatanaSmall(World& world, int actorIndex, const StickSkeleton& skeleton,
                          Vec2 aimDir) {
     (void)skeleton; // 打刀高速冲击沿人物指向方向，不依赖手臂当前摆动角度
     if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
-        return;
+        return false;
     }
     Actor& actor = world.actors[actorIndex];
     if (actor.active == 0 || actor.dead != 0) {
-        return;
+        return false;
     }
     if (actor.katanaRushTicks > 0) {
-        return; // 冲击进行中不叠加（当前不做冷却，只防止同一段冲击被无限刷新）
+        return false; // 冲击进行中不叠加（冷却之外再防同一段冲击被刷新）
     }
 
     if (LengthSq(aimDir) < 1e-6f) {
@@ -66,6 +66,7 @@ void ActivateKatanaSmall(World& world, int actorIndex, const StickSkeleton& skel
         actor.facing = -1;
     }
     ApplyKatanaRushVelocity(actor);
+    return true;
 }
 
 void ApplyKatanaRushVelocity(Actor& actor) {
@@ -153,20 +154,20 @@ void UpdateKatanaRush(World& world, int actorIndex) {
     }
 }
 
-void ActivateKatanaUltimate(World& world, int actorIndex, const StickSkeleton& skeleton) {
+bool ActivateKatanaUltimate(World& world, int actorIndex, const StickSkeleton& skeleton) {
     if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
-        return;
+        return false;
     }
     const Actor& actor = world.actors[actorIndex];
     if (actor.active == 0 || actor.dead != 0) {
-        return;
+        return false;
     }
     const int damage = ResolveKatanaUltDamage(actor);
     Vec2 handPos{};
     Vec2 handDir{};
     SolveWeaponHandAim(actor, skeleton, handPos, handDir); // 打刀大招：以持武器手为起点与基准方向
-    SpawnCrescentUltimate(world, actorIndex, handPos, handDir, damage,
-                          static_cast<uint8_t>(WeaponKind::Katana));
+    return SpawnCrescentUltimate(world, actorIndex, handPos, handDir, damage,
+                                 static_cast<uint8_t>(WeaponKind::Katana));
 }
 
 } // namespace skill

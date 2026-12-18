@@ -31,6 +31,7 @@ void WorldInit(World& world, uint32_t seed, const Tuning& tune, const char* asci
         a.facing = 1;
         InitStickPose(world, a);
         InitWeaponPose(world, a);
+        ResetActorSkillState(a); // 技能冷却初始状态：小技能可用，大招从开局开始冷却
     }
 }
 

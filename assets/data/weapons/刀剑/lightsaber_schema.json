@@ -16,7 +16,9 @@
         "dmg": 7
       }
     ],
-    "ultimate_dmg": 20
+    "ultimate_dmg": 20,
+    "skill_cooldown_sec": 3.0,
+    "ultimate_cooldown_sec": 13.0
   },
   "view": {
     "center": [

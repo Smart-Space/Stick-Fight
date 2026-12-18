@@ -88,16 +88,16 @@ int ResolveUltDamage(const Actor& actor) {
 
 namespace skill {
 
-void ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& skeleton) {
+bool ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& skeleton) {
     if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
-        return;
+        return false;
     }
     Actor& actor = world.actors[actorIndex];
     if (actor.active == 0 || actor.dead != 0) {
-        return;
+        return false;
     }
     if (actor.lightsaberThrown != 0) {
-        return; // 光剑离手飞行期间不重复触发，等飞回手中后再按 E
+        return false; // 光剑离手飞行期间不重复触发，等飞回手中后再按 E
     }
 
     // 施放方向取持武器手的小臂指向（elbow -> hand），不是光剑的二级摆方向。
@@ -117,7 +117,7 @@ void ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& 
         (void)swordDir;
         SkillEntity* entity = SpawnSkillEntity(world);
         if (entity == nullptr) {
-            return;
+            return false;
         }
         entity->kind = SKILL_ENTITY_LIGHTSABER_ORB;
         entity->ownerIndex = static_cast<uint8_t>(actorIndex);
@@ -145,14 +145,14 @@ void ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& 
         entity->maxDistance = kLightsaberOrbMaxDistance;
         entity->returnSpeed = 0.0f;
         entity->catchRadius = 0.0f;
-        return;
+        return true;
     }
 
     // 60% 分支：把光剑本身沿手方向掷出去，飞出一段距离后再飞回手里。
     // 初始旋转取出手时的光剑角度/角速度，不强制旋转；途中碰撞会改变速度和角速度。
     SkillEntity* entity = SpawnSkillEntity(world);
     if (entity == nullptr) {
-        return;
+        return false;
     }
     const Vec2 initialDir = handDir;
     const float throwLength = std::max(kLightsaberWeaponLengthMin, actor.weaponTuning.length);
@@ -193,15 +193,16 @@ void ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& 
     entity->returnSpeed = kLightsaberThrowReturnSpeed;
     entity->catchRadius = kLightsaberThrowCatchRadius;
     actor.lightsaberThrown = 1; // 离手期间隐藏手持武器并禁用普通刃部接触
+    return true;
 }
 
-void ActivateLightsaberUltimate(World& world, int actorIndex, const StickSkeleton& skeleton) {
+bool ActivateLightsaberUltimate(World& world, int actorIndex, const StickSkeleton& skeleton) {
     if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
-        return;
+        return false;
     }
     const Actor& actor = world.actors[actorIndex];
     if (actor.active == 0 || actor.dead != 0) {
-        return;
+        return false;
     }
     const int damage = ResolveUltDamage(actor);
 
@@ -229,8 +230,8 @@ void ActivateLightsaberUltimate(World& world, int actorIndex, const StickSkeleto
         baseDir = (LengthSq(swordDir) > 1e-6f) ? swordDir : handDir; // 基准方向：光剑指向
     }
 
-    SpawnCrescentUltimate(world, actorIndex, origin, baseDir, damage,
-                          static_cast<uint8_t>(WeaponKind::Lightsaber));
+    return SpawnCrescentUltimate(world, actorIndex, origin, baseDir, damage,
+                                 static_cast<uint8_t>(WeaponKind::Lightsaber));
 }
 
 } // namespace skill
