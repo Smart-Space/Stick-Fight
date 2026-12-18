@@ -40,7 +40,11 @@ void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
         for (Actor& a : world.actors) {
             if (a.active != 0) {
                 a.prevPos = a.pos;
-                HoldStickPose(a);
+                if (a.dead != 0) {
+                    HoldRagdollPose(a);
+                } else {
+                    HoldStickPose(a);
+                }
                 HoldWeaponPose(a);
             }
         }
@@ -50,11 +54,19 @@ void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
 
     for (int i = 0; i < MAX_ACTORS; ++i) {
         Actor& a = world.actors[i];
-        if (a.active == 0) {
+        if (a.active == 0 || a.dead != 0) {
             continue;
         }
         a.prevPos = a.pos;
         StepController(world, i, cmds[i]);
+    }
+
+    // D7：死亡布娃娃先积分并约束到地形，再参与角色/武器碰撞。
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        Actor& a = world.actors[i];
+        if (a.active != 0 && a.dead != 0) {
+            StepRagdoll(world, i);
+        }
     }
 
     ResolveActorCollisions(world);
@@ -67,6 +79,13 @@ void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
 
     for (int i = 0; i < MAX_ACTORS; ++i) {
         StepStickPose(world, i);
+    }
+    // 武器/角色碰撞后再次让布娃娃收敛到地形约束内。
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        Actor& a = world.actors[i];
+        if (a.active != 0 && a.dead != 0) {
+            ResolveRagdollTiles(world, a);
+        }
     }
     StepCombat(world);
     ++world.tick;

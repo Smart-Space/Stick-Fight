@@ -685,7 +685,7 @@ void StepStickPose(World& world, int actorIndex) {
         return;
     }
     Actor& actor = world.actors[actorIndex];
-    if (actor.active == 0) {
+    if (actor.active == 0 || actor.dead != 0) {
         return;
     }
 

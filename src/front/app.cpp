@@ -322,10 +322,11 @@ int RunApp() {
         if (IsKeyPressed(KEY_F1)) {
             uiState.showDebug = !uiState.showDebug;
         }
-#endif
+        // R 只属于 Debug 构建的调参/重开快捷操作，Release 不响应。
         if (IsKeyPressed(KEY_R)) {
             actions.reset = true;
         }
+#endif
 
         const InputCmd liveCmd = front::SampleInput();
         applyPreviewWeapon();

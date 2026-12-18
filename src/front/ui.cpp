@@ -214,7 +214,10 @@ void DrawUi(World& world, Tuning& liveTune, WeaponDB& weapons, const AbilityDB& 
         ImGui::Text("torso lean %.2f rad  vel %.2f", a.pose.torsoLean, a.pose.torsoLeanVel);
         ImGui::Text("body angle %.2f rad  vel %.2f  tipping %d dir %d", a.pose.bodyAngle, a.pose.bodyAngVel,
                     static_cast<int>(a.pose.bodyTipping), static_cast<int>(a.pose.bodyTipDir));
-        ImGui::Text("hp %d/%d  weaponDmg %d", a.hp, a.maxHp, a.weaponDmg);
+        ImGui::Text("hp %d/%d  dead %d  lastHurt %d  deathTick %d  weaponDmg %d", a.hp, a.maxHp,
+                    static_cast<int>(a.dead), a.lastHurtTick, a.deathTick, a.weaponDmg);
+        ImGui::Text("ragdoll active %d  grounded %d  constraints %d", static_cast<int>(a.ragdoll.active),
+                    static_cast<int>(a.ragdoll.grounded), a.ragdoll.constraintCount);
         ImGui::Text("weapon contact 0x%02X  hitMask 0x%02X  freezeTicks %d",
                     static_cast<unsigned>(a.weaponContactMask), static_cast<unsigned>(a.weaponHitMask),
                     world.freezeTicks);

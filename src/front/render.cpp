@@ -26,6 +26,14 @@ constexpr Color kPlatformTile{92, 201, 176, 255};
 constexpr Color kTextPrimary{36, 48, 68, 255};
 constexpr Color kTextSecondary{90, 106, 132, 255};
 
+// D7 血条：红色为底，绿色为当前血量线条；满血时绿色完全覆盖红色。
+constexpr Color kHealthRed{222, 72, 82, 255};
+constexpr Color kHealthGreen{64, 190, 108, 255};
+constexpr float kHealthBarWidth = 42.0f; // 世界单位
+constexpr float kHealthBarHeight = 4.0f;
+constexpr float kOverheadBaseOffset = 12.0f; // 头顶基准位置（与既有蓄力条一致）
+constexpr float kOverheadStackGap = 12.0f;   // 血条显示时，把蓄力条再往上错开
+
 } // namespace
 
 void DrawWorld(const World& world, float alpha, const Camera& cam) {
@@ -62,15 +70,61 @@ void DrawWorld(const World& world, float alpha, const Camera& cam) {
             continue;
         }
 
-        const sf::Vec2 p = sf::Lerp(actor.prevPos, actor.pos, a);
-
-        // Stickman body (IK legs, hip spring pose, reserved colors/headgear).
+        // Stickman body (IK legs / ragdoll after death).
         DrawStickman(world, actor, i, a, cam);
+    }
 
-        // 蓄力时在头顶显示白色进度条。
-        if (actor.jumpCharge > 0) {
+    // 头顶状态条在人物之后绘制：血条只在最近 1 秒内受过伤时显示；
+    // 与起跳蓄力条上下错开（血条贴近头顶，蓄力条在血条上方）。
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        const sf::Actor& actor = world.actors[i];
+        if (actor.active == 0) {
+            continue;
+        }
+
+        const sf::Vec2 p = sf::Lerp(actor.prevPos, actor.pos, a);
+        const bool showHealth = actor.lastHurtTick >= 0 &&
+                                (world.tick - actor.lastHurtTick) <= HP_BAR_VISIBLE_TICKS;
+
+        if (showHealth) {
+            sf::Vec2 healthCenterWorld{};
+            if (actor.dead != 0) {
+                sf::StickSkeleton skel{};
+                sf::SolveRagdollSkeleton(actor.ragdoll, a, skel);
+                const float top = std::max({skel.head.y + world.tune.headRadius, skel.neck.y,
+                                            skel.hip.y, skel.elbowL.y, skel.handL.y, skel.elbowR.y,
+                                            skel.handR.y, skel.kneeL.y, skel.footL.y, skel.kneeR.y,
+                                            skel.footR.y}) +
+                                  8.0f;
+                healthCenterWorld = {(skel.head.x + skel.hip.x) * 0.5f, top};
+            } else {
+                healthCenterWorld = {p.x, p.y + ACTOR_HALF_H + kOverheadBaseOffset};
+            }
+
+            const Vector2 center = cam.ToScreen(healthCenterWorld);
+            const float barW = kHealthBarWidth * cam.zoom;
+            const float barH = kHealthBarHeight * cam.zoom;
+            const Rectangle background = {center.x - barW * 0.5f, center.y - barH * 0.5f, barW,
+                                          barH};
+            DrawRectangleRec(background, kHealthRed);
+
+            const float ratio = (actor.maxHp > 0)
+                                    ? sf::Clamp(static_cast<float>(actor.hp) /
+                                                    static_cast<float>(actor.maxHp),
+                                                0.0f, 1.0f)
+                                    : 0.0f;
+            if (ratio > 0.0f) {
+                const float fillW = (ratio >= 1.0f) ? barW : barW * ratio;
+                DrawRectangleRec({background.x, background.y, fillW, barH}, kHealthGreen);
+            }
+        }
+
+        // 蓄力时在头顶显示白色进度条；血条显示时抬高一层避免重叠。
+        if (actor.dead == 0 && actor.jumpCharge > 0) {
             const float ratio = static_cast<float>(actor.jumpCharge) / static_cast<float>(JUMP_CHARGE_TICKS);
-            const Vector2 barCenter = cam.ToScreen({p.x, p.y + ACTOR_HALF_H + 12.0f});
+            const float chargeOffset =
+                kOverheadBaseOffset + (showHealth ? kOverheadStackGap : 0.0f);
+            const Vector2 barCenter = cam.ToScreen({p.x, p.y + ACTOR_HALF_H + chargeOffset});
             const float barW = 48.0f * cam.zoom;
             const float barH = 6.0f * cam.zoom;
             const Rectangle track = {barCenter.x - barW * 0.5f, barCenter.y - barH * 0.5f, barW, barH};
@@ -99,7 +153,7 @@ void DrawHud(const HudInfo& hud, const Camera& cam, float uiScale) {
 #if defined(SF_DEBUG_UI) && SF_DEBUG_UI
     std::snprintf(line3, sizeof(line3), "R reset  F1 show/hide ImGui debug panel");
 #else
-    std::snprintf(line3, sizeof(line3), "R reset");
+    line3[0] = '\0';
 #endif
 
     const int fontSize = std::max(1, static_cast<int>(std::lround(18.0f * s)));
@@ -111,7 +165,9 @@ void DrawHud(const HudInfo& hud, const Camera& cam, float uiScale) {
     // 无边框/无底框的 HUD 文字，在明亮背景上使用深色。
     DrawText(line1, x, y, fontSize, kTextPrimary);
     DrawText(line2, x, y + lineH, fontSize, kTextSecondary);
-    DrawText(line3, x, y + lineH * 2, fontSize, kTextSecondary);
+    if (line3[0] != '\0') {
+        DrawText(line3, x, y + lineH * 2, fontSize, kTextSecondary);
+    }
 
     // Bottom-right tiny marker so screenshots keep context.
     (void)cam;

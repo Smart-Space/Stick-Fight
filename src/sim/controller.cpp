@@ -78,7 +78,7 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
     }
 
     Actor& a = world.actors[actorIndex];
-    if (a.active == 0) {
+    if (a.active == 0 || a.dead != 0) {
         return;
     }
 

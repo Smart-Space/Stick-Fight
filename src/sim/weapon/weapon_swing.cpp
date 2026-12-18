@@ -42,6 +42,10 @@ void WeaponSampleRange(const WeaponStrikeProfile& strike, float& outStart, float
 
 // 用当前角色根位移修正姿势后求骨架，使武器握点紧跟当前帧位置（即使 StepStickPose 尚未运行）。
 void SolveActorSkeletonForWeapon(const World& world, const Actor& actor, StickSkeleton& out) {
+    if (actor.dead != 0) {
+        SolveRagdollSkeleton(actor.ragdoll, 1.0f, out);
+        return;
+    }
     StickPose local = actor.pose;
     const Vec2 offset = actor.pos - actor.prevPos;
     local.hip += offset;
@@ -57,6 +61,19 @@ int WeaponHandIndex(const Actor& actor) {
 // 武器追随的目标角度：默认跟随持握手的绝对角度；双手武器指向时对齐到双手中线方向。
 float WeaponTargetAngle(const Actor& actor) {
     const StickPose& p = actor.pose;
+    if (actor.dead != 0) {
+        // 死亡后武器跟随布娃娃小臂方向自然垂落，不再由瞄准/身体姿态驱动。
+        const int hand = WeaponHandIndex(actor);
+        const RagdollNode& elbow =
+            actor.ragdoll.nodes[(hand == 0) ? RAGDOLL_ELBOW_L : RAGDOLL_ELBOW_R];
+        const RagdollNode& handNode =
+            actor.ragdoll.nodes[(hand == 0) ? RAGDOLL_HAND_L : RAGDOLL_HAND_R];
+        const Vec2 d = handNode.pos - elbow.pos;
+        if (LengthSq(d) > 1e-6f) {
+            return std::atan2(d.y, d.x);
+        }
+        return 0.0f;
+    }
     if (actor.weaponGrip == WEAPON_GRIP_TWO_HAND && p.armHold > 0.0f) {
         // 双手武器对齐双手中线；叠加持手颤抖，让武器本体也跟着抖。
         return WrapAngle(p.armAimAngle + p.armHold * p.aimTremor);
@@ -167,12 +184,20 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
 
             // 位置修正：对方根节点平移 + 武器绕握点旋转，按逆质量分配。
             const float actorShare = invOther / totalInv;
-            other.pos += bestNormal * (bestDepth * actorShare);
+            if (other.dead != 0) {
+                RagdollTranslate(other, bestNormal * (bestDepth * actorShare));
+            } else {
+                other.pos += bestNormal * (bestDepth * actorShare);
+            }
             const float deltaAngle = -(bestDepth / totalInv) * (j / inertiaA);
             wp.angle = WrapAngle(wp.angle + deltaAngle);
 
             // 速度冲量：力道放大击飞冲量；对方获得 +n 冲量，武器获得绕握点的反作用力矩。
-            const Vec2 comOther = other.vel + other.pose.hipVel * torsoMassRatio;
+            const Vec2 comOther =
+                (other.dead != 0)
+                    ? RagdollBodyPointVelocity(other, bestBodyNode.part, bestBodyNode.limb,
+                                               bestBodyNode.side, bestBodyNode.along, bestContact)
+                    : (other.vel + other.pose.hipVel * torsoMassRatio);
             const Vec2 perpR = {-r.y, r.x};
             const Vec2 weaponPointVel = wp.gripVel + perpR * wp.angularVel;
             const float relVel = Dot(comOther - weaponPointVel, bestNormal);
@@ -391,7 +416,7 @@ void StepWeapon(World& world, int actorIndex) {
     const WeaponPhysicsProfile physics = ResolveWeaponPhysics(actor.weaponKind, wt);
     const float inertia = physics.inertia;
 
-    const float hold = Clamp(sp.armHold, 0.0f, 1.0f);
+    const float hold = (actor.dead != 0) ? 0.0f : Clamp(sp.armHold, 0.0f, 1.0f);
     const float aimMul = std::max(0.0f, wt.aimFollowMul);
     const float tight = 1.0f + (aimMul - 1.0f) * hold;
     const float stiffness = std::max(0.0f, wt.followStiffness) * tight;

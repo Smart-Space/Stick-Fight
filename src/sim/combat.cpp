@@ -15,7 +15,7 @@ namespace sf {
 void StepCombat(World& world) {
     for (int attackerIndex = 0; attackerIndex < MAX_ACTORS; ++attackerIndex) {
         Actor& attacker = world.actors[attackerIndex];
-        if (attacker.active == 0) {
+        if (attacker.active == 0 || attacker.dead != 0) {
             continue;
         }
 
@@ -40,13 +40,15 @@ void StepCombat(World& world) {
                 continue;
             }
             Actor& target = world.actors[targetIndex];
-            if (targetIndex == attackerIndex || target.active == 0) {
+            if (targetIndex == attackerIndex || target.active == 0 || target.dead != 0) {
+                attacker.weaponHitMask = static_cast<uint8_t>(attacker.weaponHitMask | bit);
                 continue;
             }
 
             // 标记本次接触已命中：只要刃部持续贴着目标就不会每 tick 重复扣血。
             attacker.weaponHitMask = static_cast<uint8_t>(attacker.weaponHitMask | bit);
             target.hp = std::max(0, target.hp - damage);
+            target.lastHurtTick = world.tick;
 
             if (strike.hitstopTicks > 0) {
                 world.freezeTicks = std::max(world.freezeTicks, strike.hitstopTicks);
@@ -71,6 +73,15 @@ void StepCombat(World& world) {
             }
             event.valid = 1;
             world.hitEventHead = (world.hitEventHead + 1u) % static_cast<uint32_t>(MAX_HIT_EVENTS);
+
+            // 血量归零：一局内不再复活，切入死亡布娃娃（继承当前姿态/速度）。
+            if (target.hp <= 0 && target.dead == 0) {
+                Vec2 fallDir = event.normal;
+                if (LengthSq(fallDir) < 1e-6f) {
+                    fallDir = {static_cast<float>(attacker.facing), 0.0f};
+                }
+                InitRagdoll(world, targetIndex, fallDir);
+            }
         }
     }
 }

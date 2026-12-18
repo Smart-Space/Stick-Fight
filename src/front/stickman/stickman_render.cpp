@@ -15,6 +15,15 @@ namespace {
 constexpr float kBodyThickness = 4.2f;
 constexpr float kArmThickness = 3.4f;
 
+Color LerpColor(Color from, Color to, float t) {
+    const float k = Clamp(t, 0.0f, 1.0f);
+    auto Mix = [k](unsigned char a, unsigned char b) -> unsigned char {
+        const float v = static_cast<float>(a) + (static_cast<float>(b) - static_cast<float>(a)) * k;
+        return static_cast<unsigned char>(v < 0.0f ? 0.0f : (v > 255.0f ? 255.0f : v + 0.5f));
+    };
+    return {Mix(from.r, to.r), Mix(from.g, to.g), Mix(from.b, to.b), Mix(from.a, to.a)};
+}
+
 // Rounded-cap segment: the end caps blend into the line (no visible joint dots).
 void DrawBone(const Camera& cam, Vec2 a, Vec2 b, float thickness, Color color) {
     const Vector2 sa = cam.ToScreen(a);
@@ -76,52 +85,83 @@ void DrawStickman(const World& world, const Actor& actor, int actorIndex, float 
         return;
     }
 
-    const StickmanLook look = DefaultStickmanLook(actorIndex);
+    StickmanLook look = DefaultStickmanLook(actorIndex);
     const Tuning& t = world.tune;
     const StickPose& pose = actor.pose;
 
     // Render interpolation between the previous and current simulation tick.
     const float a = Clamp(alpha, 0.0f, 1.0f);
-    const Vec2 hip = Lerp(pose.prevHip, pose.hip, a);
-    const Vec2 footL = Lerp(pose.prevFootL, pose.footL, a);
-    const Vec2 footR = Lerp(pose.prevFootR, pose.footR, a);
-    const float lean = pose.prevTorsoLean + (pose.torsoLean - pose.prevTorsoLean) * a;
-    const float bodyAngle = pose.prevBodyAngle + WrapAngle(pose.bodyAngle - pose.prevBodyAngle) * a;
     const float facing = (actor.facing >= 0) ? 1.0f : -1.0f;
 
-    StickPose view = pose;
-    view.hip = hip;
-    view.footL = footL;
-    view.footR = footR;
-    view.torsoLean = lean;
-    view.bodyAngle = bodyAngle;
-    for (int s = 0; s < 2; ++s) {
-        view.armUpperAngle[s] = WrapAngle(
-            pose.prevArmUpperAngle[s] + WrapAngle(pose.armUpperAngle[s] - pose.prevArmUpperAngle[s]) * a);
-        view.armForeAngle[s] = WrapAngle(
-            pose.prevArmForeAngle[s] + WrapAngle(pose.armForeAngle[s] - pose.prevArmForeAngle[s]) * a);
+    // D7 死亡：人物在约 0.2 秒内快速渐变为白，骨架改由布娃娃插值驱动。
+    float deathFade = 0.0f;
+    if (actor.dead != 0) {
+        const float sinceDeath =
+            static_cast<float>(world.tick - actor.deathTick - 1) + a;
+        const float fadeT = Clamp(sinceDeath / static_cast<float>(DEATH_FADE_TICKS), 0.0f, 1.0f);
+        const float ease = 1.0f - (1.0f - fadeT) * (1.0f - fadeT);
+        constexpr Color kDeadWhite{255, 255, 255, 255};
+        look.body = LerpColor(look.body, kDeadWhite, ease);
+        look.accent = LerpColor(look.accent, kDeadWhite, ease);
+        deathFade = ease;
     }
+
     StickSkeleton skel{};
-    SolveStickSkeleton(t, view, skel);
+    if (actor.dead != 0) {
+        SolveRagdollSkeleton(actor.ragdoll, a, skel);
+    } else {
+        const Vec2 hip = Lerp(pose.prevHip, pose.hip, a);
+        const Vec2 footL = Lerp(pose.prevFootL, pose.footL, a);
+        const Vec2 footR = Lerp(pose.prevFootR, pose.footR, a);
+        const float lean = pose.prevTorsoLean + (pose.torsoLean - pose.prevTorsoLean) * a;
+        const float bodyAngle = pose.prevBodyAngle + WrapAngle(pose.bodyAngle - pose.prevBodyAngle) * a;
+
+        StickPose view = pose;
+        view.hip = hip;
+        view.footL = footL;
+        view.footR = footR;
+        view.torsoLean = lean;
+        view.bodyAngle = bodyAngle;
+        for (int s = 0; s < 2; ++s) {
+            view.armUpperAngle[s] = WrapAngle(
+                pose.prevArmUpperAngle[s] + WrapAngle(pose.armUpperAngle[s] - pose.prevArmUpperAngle[s]) * a);
+            view.armForeAngle[s] = WrapAngle(
+                pose.prevArmForeAngle[s] + WrapAngle(pose.armForeAngle[s] - pose.prevArmForeAngle[s]) * a);
+        }
+        SolveStickSkeleton(t, view, skel);
+    }
 
     const float bodyW = std::max(2.0f, kBodyThickness * cam.zoom);
     const float armW = std::max(1.6f, kArmThickness * cam.zoom);
     const float headScreenR = std::max(2.0f, t.headRadius * cam.zoom);
 
-    // Legs: outward thighs + vertical-ish shins from symmetric IK.
-    DrawBone(cam, skel.hip, skel.kneeL, bodyW, look.body);
-    DrawBone(cam, skel.kneeL, skel.footL, bodyW, look.body);
-    DrawBone(cam, skel.hip, skel.kneeR, bodyW, look.body);
-    DrawBone(cam, skel.kneeR, skel.footR, bodyW, look.body);
+    auto DrawBodyBones = [&](float bodyThickness, float armThickness, Color color) {
+        // Legs: outward thighs + vertical-ish shins from symmetric IK.
+        DrawBone(cam, skel.hip, skel.kneeL, bodyThickness, color);
+        DrawBone(cam, skel.kneeL, skel.footL, bodyThickness, color);
+        DrawBone(cam, skel.hip, skel.kneeR, bodyThickness, color);
+        DrawBone(cam, skel.kneeR, skel.footR, bodyThickness, color);
 
-    // Torso.
-    DrawBone(cam, skel.hip, skel.neck, bodyW, look.body);
+        // Torso.
+        DrawBone(cam, skel.hip, skel.neck, bodyThickness, color);
 
-    // Arms: double-pendulum upper arm + forearm segments attached to the torso shoulder.
-    DrawBone(cam, skel.shoulderL, skel.elbowL, armW, look.body);
-    DrawBone(cam, skel.elbowL, skel.handL, armW, look.body);
-    DrawBone(cam, skel.shoulderR, skel.elbowR, armW, look.body);
-    DrawBone(cam, skel.elbowR, skel.handR, armW, look.body);
+        // Arms: double-pendulum upper arm + forearm segments attached to the torso shoulder.
+        DrawBone(cam, skel.shoulderL, skel.elbowL, armThickness, color);
+        DrawBone(cam, skel.elbowL, skel.handL, armThickness, color);
+        DrawBone(cam, skel.shoulderR, skel.elbowR, armThickness, color);
+        DrawBone(cam, skel.elbowR, skel.handR, armThickness, color);
+    };
+
+    // 浅蓝背景上的白色尸体对比度很低：只在死亡渐白时加一圈淡灰蓝描边，
+    // 让瘫倒的白色人物仍然清晰可见（不改变任何模拟状态）。
+    if (actor.dead != 0 && deathFade > 0.0f) {
+        const Color outline{112, 132, 158,
+                            static_cast<unsigned char>(Clamp(160.0f * deathFade, 0.0f, 255.0f))};
+        DrawBodyBones(bodyW + 2.2f * cam.zoom, armW + 1.8f * cam.zoom, outline);
+        DrawCircleV(cam.ToScreen(skel.head), headScreenR + 1.1f * cam.zoom, outline);
+    }
+
+    DrawBodyBones(bodyW, armW, look.body);
 
     // 武器 secondary pendulum (attached to the holding hand).
     DrawWeapon(world, actor, skel, a, cam, look.body);

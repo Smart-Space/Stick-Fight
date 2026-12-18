@@ -21,7 +21,7 @@ cmake --build --preset debug
 | S | 快速下坠 / 向下瞄准 |
 | E | 武器技能（D9） |
 | Space | 大招（D9） |
-| R | 重置当前对局 |
+| R | 重置当前对局（仅 Debug 构建） |
 | F1 | 显示/隐藏 ImGui 调试面板（仅 Debug 构建；Release 无调试面板） |
 
 > 普通攻击由人物与武器刃部接触判定（手柄无伤害、无自伤）。

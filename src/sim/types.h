@@ -4,6 +4,7 @@
 #include <type_traits>
 
 #include "sim/math.h"
+#include "sim/ragdoll.h"
 #include "sim/stickman/stickman.h"
 #include "sim/weapon/weapons.h"
 #include "sim/weapon/weapon_swing.h"
@@ -16,6 +17,11 @@ constexpr float DT = 1.0f / static_cast<float>(TICK_RATE);
 
 // 按住 W 蓄力 40 个模拟帧后起跳。
 constexpr int JUMP_CHARGE_TICKS = 40;
+
+// D7 血条：最后一次受伤后保持显示 1 秒（60 tick）。
+constexpr int HP_BAR_VISIBLE_TICKS = TICK_RATE;
+// D7 死亡：人物在这段时间内快速渐变为白。
+constexpr int DEATH_FADE_TICKS = 12;
 
 // 1v3: four fixed actor slots, no ECS needed.
 constexpr int MAX_ACTORS = 4;
@@ -194,6 +200,13 @@ struct Actor {
 
     int hp = 100;
     int maxHp = 100;
+
+    // D7：death 一局内不可逆（只有重置对局才会恢复）；lastHurtTick 驱动“受伤后显示
+    // 血条 1 秒”的渲染判定；deathTick 驱动死亡渐变为白。所有字段保持 POD。
+    uint8_t dead = 0;
+    int lastHurtTick = -1000000;
+    int deathTick = 0;
+    RagdollState ragdoll{};
 
     // Stickman pose state (hip spring + legs, see sim/stickman/).
     StickPose pose{};
