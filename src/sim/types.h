@@ -138,13 +138,56 @@ struct Tuning {
 };
 static_assert(std::is_trivially_copyable_v<Tuning>, "Tuning must be POD-like");
 
+// D10 地图交互实体：Tiled 对象层加载，所有状态保持 POD，随 World 快照复制。
+constexpr int MAX_MAP_ENTITIES = 32;
+
+enum MapEntityType : uint8_t {
+    MAP_ENTITY_NONE = 0,
+    MAP_ENTITY_SPRING = 1,
+    MAP_ENTITY_SPIKE = 2,
+    MAP_ENTITY_MOVING_PLATFORM = 3,
+};
+
+struct MapEntity {
+    uint8_t type = MAP_ENTITY_NONE;
+    uint8_t active = 0;
+    // spring：已触发接触的角色位掩码（离开后清除，用于 onEnter 边沿触发）。
+    uint8_t overlapMask = 0;
+    uint8_t reserved = 0;
+
+    // 当前世界 AABB（模拟坐标，Y 向上）；prev 用于渲染插值。
+    Vec2 min{};
+    Vec2 max{};
+    Vec2 prevMin{};
+    Vec2 prevMax{};
+    // 初始位置（静止实体即当前 min/max，移动平台为行程起点）。
+    Vec2 baseMin{};
+    Vec2 baseMax{};
+
+    // 移动平台：base -> base + move 的往返位移；moveDist 为当前行程距离。
+    Vec2 move{};
+    float moveDist = 0.0f;
+    float moveSpeed = 0.0f;
+    int8_t moveDir = 1;
+    uint8_t movePad = 0;
+
+    // 弹簧起跳速度（世界单位/秒）；尖刺伤害与每角色受击冷却。
+    float springPower = 0.0f;
+    int spikeDamage = 0;
+    uint16_t spikeCooldown[MAX_ACTORS] = {};
+};
+static_assert(std::is_trivially_copyable_v<MapEntity>, "MapEntity must stay trivially copyable");
+
 // Tile collision grid. Row 0 is the bottom row in sim space (Y up).
 struct TileMap {
     uint8_t solid[MAP_H][MAP_W] = {};
     uint8_t oneWay[MAP_H][MAP_W] = {};
     Vec2 spawns[MAX_ACTORS] = {};
     uint8_t spawnValid[MAX_ACTORS] = {};
+    MapEntity entities[MAX_MAP_ENTITIES] = {};
+    int entityCount = 0;
 };
+static_assert(std::is_trivially_copyable_v<TileMap>, "TileMap must stay trivially copyable");
 
 // Weapon grip handedness used by the arm pose/aim logic.
 enum WeaponGrip : uint8_t {

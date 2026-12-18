@@ -21,9 +21,10 @@ inline uint32_t NextRandom(uint32_t& state) {
 }
 
 // Reset the whole world (map + actors + tick counters) for a fresh run.
-// `tune` is copied into the world; the map is loaded from `asciiMapPath`
-// when available, otherwise a built-in fallback map is used.
-void WorldInit(World& world, uint32_t seed, const Tuning& tune, const char* asciiMapPath);
+// `tune` is copied into the world; the map is loaded from `mapPath`
+// (.tmj Tiled map or .txt ASCII map) when available, otherwise a built-in
+// fallback map is used.
+void WorldInit(World& world, uint32_t seed, const Tuning& tune, const char* mapPath);
 
 // Advance the simulation by exactly one fixed tick.
 void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS]);

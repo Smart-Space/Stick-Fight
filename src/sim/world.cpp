@@ -4,7 +4,7 @@
 
 namespace sf {
 
-void WorldInit(World& world, uint32_t seed, const Tuning& tune, const char* asciiMapPath) {
+void WorldInit(World& world, uint32_t seed, const Tuning& tune, const char* mapPath) {
     world = World{};
     world.seed = seed;
     world.rngState = (seed != 0u) ? seed : 0x9E3779B9u; // xorshift32 must not be zero
@@ -12,7 +12,7 @@ void WorldInit(World& world, uint32_t seed, const Tuning& tune, const char* asci
     world.tick = 0;
     world.freezeTicks = 0;
 
-    if (!(asciiMapPath != nullptr && asciiMapPath[0] != '\0' && LoadMapAscii(world.map, asciiMapPath))) {
+    if (!(mapPath != nullptr && mapPath[0] != '\0' && LoadMap(world.map, mapPath))) {
         world.map = TileMap{};
         BuildFallbackMap(world.map);
     }
@@ -54,6 +54,9 @@ void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
         ++world.tick;
         return;
     }
+
+    // D10 地图元素：移动平台先推进并携带站立的角色，再处理角色控制与碰撞。
+    StepMapEntities(world);
 
     // D9 武器技能输入与高速冲击速度在角色控制器之前更新。
     StepSkillInput(world, cmds);
@@ -98,6 +101,7 @@ void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
     // 这样技能击杀也能使用当前 tick 的姿态初始化死亡布娃娃。
     StepSkillEntities(world);
     StepCombat(world);
+    StepMapTriggers(world); // D10 弹簧板/尖刺触发（使用本 tick 更新后的姿态与位置）
     ++world.tick;
 }
 

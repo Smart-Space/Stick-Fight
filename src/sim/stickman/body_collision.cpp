@@ -2,6 +2,7 @@
 #include <cmath>
 
 #include "sim/math.h"
+#include "sim/sim.h"
 #include "sim/skill/skill.h"
 #include "sim/stickman/body_collision.h"
 #include "sim/stickman/stickman.h"
@@ -289,6 +290,14 @@ bool BodyTouchingSolidTiles(const World& world, const StickBody& body, float pad
                 }
             }
         }
+        // D10：移动平台同样视为可接触实体（用于跳跃蓄力起始条件）。
+        Vec2 platformNormal{};
+        float platformDepth = 0.0f;
+        int platformIndex = -1;
+        if (CircleMovingPlatformContact(world, n.center, r, platformNormal, platformDepth,
+                                        platformIndex)) {
+            return true;
+        }
     }
     return false;
 }
@@ -353,6 +362,38 @@ bool CollectActorSupportContacts(const World& world, const Actor& actor, Vec2 of
                 }
             }
         }
+        // D10：移动平台顶面也同样提供站立支撑区间。
+        for (int ei = 0; ei < world.map.entityCount && ei < MAX_MAP_ENTITIES; ++ei) {
+            const MapEntity& entity = world.map.entities[ei];
+            if (entity.active == 0 || entity.type != MAP_ENTITY_MOVING_PLATFORM) {
+                continue;
+            }
+            Vec2 normal{};
+            float depth = 0.0f;
+            if (!CircleAABBContact(n.center, r, entity.min, entity.max, normal, depth)) {
+                continue;
+            }
+            if (n.center.x < entity.min.x || n.center.x > entity.max.x ||
+                n.center.y < entity.max.y) {
+                continue;
+            }
+            if (normal.y <= 0.45f) {
+                continue;
+            }
+            const float halfPatch = n.radius * 0.85f;
+            const float cMin = std::max(n.center.x - halfPatch, entity.min.x);
+            const float cMax = std::min(n.center.x + halfPatch, entity.max.x);
+            const float lo = (cMin <= cMax) ? cMin : n.center.x;
+            const float hi = (cMin <= cMax) ? cMax : n.center.x;
+            if (!found) {
+                found = true;
+                minX = lo;
+                maxX = hi;
+            } else {
+                minX = std::min(minX, lo);
+                maxX = std::max(maxX, hi);
+            }
+        }
     }
     if (found) {
         outMinX = minX;
@@ -371,11 +412,24 @@ bool HasGroundSupportAtX(const World& world, float x, float surfaceY) {
     if (tx < 0 || tx >= MAP_W || ty < 0 || ty >= MAP_H) {
         return false;
     }
-    if (world.map.solid[ty][tx] == 0 && world.map.oneWay[ty][tx] == 0) {
-        return false;
+    if (world.map.solid[ty][tx] != 0 || world.map.oneWay[ty][tx] != 0) {
+        const float tileTop = static_cast<float>((ty + 1) * TILE_SIZE);
+        if (std::fabs(tileTop - surfaceY) <= 6.0f) {
+            return true;
+        }
     }
-    const float tileTop = static_cast<float>((ty + 1) * TILE_SIZE);
-    return std::fabs(tileTop - surfaceY) <= 6.0f;
+    // D10：移动平台顶面同样是实地。
+    for (int ei = 0; ei < world.map.entityCount && ei < MAX_MAP_ENTITIES; ++ei) {
+        const MapEntity& entity = world.map.entities[ei];
+        if (entity.active == 0 || entity.type != MAP_ENTITY_MOVING_PLATFORM) {
+            continue;
+        }
+        if (x >= entity.min.x && x <= entity.max.x &&
+            std::fabs(entity.max.y - surfaceY) <= 6.0f) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool BodyTouchingBody(const StickBody& a, const StickBody& b, float pad) {
@@ -414,8 +468,8 @@ BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
         uint8_t bestLimb = LIMB_NONE;
         int bestSide = 0;
         float bestAlong = 0.0f;
-        int bestTx = 0;
-        int bestTy = 0;
+        float bestMinX = 0.0f;
+        float bestMaxX = 0.0f;
         for (int i = 0; i < body.count; ++i) {
             const BodyNode& n = body.nodes[i];
             const float r = n.radius;
@@ -443,10 +497,28 @@ BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
                         bestLimb = n.limb;
                         bestSide = n.side;
                         bestAlong = n.along;
-                        bestTx = tx;
-                        bestTy = ty;
+                        bestMinX = static_cast<float>(tx * TILE_SIZE);
+                        bestMaxX = bestMinX + static_cast<float>(TILE_SIZE);
                     }
                 }
+            }
+            // D10：移动平台按完整实体 AABB 与身体节点碰撞。
+            Vec2 entityNormal{};
+            float entityDepth = 0.0f;
+            int entityIndex = -1;
+            if (CircleMovingPlatformContact(world, n.center, r, entityNormal, entityDepth,
+                                            entityIndex) &&
+                (!found || entityDepth > bestDepth)) {
+                found = true;
+                bestDepth = entityDepth;
+                bestNormal = entityNormal;
+                bestCenter = n.center;
+                bestPart = n.part;
+                bestLimb = n.limb;
+                bestSide = n.side;
+                bestAlong = n.along;
+                bestMinX = world.map.entities[entityIndex].min.x;
+                bestMaxX = world.map.entities[entityIndex].max.x;
             }
         }
         if (!found) {
@@ -484,10 +556,8 @@ BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
                 // 手臂搭在平台顶面：顶弯手臂、不置地、不清零竖直速度；
                 // 同时向最近的平台边缘滑动，模拟人体从平台边缘滑落（不能被手臂挂住）。
                 if (actor.onGround == 0) {
-                    const float tileMinX = static_cast<float>(bestTx * TILE_SIZE);
-                    const float tileMaxX = tileMinX + static_cast<float>(TILE_SIZE);
-                    const float dLeft = std::max(0.0f, bestCenter.x - tileMinX);
-                    const float dRight = std::max(0.0f, tileMaxX - bestCenter.x);
+                    const float dLeft = std::max(0.0f, bestCenter.x - bestMinX);
+                    const float dRight = std::max(0.0f, bestMaxX - bestCenter.x);
                     const float slideDir = (dLeft <= dRight) ? -1.0f : 1.0f;
                     actor.pos.x += slideDir * 45.0f * DT;
                 }

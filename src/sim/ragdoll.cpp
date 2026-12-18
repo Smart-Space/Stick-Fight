@@ -136,6 +136,17 @@ bool ResolveNodeTiles(const World& world, RagdollNode& node, Vec2& outNormal) {
                 }
             }
         }
+        // D10：死亡布娃娃节点同样与移动平台碰撞。
+        Vec2 platformNormal{};
+        float platformDepth = 0.0f;
+        int platformIndex = -1;
+        if (CircleMovingPlatformContact(world, node.pos, r, platformNormal, platformDepth,
+                                        platformIndex) &&
+            (!found || platformDepth > bestDepth)) {
+            found = true;
+            bestDepth = platformDepth;
+            bestNormal = platformNormal;
+        }
         if (!found) {
             break;
         }

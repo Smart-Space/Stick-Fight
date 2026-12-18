@@ -24,6 +24,13 @@ constexpr Color kBackdrop{228, 239, 250, 255};
 constexpr Color kBorder{150, 190, 230, 255};
 constexpr Color kSolidTile{144, 182, 228, 255};
 constexpr Color kPlatformTile{92, 201, 176, 255};
+// D10 地图交互实体配色：移动平台（暖橙）、弹簧板（亮红橙）、尖刺（深红）。
+constexpr Color kMovingPlatform{246, 170, 88, 255};
+constexpr Color kMovingPlatformTop{255, 224, 168, 255};
+constexpr Color kSpringBody{244, 118, 96, 255};
+constexpr Color kSpringTop{255, 222, 176, 255};
+constexpr Color kSpikeBody{205, 72, 86, 255};
+constexpr Color kSpikeBase{158, 52, 66, 255};
 constexpr Color kTextPrimary{36, 48, 68, 255};
 constexpr Color kTextSecondary{90, 106, 132, 255};
 
@@ -234,6 +241,42 @@ void DrawWorld(const World& world, float alpha, const Camera& cam) {
     }
 
     const float a = sf::Clamp(alpha, 0.0f, 1.0f);
+
+    // D10 地图交互实体：移动平台/弹簧板/尖刺（位于地形之上、角色之下）。
+    for (int ei = 0; ei < world.map.entityCount && ei < MAX_MAP_ENTITIES; ++ei) {
+        const sf::MapEntity& entity = world.map.entities[ei];
+        if (entity.active == 0) {
+            continue;
+        }
+        const sf::Vec2 mn = sf::Lerp(entity.prevMin, entity.min, a);
+        const sf::Vec2 mx = sf::Lerp(entity.prevMax, entity.max, a);
+        const sf::Vec2 center{(mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f};
+        const float w = mx.x - mn.x;
+        const float h = mx.y - mn.y;
+        if (w <= 0.0f || h <= 0.0f) {
+            continue;
+        }
+        const Rectangle r = WorldRectToScreen(cam, center, w, h);
+        if (entity.type == MAP_ENTITY_MOVING_PLATFORM) {
+            DrawRectangleRec(r, kMovingPlatform);
+            const float topH = std::max(1.0f, 3.0f * cam.zoom);
+            DrawRectangleRec({r.x, r.y, r.width, topH}, kMovingPlatformTop);
+        } else if (entity.type == MAP_ENTITY_SPRING) {
+            DrawRectangleRec(r, kSpringBody);
+            const float topH = std::max(1.0f, 3.0f * cam.zoom);
+            DrawRectangleRec({r.x, r.y, r.width, topH}, kSpringTop);
+        } else if (entity.type == MAP_ENTITY_SPIKE) {
+            const float baseY = r.y + r.height * 0.58f;
+            DrawRectangleRec({r.x, baseY, r.width, r.height - (baseY - r.y)}, kSpikeBase);
+            const int teeth = std::max(1, static_cast<int>(std::lround(w / 10.0f)));
+            for (int t = 0; t < teeth; ++t) {
+                const float x0 = r.x + r.width * static_cast<float>(t) / static_cast<float>(teeth);
+                const float x1 = r.x + r.width * static_cast<float>(t + 1) / static_cast<float>(teeth);
+                const float mid = (x0 + x1) * 0.5f;
+                DrawTriangle({mid, r.y}, {x0, baseY}, {x1, baseY}, kSpikeBody);
+            }
+        }
+    }
 
     for (int i = 0; i < MAX_ACTORS; ++i) {
         const sf::Actor& actor = world.actors[i];

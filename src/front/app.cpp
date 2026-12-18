@@ -167,7 +167,7 @@ int RunApp() {
     front::audio::Init();
 
     const std::string root = ResolveRoot();
-    const std::string mapPath = root + "assets/maps/arena.txt";
+    const std::string mapPath = root + "assets/maps/arena.tmj";
     const std::string weaponDirPath = root + "assets/data/weapons";
     const std::string abilityPath = root + "assets/data/abilities.json";
     const std::string tunePath = root + "config/default/tuning.json";
