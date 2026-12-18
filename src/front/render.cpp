@@ -5,6 +5,7 @@
 #include <raylib.h>
 
 #include "front/render.h"
+#include "front/skill/skill_render.h"
 #include "front/stickman/stickman_render.h"
 #include "sim/math.h"
 #include "sim/types.h"
@@ -73,6 +74,9 @@ void DrawWorld(const World& world, float alpha, const Camera& cam) {
         // Stickman body (IK legs / ragdoll after death).
         DrawStickman(world, actor, i, a, cam);
     }
+
+    // D9 技能实体绘制在人物之上、头顶状态条之下。
+    DrawSkillEntities(world, a, cam);
 
     // 头顶状态条在人物之后绘制：血条只在最近 1 秒内受过伤时显示；
     // 与起跳蓄力条上下错开（血条贴近头顶，蓄力条在血条上方）。
@@ -149,7 +153,7 @@ void DrawHud(const HudInfo& hud, const Camera& cam, float uiScale) {
 
     std::snprintf(line1, sizeof(line1), "StickFight - D3 stickman | FPS %d | tick %d", hud.fps, hud.tick);
     std::snprintf(line2, sizeof(line2),
-                  "A/D move  W charge jump  S fast fall  E dash  Space ult");
+                  "A/D move  W charge jump  S fast fall  E weapon skill  Space ult");
 #if defined(SF_DEBUG_UI) && SF_DEBUG_UI
     std::snprintf(line3, sizeof(line3), "R reset  F1 show/hide ImGui debug panel");
 #else

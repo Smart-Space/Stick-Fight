@@ -18,6 +18,7 @@
 #include "front/tuning_io.h"
 #include "front/ui.h"
 #include "sim/ability.h"
+#include "sim/skill/skill.h"
 #include "sim/types.h"
 #include "sim/weapon/weapons.h"
 #include "sim/world.h"
@@ -241,10 +242,12 @@ int RunApp() {
                     for (int i = 0; i < MAX_ACTORS; ++i) {
                         actor.weaponContacts[i] = WeaponContact{};
                     }
+                    ResetActorSkillState(actor);
                 }
                 actor.weaponKind = def.kind;
                 actor.weaponTuning = wt;
                 actor.weaponDmg = def.dmg;
+                actor.weaponSkills = def.weaponSkills;
             }
         }
     };

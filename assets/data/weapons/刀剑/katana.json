@@ -11,6 +11,13 @@
   "knock": 420,
   "weight": 1.2,
   "moveMul": 0.95,
+  "skills": [
+    {
+      "probability": 100.0,
+      "dmg": 10
+    }
+  ],
+  "ultimate_dmg": 20,
   "pendulum": {
     "length": 42.0,
     "weight": 1.2,

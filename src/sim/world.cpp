@@ -1,4 +1,5 @@
 #include "sim/sim.h"
+#include "sim/skill/skill.h"
 #include "sim/world.h"
 
 namespace sf {
@@ -48,9 +49,13 @@ void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 HoldWeaponPose(a);
             }
         }
+        HoldSkillEntities(world); // 技能实体同样在停帧期间保持上一/当前插值位置
         ++world.tick;
         return;
     }
+
+    // D9 武器技能输入与高速冲击速度在角色控制器之前更新。
+    StepSkillInput(world, cmds);
 
     for (int i = 0; i < MAX_ACTORS; ++i) {
         Actor& a = world.actors[i];
@@ -87,6 +92,10 @@ void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
             ResolveRagdollTiles(world, a);
         }
     }
+
+    // 技能实体命中与高速冲击结算在姿态更新后、普通攻击结算前完成；
+    // 这样技能击杀也能使用当前 tick 的姿态初始化死亡布娃娃。
+    StepSkillEntities(world);
     StepCombat(world);
     ++world.tick;
 }

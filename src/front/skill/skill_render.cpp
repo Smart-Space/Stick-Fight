@@ -1,0 +1,135 @@
+#include <algorithm>
+#include <cmath>
+
+#include <raylib.h>
+
+#include "front/skill/skill_render.h"
+#include "front/stickman/stickman_render.h"
+#include "front/weapon/weapon_render.h"
+#include "sim/math.h"
+#include "sim/types.h"
+
+namespace sf::front {
+
+namespace {
+
+// D9 技能渲染参数（全部为世界单位或 0..255 颜色分量）。
+constexpr int kOrbAlpha = 128;                    // 大光球填充透明度（0..255，约 50%）
+constexpr float kCrescentOuterRadius = 27.0f;     // 新月形冲击波外弧半径（世界单位）
+constexpr float kCrescentInnerRadius = 19.0f;     // 新月中部内弧半径（世界单位，尖端收窄）
+constexpr float kCrescentHalfAngle = 1.08f;       // 新月半张角（rad，约 62°）
+constexpr int kCrescentArcSegments = 10;          // 新月弧线分段数
+constexpr int kCrescentPointCount = (kCrescentArcSegments + 1) * 2; // 三角带顶点数量
+constexpr float kWeaponRenderMinLength = 4.0f;    // 投掷武器渲染长度下限（世界单位）
+
+Color ActorBaseColor(const World& world, int actorIndex) {
+    if (actorIndex >= 0 && actorIndex < MAX_ACTORS && world.actors[actorIndex].active != 0) {
+        return DefaultStickmanLook(actorIndex).body;
+    }
+    if (actorIndex >= 0 && actorIndex < MAX_ACTORS) {
+        return DefaultStickmanLook(actorIndex).body;
+    }
+    return Color{255, 255, 255, 255};
+}
+
+void DrawOrb(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam) {
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+    const Color color{base.r, base.g, base.b, static_cast<unsigned char>(kOrbAlpha)};
+    DrawCircleV(cam.ToScreen(pos), std::max(0.5f, entity.radius * cam.zoom), color);
+}
+
+void DrawThrownLightsaber(const World& world, const SkillEntity& entity, Vec2 pos, float alpha,
+                          const Camera& cam) {
+    const float a = Clamp(alpha, 0.0f, 1.0f);
+    const float angle = WrapAngle(entity.prevAngle + WrapAngle(entity.angle - entity.prevAngle) * a);
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+    const float length = std::max(kWeaponRenderMinLength, entity.length);
+
+    WeaponRenderContext ctx{};
+    ctx.world = &world;
+    ctx.actor = (entity.ownerIndex < MAX_ACTORS) ? &world.actors[entity.ownerIndex] : nullptr;
+    ctx.cam = &cam;
+    ctx.angle = angle;
+    ctx.dir = {std::cos(angle), std::sin(angle)};
+    ctx.perp = {-ctx.dir.y, ctx.dir.x};
+    ctx.length = length;
+    // 实体 pos 表示滚动旋转中心，而武器渲染原点在握点：把握点后移半个长度，
+    // 使光剑绕自身中点滚动。
+    ctx.grip = pos - ctx.dir * (length * 0.5f);
+    ctx.alpha = a;
+    ctx.actorColor = base;
+
+    switch (static_cast<WeaponKind>(entity.weaponKind)) {
+    case WeaponKind::Lightsaber:
+        weapon::DrawLightsaber(ctx);
+        break;
+    case WeaponKind::Katana:
+        weapon::DrawKatana(ctx);
+        break;
+    case WeaponKind::ThrowingKnife:
+        weapon::DrawThrowingKnife(ctx);
+        break;
+    case WeaponKind::Pistol:
+        weapon::DrawPistol(ctx);
+        break;
+    case WeaponKind::Generic:
+    default:
+        weapon::DrawGeneric(ctx);
+        break;
+    }
+}
+
+void DrawCrescentWave(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam) {
+    const Vec2 dir = Normalize(entity.dir);
+    if (LengthSq(dir) < 1e-6f) {
+        return;
+    }
+    const Vec2 forward = dir;
+    const Vec2 side = {-dir.y, dir.x};
+    const Color color = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+
+    Vector2 strip[kCrescentPointCount];
+    for (int i = 0; i <= kCrescentArcSegments; ++i) {
+        const float u = static_cast<float>(i) / static_cast<float>(kCrescentArcSegments);
+        const float theta = -kCrescentHalfAngle + 2.0f * kCrescentHalfAngle * u;
+        const Vec2 radial = forward * std::cos(theta) + side * std::sin(theta);
+        // 两端内弧半径收到外弧半径形成尖角，中部保留厚度，得到新月形状。
+        const float innerRadius =
+            kCrescentOuterRadius -
+            (kCrescentOuterRadius - kCrescentInnerRadius) * std::sin(kPi * u);
+        const Vec2 outerWorld = pos + radial * kCrescentOuterRadius;
+        const Vec2 innerWorld = pos + radial * innerRadius;
+        strip[i * 2] = cam.ToScreen(innerWorld);
+        strip[i * 2 + 1] = cam.ToScreen(outerWorld);
+    }
+    DrawTriangleStrip(strip, kCrescentPointCount, color);
+}
+
+} // namespace
+
+void DrawSkillEntities(const World& world, float alpha, const Camera& cam) {
+    const float a = Clamp(alpha, 0.0f, 1.0f);
+    for (int i = 0; i < MAX_SKILL_ENTITIES; ++i) {
+        const SkillEntity& entity = world.skillEntities[i];
+        if (entity.active == 0) {
+            continue;
+        }
+        const Vec2 pos = Lerp(entity.prevPos, entity.pos, a);
+        switch (entity.kind) {
+        case SKILL_ENTITY_LIGHTSABER_ORB:
+            DrawOrb(world, entity, pos, cam);
+            break;
+        case SKILL_ENTITY_THROWN_LIGHTSABER:
+            DrawThrownLightsaber(world, entity, pos, a, cam);
+            break;
+        case SKILL_ENTITY_CRESCENT_WAVE:
+            DrawCrescentWave(world, entity, pos, cam);
+            break;
+        case SKILL_ENTITY_NONE:
+        default:
+            break;
+        }
+    }
+}
+
+} // namespace sf::front

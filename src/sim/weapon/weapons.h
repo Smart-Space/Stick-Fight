@@ -27,6 +27,23 @@ enum class WeaponKind : uint8_t {
 
 WeaponKind WeaponKindFromId(std::string_view id);
 
+// 单把武器的技能池配置（从武器 JSON 顶层 "skills" / "ultimate_dmg" 读取）。
+// 所有字段保持 POD，运行时复制进 Actor 随 World 快照保存。
+constexpr int MAX_WEAPON_SMALL_SKILLS = 2; // 每把武器最多两个小技能配置（E）
+
+struct WeaponSkillDef {
+    float probability = 0.0f; // 该技能触发概率（百分比 0..100）
+    int damage = 0;           // 该技能命中伤害
+};
+static_assert(std::is_trivially_copyable_v<WeaponSkillDef>, "WeaponSkillDef must stay trivially copyable");
+
+struct WeaponSkillSet {
+    WeaponSkillDef small[MAX_WEAPON_SMALL_SKILLS] = {}; // 小技能概率/伤害池（E）
+    int smallCount = 0;                                 // 已配置的小技能数量
+    int ultimateDamage = 0;                             // 大招（Space）单次伤害
+};
+static_assert(std::is_trivially_copyable_v<WeaponSkillSet>, "WeaponSkillSet must stay trivially copyable");
+
 // 每把武器独有的一份二级摆/力道参数。
 // 数据位置：assets/data/weapons/<武器类型>/<武器名>.json 的 "pendulum" 对象。
 // 所有字段均为 POD，运行时会复制进 Actor 并随 World 快照一起保存。
@@ -61,10 +78,12 @@ struct WeaponDef {
     float weight = 1.0f;
     float moveMul = 1.0f;
 
-    // Projectile / hitscan extras
-    float projSpeed = 0.0f;
-    float projGravity = 0.0f;
-    int pierce = 0;
+    float projSpeed = 0.0f;  // 投射物速度（D8 使用）
+    float projGravity = 0.0f; // 投射物重力（D8 使用）
+    int pierce = 0;          // 穿透次数（D8 使用）
+
+    // D9 武器技能配置：小技能概率/伤害（E）与大招伤害（Space）。
+    WeaponSkillSet weaponSkills{};
 
     WeaponTuning pendulum{};
 };

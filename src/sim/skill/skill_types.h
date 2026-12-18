@@ -1,0 +1,59 @@
+#pragma once
+
+#include <cstdint>
+#include <type_traits>
+
+#include "sim/math.h"
+
+namespace sf {
+
+// D9 武器技能实体（全部 POD，随 World 快照直接复制，不动态分配）。
+constexpr int MAX_SKILL_ENTITIES = 96; // 同时存在的技能实体上限（光球/飞剑/新月波）
+
+// 技能实体类型；None 表示空槽。
+enum SkillEntityKind : uint8_t {
+    SKILL_ENTITY_NONE = 0,              // 空槽位
+    SKILL_ENTITY_LIGHTSABER_ORB = 1,    // 光剑小技能：大光球
+    SKILL_ENTITY_THROWN_LIGHTSABER = 2, // 光剑小技能：掷出后飞回的光剑本体
+    SKILL_ENTITY_CRESCENT_WAVE = 3,     // 刀剑类大招：新月形冲击波
+};
+
+struct SkillEntity {
+    uint8_t active = 0;      // 是否激活（1=参与模拟与渲染）
+    uint8_t kind = 0;        // SkillEntityKind
+    uint8_t ownerIndex = 0;  // 施放者角色槽位（渲染取使用者颜色）
+    uint8_t weaponKind = 0;  // 来源武器类型（static_cast<uint8_t>(WeaponKind)）
+    uint8_t phase = 0;       // 投掷光剑阶段：0=飞出，1=飞回
+    uint8_t hitMask = 0;     // 已造成伤害的角色位掩码（每个实体每目标只命中一次）
+    uint8_t spawnHitEffect = 0; // 命中时是否写入 HitEvent 播放既有武器打击特效
+    uint8_t weaponHitMask = 0;  // 已与哪些角色武器发生过碰撞的位掩码
+    uint8_t effectHitMask = 0;  // 已推开过的技能效果所属角色位掩码（光球/其他新月波，每波每目标一次）
+    int spawnTick = 0;       // 生成时的 world.tick（同一大招批次的新月波组号）
+    int ageTicks = 0;        // 已存活 tick
+    int lifeTicks = 0;       // 最大存活 tick（<=0 表示不按时间过期）
+    int damage = 0;          // 命中伤害
+    int hitstopTicks = 0;    // 命中时写入 world.freezeTicks 的停帧 tick
+    Vec2 pos{};              // 当前世界位置（光球/飞剑中心/冲击波中心）
+    Vec2 prevPos{};          // 上一 tick 位置（渲染插值用）
+    Vec2 vel{};              // 当前速度（世界单位/秒）
+    Vec2 origin{};           // 生成起点（光球/冲击波轨迹参考，飞剑超时回收位置）
+    Vec2 dir{};              // 主飞行/朝向单位向量
+    float angle = 0.0f;      // 投掷光剑当前旋转角（rad，用于滚动视觉）
+    float prevAngle = 0.0f;  // 上一 tick 旋转角（渲染最短角插值）
+    float angularVel = 0.0f; // 投掷光剑滚动角速度（rad/s）
+    float radius = 0.0f;     // 光球/冲击波碰撞半径（世界单位）
+    float length = 0.0f;     // 投掷武器长度（渲染与刃部采样用，世界单位）
+    float bladeRadius = 0.0f; // 投掷武器刃部碰撞半径（世界单位）
+    float traveled = 0.0f;   // 已飞行距离（世界单位）
+    float maxDistance = 0.0f; // 最大飞行距离（世界单位）
+    float returnSpeed = 0.0f; // 飞回速度（仅返程型技能，世界单位/秒）
+    float catchRadius = 0.0f; // 回到持有者手心判定半径（世界单位）
+    float angularDamping = 0.0f; // 飞行角速度阻尼（1/s；0=无阻尼，不强制匀速旋转）
+    float angularSpeedLimit = 0.0f; // 飞行角速度上限（rad/s；0=不额外限制）
+    float returnSteerAccel = 0.0f; // 返程追手转向加速度（世界单位/秒²）
+    float restitution = 0.0f; // 与角色/武器碰撞的恢复系数（0..1）
+    float collisionSpin = 0.0f; // 碰撞接触力对旋转的响应系数（rad/s per impulse）
+};
+static_assert(std::is_trivially_copyable_v<SkillEntity>, "SkillEntity must stay trivially copyable");
+
+} // namespace sf

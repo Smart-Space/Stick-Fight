@@ -119,6 +119,9 @@ void DrawWeapon(const World& world, const Actor& actor, const StickSkeleton& ske
     if (actor.active == 0) {
         return;
     }
+    if (actor.lightsaberThrown != 0) {
+        return; // D9：光剑掷出离手期间隐藏手持绘制，飞行实体由技能渲染层绘制
+    }
     const WeaponTuning& wt = actor.weaponTuning;
     const WeaponPose& wp = actor.weaponPose;
     const float a = Clamp(alpha, 0.0f, 1.0f);

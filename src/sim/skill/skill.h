@@ -1,0 +1,58 @@
+#pragma once
+
+#include <cstdint>
+
+#include "sim/math.h"
+#include "sim/stickman/stickman.h"
+#include "sim/types.h"
+
+namespace sf {
+
+// D9 武器技能总入口（sim/skill/skill.cpp）。
+// 输入触发与技能运行状态在 StepSkillInput 中处理（位于控制器移动之前）；
+// 技能实体移动/命中与打刀冲击结算在 StepSkillEntities 中处理（位于姿态更新之后、
+// 普通攻击 StepCombat 之前）。
+void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]);
+void StepSkillEntities(World& world);
+void HoldSkillEntities(World& world); // Hitstop 冻结期间保持技能实体插值不漂移
+void ResetActorSkillState(Actor& actor); // 切换预览武器/重置时清空角色技能运行状态
+
+namespace skill {
+
+// 从固定池里取一个空技能实体槽并复位；池满返回 nullptr。
+SkillEntity* SpawnSkillEntity(World& world);
+
+// 取持武器手的手心世界坐标与小臂（手）指向；用于“沿手的方向”而非剑的方向施放。
+// 方向来自 elbow -> hand，不使用 weaponPose.angle（剑的二级摆可能滞后/偏离）。
+void SolveWeaponHandAim(const Actor& actor, const StickSkeleton& skeleton, Vec2& outHandPos,
+                        Vec2& outHandDir);
+
+// 统一技能伤害结算：扣血、更新 lastHurtTick、可选停帧、可选写入 HitEvent（既有武器特效）、
+// 血量归零时切入死亡布娃娃（一局内不复活）。跳过自身/已死亡目标。
+void ApplySkillDamage(World& world, int attackerIndex, int targetIndex, int damage, Vec2 point,
+                      Vec2 normal, uint8_t weaponKind, int hitstopTicks, bool spawnHitEffect);
+
+// 刀剑类大招通用：从 origin 沿 baseDir 生成三个新月形冲击波，
+// 方向相对 baseDir 为 -30°/0°/+30°（相邻夹角 30°）。
+// 打刀传持武器手位置与手方向；光剑传光剑剑尖与光剑指向（见 lightsaber.cpp）。
+void SpawnCrescentUltimate(World& world, int actorIndex, Vec2 origin, Vec2 baseDir, int damage,
+                           uint8_t weaponKind);
+
+// 打刀 E 高速冲击：碰撞对记录接触点/法向（由 body_collision.cpp 在角色碰撞时调用），
+// 随后在 StepSkillEntities 中按“每次冲击每目标一次”结算伤害。
+void RecordKatanaRushContact(World& world, int attackerIndex, int targetIndex, Vec2 point,
+                             Vec2 normal);
+
+// 各武器专属技能实现（位于 sim/skill/<武器类型>/<武器名>.cpp）。
+void ActivateKatanaSmall(World& world, int actorIndex, const StickSkeleton& skeleton,
+                         Vec2 aimDir);
+void ActivateKatanaUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
+void ApplyKatanaRushVelocity(Actor& actor);
+void UpdateKatanaRush(World& world, int actorIndex);
+
+void ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
+void ActivateLightsaberUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
+
+} // namespace skill
+
+} // namespace sf

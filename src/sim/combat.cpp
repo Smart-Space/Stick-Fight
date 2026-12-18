@@ -23,6 +23,11 @@ void StepCombat(World& world) {
         // 本 tick 未接触的目标重新武装，允许之后的新接触再次命中。
         attacker.weaponHitMask = static_cast<uint8_t>(attacker.weaponHitMask & contactMask);
 
+        // D9：打刀高速冲击期间由技能结算 10 点冲击伤害，普通刃部接触不另行扣血/重复命中。
+        if (attacker.katanaRushTicks > 0) {
+            continue;
+        }
+
         const WeaponStrikeProfile strike = ResolveWeaponStrike(attacker.weaponKind, attacker.weaponTuning);
         if (!strike.enabled || attacker.weaponDmg <= 0) {
             continue;

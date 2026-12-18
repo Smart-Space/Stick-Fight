@@ -1,4 +1,4 @@
-﻿#include <algorithm>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -115,6 +115,36 @@ std::optional<WeaponDef> ParseWeaponFile(const fs::path& filePath, const std::st
     }
     if (item.contains("pendulum")) {
         ApplyPendulumJson(item.at("pendulum"), def.pendulum);
+    }
+
+    // D9 武器技能：读取顶层 skills（最多两个小技能的触发概率/伤害）与 ultimate_dmg。
+    if (item.contains("skills")) {
+        const auto& skillsJson = item.at("skills");
+        if (!skillsJson.is_array()) {
+            throw std::runtime_error("'skills' must be an array for weapon: " + def.id);
+        }
+        for (const auto& skillJson : skillsJson) {
+            if (def.weaponSkills.smallCount >= MAX_WEAPON_SMALL_SKILLS) {
+                break; // 只读取配置池上限内的前两个小技能
+            }
+            if (!skillJson.is_object()) {
+                throw std::runtime_error("weapon skill entry must be an object: " + def.id);
+            }
+            WeaponSkillDef skillDef;
+            skillDef.probability = skillJson.value("probability", 0.0f); // 概率百分比
+            skillDef.damage = skillJson.value("dmg", 0);                 // 技能伤害
+            if (skillDef.probability < 0.0f || skillDef.probability > 100.0f) {
+                throw std::runtime_error("weapon skill probability out of range: " + def.id);
+            }
+            if (skillDef.damage < 0) {
+                throw std::runtime_error("weapon skill damage must be non-negative: " + def.id);
+            }
+            def.weaponSkills.small[def.weaponSkills.smallCount++] = skillDef;
+        }
+    }
+    def.weaponSkills.ultimateDamage = item.value("ultimate_dmg", 0); // 大招（Space）伤害
+    if (def.weaponSkills.ultimateDamage < 0) {
+        throw std::runtime_error("weapon ultimate damage must be non-negative: " + def.id);
     }
 
     if (def.windup < 0 || def.active <= 0 || def.recovery < 0) {

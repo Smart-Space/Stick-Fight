@@ -5,6 +5,7 @@
 
 #include "sim/math.h"
 #include "sim/ragdoll.h"
+#include "sim/skill/skill_types.h"
 #include "sim/stickman/stickman.h"
 #include "sim/weapon/weapons.h"
 #include "sim/weapon/weapon_swing.h"
@@ -218,6 +219,19 @@ struct Actor {
     // 普通攻击（D6）：武器 JSON 的 dmg 复制到这里，供接触伤害结算使用。
     int weaponDmg = 0;
 
+    // D9：当前武器技能配置（从 WeaponDef::weaponSkills 复制）。
+    WeaponSkillSet weaponSkills{};
+
+    // D9 武器技能运行状态（全部 POD，随 Actor 快照复制）：
+    int katanaRushTicks = 0;       // 打刀高速冲击剩余 tick（>0 表示冲刺中）
+    float katanaRushDirX = 1.0f;   // 打刀高速冲击方向 x 分量（单位向量，指向人物瞄准方向）
+    float katanaRushDirY = 0.0f;   // 打刀高速冲击方向 y 分量（单位向量，支持斜向/竖直冲击）
+    uint8_t katanaRushHitMask = 0; // 本次高速冲击已命中过的角色位掩码
+    uint8_t rushContactMask = 0;   // 本 tick 角色碰撞检测到的高速冲击目标位掩码
+    // 每个高速冲击目标的接触点/法向（由角色碰撞写入，技能结算消费）。
+    WeaponContact rushContacts[MAX_ACTORS] = {};
+    uint8_t lightsaberThrown = 0;  // 光剑是否正离手飞行（1=隐藏手持武器/禁用普通接触）
+
     // 武器接触状态（每 tick 由 StepWeapon 写入，由 StepCombat 结算并维护命中去重）。
     uint8_t weaponContactMask = 0; // 本 tick 刃部接触到的其他角色位掩码
     uint8_t weaponHitMask = 0;     // 本次连续接触中已造成伤害的目标位掩码
@@ -244,6 +258,9 @@ struct World {
     uint32_t hitSerial = 0;
     uint32_t hitEventHead = 0; // 下一个写入的环形槽位
     HitEvent hitEvents[MAX_HIT_EVENTS] = {};
+
+    // D9 武器技能实体（POD 固定容量池）。
+    SkillEntity skillEntities[MAX_SKILL_ENTITIES] = {};
 };
 static_assert(std::is_trivially_copyable_v<World>, "World must stay trivially copyable (no pointers/vectors)");
 

@@ -2,6 +2,7 @@
 #include <cmath>
 
 #include "sim/math.h"
+#include "sim/skill/skill.h"
 #include "sim/stickman/body_collision.h"
 #include "sim/stickman/stickman.h"
 #include "sim/types.h"
@@ -635,6 +636,17 @@ void ResolveActorBodyCollisions(World& world) {
                 }
 
                 anyContact = true;
+
+                // D9 打刀高速冲击：记录本次角色碰撞中的冲击目标，稍后在 StepSkillEntities
+                // 中按“每次冲击每目标只结算一次 10 点伤害”。实际扣血放在姿态更新之后，
+                // 便于致命时用当前姿态正确初始化布娃娃。
+                if (a.katanaRushTicks > 0) {
+                    skill::RecordKatanaRushContact(world, i, j, contactB, bestNormal);
+                }
+                if (b.katanaRushTicks > 0) {
+                    skill::RecordKatanaRushContact(world, j, i, contactA, bestNormal * -1.0f);
+                }
+
                 const float half = bestDepth * 0.5f;
                 if (a.dead != 0) {
                     RagdollTranslate(a, -bestNormal * half);

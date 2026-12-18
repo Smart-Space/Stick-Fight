@@ -1,0 +1,859 @@
+#include <algorithm>
+#include <cmath>
+
+#include "sim/skill/skill.h"
+#include "sim/sim.h"
+#include "sim/stickman/body_collision.h"
+#include "sim/stickman/stickman.h"
+#include "sim/types.h"
+#include "sim/weapon/weapon_swing.h"
+#include "sim/world.h"
+
+namespace sf {
+
+namespace {
+
+// 刀剑类大招通用参数（katana / lightsaber 共用）。
+constexpr float kUltimateWaveSpeed = 300.0f;          // 新月冲击波飞行速度（世界单位/秒）
+constexpr float kUltimateWaveRadius = 38.0f;          // 新月冲击波碰撞半径（世界单位）
+constexpr float kUltimateWaveAngleStep = kPi / 9.0f;  // 相邻新月冲击波夹角 20°（π/9）
+constexpr int kUltimateWaveHitstopTicks = 0;          // 大招无额外停帧
+constexpr uint8_t kUltimateWaveHitEffect = 0;         // 大招无额外打击特效
+
+// 投掷光剑刃部碰撞采样。
+constexpr int kThrownBladeSamples = 6; // 投掷光剑刃部碰撞采样点数量
+// 新月冲击波碰撞目标时的推开参数（冲击波自身不被阻挡、不消失，只会推开目标）。
+constexpr float kCrescentWeaponClashRecoil = 4.0f;        // 撞到持有武器时附加给武器的角速度（rad/s）
+constexpr float kCrescentWeaponHolderPushSpeed = 220.0f;  // 撞到持有武器时推开武器持有者的速度增量（世界单位/秒）
+constexpr float kWeaponAngularSpeedLimit = 60.0f;         // 武器角速度上限（rad/s）
+constexpr int kWeaponClashSamples = 6;                    // 武器轴碰撞采样点数量
+constexpr float kCrescentThrownRecoilSpeed = 140.0f;      // 新月撞到投掷光剑时推开它的速度增量（世界单位/秒）
+constexpr float kCrescentThrownSpinKick = 8.0f;           // 新月撞到投掷光剑时附加的角速度扰动（rad/s）
+constexpr float kCrescentOrbPushSpeed = 200.0f;           // 新月推开光球时的速度增量（世界单位/秒）
+constexpr float kCrescentWavePushSpeed = 140.0f;          // 新月推开其他新月波时的速度增量（世界单位/秒）
+constexpr float kThrownWeaponClashRecoil = 4.0f;          // 投掷光剑撞到其他手持武器时给武器的角速度反冲（rad/s）
+constexpr float kThrownWeaponClashSpinKick = 3.0f;        // 投掷光剑撞到其他手持武器时自身的角速度扰动（rad/s）
+constexpr float kThrownAngularSpeedFallback = 60.0f;      // 未设置角速度上限时的统一上限（rad/s）
+
+float SkillCross2(Vec2 a, Vec2 b) {
+    return a.x * b.y - a.y * b.x;
+}
+
+Vec2 MoveTowardVec(Vec2 current, Vec2 target, float maxDelta) {
+    const Vec2 delta = target - current;
+    const float len = Length(delta);
+    if (len <= maxDelta || len <= 1e-6f) {
+        return target;
+    }
+    return current + delta * (maxDelta / len);
+}
+
+void ClampThrownAngularSpeed(SkillEntity& entity) {
+    const float limit =
+        (entity.angularSpeedLimit > 0.0f) ? entity.angularSpeedLimit : kThrownAngularSpeedFallback;
+    entity.angularVel = Clamp(entity.angularVel, -limit, limit);
+}
+
+// 物理碰撞响应：只改变被撞的投掷光剑速度与角速度（不额外推动角色，避免命中滑动）。
+// normalToTarget 从投掷光剑指向被撞目标；只有正在靠近目标时才反弹。
+void ApplyThrownBounce(SkillEntity& entity, Vec2 contactPoint, Vec2 normalToTarget, Vec2 targetVel) {
+    const float nLen = Length(normalToTarget);
+    if (nLen <= 1e-4f) {
+        return;
+    }
+    const Vec2 normal = normalToTarget / nLen;
+    const Vec2 relVel = entity.vel - targetVel;
+    const float vn = Dot(relVel, normal);
+    if (vn <= 0.0f) {
+        return; // 已在远离/平行目标，不重复施加反弹
+    }
+    const float restitution = Clamp(entity.restitution, 0.0f, 1.0f);
+    const Vec2 impulseOnEntity = normal * (-(1.0f + restitution) * vn);
+    entity.vel += impulseOnEntity;
+    const Vec2 lever = contactPoint - entity.pos;
+    const float torque = SkillCross2(lever, impulseOnEntity);
+    entity.angularVel += torque * entity.collisionSpin;
+    ClampThrownAngularSpeed(entity);
+}
+
+bool IsValidActorIndex(int index) {
+    return index >= 0 && index < MAX_ACTORS;
+}
+
+// 取角色当前骨架：活人用程序姿态（已经是本 tick 世界坐标），死人用布娃娃当前节点。
+void SolveActorSkeletonCurrent(const World& world, const Actor& actor, StickSkeleton& out) {
+    if (actor.dead != 0) {
+        SolveRagdollSkeleton(actor.ragdoll, 1.0f, out);
+        return;
+    }
+    SolveStickSkeleton(world.tune, actor.pose, out);
+}
+
+// 圆形技能实体 vs 角色身体节点：返回是否重叠，并给出体表接触点/法向（从技能实体指向身体）。
+// outNode 可选取重叠最深的身体节点，借助其 part/limb 信息把冲击波推力施加到对应身体部位。
+bool FindCircleBodyOverlap(const World& world, const Actor& actor, Vec2 center, float radius,
+                           Vec2& outPoint, Vec2& outNormal, BodyNode* outNode = nullptr) {
+    StickBody body{};
+    BuildStickBody(world, actor, {0.0f, 0.0f}, body);
+    bool found = false;
+    float bestDepth = 0.0f;
+    for (int i = 0; i < body.count; ++i) {
+        const BodyNode& node = body.nodes[i];
+        const Vec2 delta = node.center - center;
+        const float rSum = radius + node.radius;
+        const float distSq = LengthSq(delta);
+        if (distSq >= rSum * rSum) {
+            continue;
+        }
+        const float dist = std::sqrt(distSq);
+        const Vec2 normal = (dist > 1e-4f) ? (delta / dist) : Vec2{0.0f, 1.0f};
+        const float depth = rSum - dist;
+        if (!found || depth > bestDepth) {
+            found = true;
+            bestDepth = depth;
+            outNormal = normal;
+            outPoint = node.center - normal * node.radius;
+            if (outNode != nullptr) {
+                *outNode = node;
+            }
+        }
+    }
+    return found;
+}
+
+// 旋转中的投掷光剑（中心 + 当前角度）vs 角色身体节点：按刃长均匀采样，返回重叠点/法向。
+bool FindSpinningBladeBodyOverlap(const World& world, const Actor& actor, Vec2 center, float angle,
+                                  float length, float bladeRadius, Vec2& outPoint,
+                                  Vec2& outNormal) {
+    StickBody body{};
+    BuildStickBody(world, actor, {0.0f, 0.0f}, body);
+    const Vec2 dir = {std::cos(angle), std::sin(angle)};
+    const float halfLen = std::max(0.0f, length) * 0.5f;
+    bool found = false;
+    float bestDepth = 0.0f;
+    for (int si = 0; si < kThrownBladeSamples; ++si) {
+        const float u = static_cast<float>(si) / static_cast<float>(kThrownBladeSamples - 1);
+        const float along = (-1.0f + 2.0f * u) * halfLen;
+        const Vec2 sample = center + dir * along;
+        for (int ni = 0; ni < body.count; ++ni) {
+            const BodyNode& node = body.nodes[ni];
+            const Vec2 delta = node.center - sample;
+            const float rSum = bladeRadius + node.radius;
+            const float distSq = LengthSq(delta);
+            if (distSq >= rSum * rSum) {
+                continue;
+            }
+            const float dist = std::sqrt(distSq);
+            // 反弹法向取“投掷光剑中心 -> 被撞身体节点”，避免长刃穿过身体时
+            // 采样点落到另一侧导致法向反向、无法产生碰撞反弹。
+            const Vec2 centerDelta = node.center - center;
+            const Vec2 normal =
+                (LengthSq(centerDelta) > 1e-6f) ? Normalize(centerDelta) : Vec2{0.0f, 1.0f};
+            const float depth = rSum - dist;
+            if (!found || depth > bestDepth) {
+                found = true;
+                bestDepth = depth;
+                outNormal = normal;
+                outPoint = node.center - normal * node.radius;
+            }
+        }
+    }
+    return found;
+}
+
+// 把掷出的光剑收回持有者手里（或超时消失）：恢复手持状态并同步捕获瞬间的旋转，
+// 使重新出现的武器延续滚动角速度而不是瞬间跳角。
+void FinishThrownLightsaber(World& world, SkillEntity& entity, bool caught) {
+    if (IsValidActorIndex(entity.ownerIndex)) {
+        Actor& owner = world.actors[entity.ownerIndex];
+        if (owner.lightsaberThrown != 0) {
+            owner.lightsaberThrown = 0;
+            if (caught) {
+                // 捕获瞬间把武器握点同步到当前手心，避免二级摆握点速度产生跳变。
+                StickSkeleton skel{};
+                SolveActorSkeletonCurrent(world, owner, skel);
+                const Vec2 handPos = (owner.weaponHand != 0) ? skel.handR : skel.handL;
+                owner.weaponPose.grip = handPos;
+                owner.weaponPose.prevGrip = handPos;
+                owner.weaponPose.gripVel = {};
+                owner.weaponPose.angle = WrapAngle(entity.angle);
+                owner.weaponPose.prevAngle = owner.weaponPose.angle;
+                owner.weaponPose.angularVel = entity.angularVel;
+            }
+        }
+    }
+    entity.active = 0;
+}
+
+void DeactivateSkillEntity(SkillEntity& entity) {
+    entity.active = 0;
+}
+
+// 技能实体命中角色后统一走 ApplySkillDamage 并标记本次实体对该目标只命中一次。
+void HitActorWithEntity(World& world, SkillEntity& entity, int targetIndex, Vec2 point,
+                        Vec2 normal) {
+    const uint8_t bit = static_cast<uint8_t>(1u << targetIndex);
+    entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
+    skill::ApplySkillDamage(world, entity.ownerIndex, targetIndex, entity.damage, point, normal,
+                            entity.weaponKind, entity.hitstopTicks, entity.spawnHitEffect != 0);
+}
+
+// 新月冲击波与角色手持武器/投掷光剑的碰撞：冲击波不会被挡下或消失，
+// 只推开武器持有者并给武器角速度反冲 / 推开投掷中的光剑。
+void ResolveCrescentWaveWeaponPush(World& world, SkillEntity& wave) {
+    if (wave.kind != SKILL_ENTITY_CRESCENT_WAVE) {
+        return;
+    }
+    // 仅对其他角色（不推自己）的武器做碰撞。
+    for (int ownerIndex = 0; ownerIndex < MAX_ACTORS; ++ownerIndex) {
+        if (ownerIndex == wave.ownerIndex) {
+            continue; // 自己的武器不与自己的冲击波碰撞
+        }
+        const uint8_t ownerBit = static_cast<uint8_t>(1u << ownerIndex);
+        if ((wave.weaponHitMask & ownerBit) != 0) {
+            continue;
+        }
+        Actor& owner = world.actors[ownerIndex];
+        if (owner.active == 0 || owner.dead != 0 || owner.lightsaberThrown != 0) {
+            continue;
+        }
+        const WeaponTuning& wt = owner.weaponTuning;
+        const WeaponPose& wp = owner.weaponPose;
+        const Vec2 weaponDir = {std::cos(wp.angle), std::sin(wp.angle)};
+        const float length = std::max(4.0f, wt.length);
+        bool hit = false;
+        for (int si = 0; si < kWeaponClashSamples; ++si) {
+            const float u = static_cast<float>(si) / static_cast<float>(kWeaponClashSamples - 1);
+            const Vec2 sample = wp.grip + weaponDir * (length * u);
+            const float rSum = std::max(0.0f, wt.collisionRadius) + wave.radius;
+            if (LengthSq(sample - wave.pos) < rSum * rSum) {
+                hit = true;
+                break;
+            }
+        }
+        if (!hit) {
+            continue;
+        }
+        // 推力方向从冲击波中心指向持有者（不取武器采样点，避免长武器穿到波后方时反向推）。
+        Vec2 pushDir = owner.pos - wave.pos;
+        if (LengthSq(pushDir) < 1e-6f) {
+            pushDir = wave.dir;
+        } else {
+            pushDir = Normalize(pushDir);
+        }
+        wave.weaponHitMask = static_cast<uint8_t>(wave.weaponHitMask | ownerBit);
+        // 武器被震开（反作用角速度），持有者也被冲击波推开。
+        const Vec2 leverDir = wave.pos - wp.grip;
+        const float side = weaponDir.x * leverDir.y - weaponDir.y * leverDir.x;
+        const float sign = (side >= 0.0f) ? 1.0f : -1.0f;
+        owner.weaponPose.angularVel = Clamp(
+            owner.weaponPose.angularVel + sign * kCrescentWeaponClashRecoil,
+            -kWeaponAngularSpeedLimit, kWeaponAngularSpeedLimit);
+        owner.vel += pushDir * kCrescentWeaponHolderPushSpeed;
+    }
+
+    // 飞行中的投掷光剑也是武器本体：被冲击波推开并产生旋转扰动，冲击波继续前进。
+    for (int ei = 0; ei < MAX_SKILL_ENTITIES; ++ei) {
+        SkillEntity& thrown = world.skillEntities[ei];
+        if (thrown.active == 0 || thrown.kind != SKILL_ENTITY_THROWN_LIGHTSABER ||
+            thrown.ownerIndex == wave.ownerIndex) {
+            continue;
+        }
+        const uint8_t ownerBit = static_cast<uint8_t>(1u << thrown.ownerIndex);
+        if ((wave.weaponHitMask & ownerBit) != 0) {
+            continue;
+        }
+        const Vec2 bladeDir = {std::cos(thrown.angle), std::sin(thrown.angle)};
+        const float halfLen = std::max(0.0f, thrown.length) * 0.5f;
+        const float bladeRadius = std::max(0.5f, thrown.bladeRadius);
+        const float rSum = bladeRadius + wave.radius;
+        bool hit = false;
+        for (int si = 0; si < kThrownBladeSamples; ++si) {
+            const float u = static_cast<float>(si) / static_cast<float>(kThrownBladeSamples - 1);
+            const Vec2 sample = thrown.pos + bladeDir * ((-1.0f + 2.0f * u) * halfLen);
+            if (LengthSq(sample - wave.pos) < rSum * rSum) {
+                hit = true;
+                break;
+            }
+        }
+        if (!hit) {
+            continue;
+        }
+        wave.weaponHitMask = static_cast<uint8_t>(wave.weaponHitMask | ownerBit);
+        Vec2 away = thrown.pos - wave.pos;
+        if (LengthSq(away) < 1e-6f) {
+            away = {-bladeDir.y, bladeDir.x};
+        } else {
+            away = Normalize(away);
+        }
+        thrown.vel += away * kCrescentThrownRecoilSpeed;
+        const float spinSign = (SkillCross2(away, bladeDir) >= 0.0f) ? 1.0f : -1.0f;
+        thrown.angularVel += spinSign * kCrescentThrownSpinKick;
+        ClampThrownAngularSpeed(thrown);
+    }
+}
+
+// 新月冲击波推开其他“非武器本体”技能效果（光球、其他新月波）：
+// - 光球自身不可碰撞但会被冲击波推开（速度/方向改变，不消失）；
+// - 其他批次的新月波被推开（速度与飞行方向改变，不消失）；
+// - 同一次大招生成的三道波互不推挤；自己的光球不与自己的冲击波碰撞。
+void ResolveCrescentWaveSkillEntityPush(World& world, int selfIndex, SkillEntity& wave) {
+    for (int ei = 0; ei < MAX_SKILL_ENTITIES; ++ei) {
+        if (ei == selfIndex) {
+            continue;
+        }
+        SkillEntity& other = world.skillEntities[ei];
+        if (other.active == 0) {
+            continue;
+        }
+        if (other.kind == SKILL_ENTITY_LIGHTSABER_ORB) {
+            if (other.ownerIndex == wave.ownerIndex) {
+                continue; // 自己的光球不推挤自己的冲击波
+            }
+            const uint8_t bit = static_cast<uint8_t>(1u << other.ownerIndex);
+            if ((wave.effectHitMask & bit) != 0) {
+                continue;
+            }
+            const float rSum = wave.radius + other.radius;
+            if (LengthSq(other.pos - wave.pos) >= rSum * rSum) {
+                continue;
+            }
+            wave.effectHitMask = static_cast<uint8_t>(wave.effectHitMask | bit);
+            Vec2 away = other.pos - wave.pos;
+            away = (LengthSq(away) > 1e-6f) ? Normalize(away) : wave.dir;
+            other.vel += away * kCrescentOrbPushSpeed;
+            const float speed = Length(other.vel);
+            if (speed > 1e-4f) {
+                other.dir = other.vel / speed;
+                other.angle = std::atan2(other.dir.y, other.dir.x);
+            }
+            continue;
+        }
+        if (other.kind == SKILL_ENTITY_CRESCENT_WAVE) {
+            const bool sameCast = other.ownerIndex == wave.ownerIndex &&
+                                  other.spawnTick == wave.spawnTick;
+            if (sameCast) {
+                continue; // 同一次大招生成的并排三道波互不推挤
+            }
+            const uint8_t bit = static_cast<uint8_t>(1u << other.ownerIndex);
+            if ((wave.effectHitMask & bit) != 0) {
+                continue;
+            }
+            const float rSum = wave.radius + other.radius;
+            if (LengthSq(other.pos - wave.pos) >= rSum * rSum) {
+                continue;
+            }
+            wave.effectHitMask = static_cast<uint8_t>(wave.effectHitMask | bit);
+            Vec2 away = other.pos - wave.pos;
+            away = (LengthSq(away) > 1e-6f) ? Normalize(away) : wave.dir;
+            other.vel += away * kCrescentWavePushSpeed;
+            const float speed = Length(other.vel);
+            if (speed > 1e-4f) {
+                other.dir = other.vel / speed;
+                other.angle = std::atan2(other.dir.y, other.dir.x);
+            }
+        }
+    }
+}
+
+// 投掷光剑 vs 其他角色手中的武器：可以碰撞，影响投掷光剑与对方武器的速度/角速度。
+// 每个目标武器每次投掷只触发一次碰撞反应（weaponHitMask 去重）。
+void ResolveThrownVsHeldWeapons(World& world, SkillEntity& thrown) {
+    if (thrown.kind != SKILL_ENTITY_THROWN_LIGHTSABER) {
+        return;
+    }
+    const Vec2 thrownDir = {std::cos(thrown.angle), std::sin(thrown.angle)};
+    const float halfLen = std::max(0.0f, thrown.length) * 0.5f;
+    const float thrownRadius = std::max(0.5f, thrown.bladeRadius);
+
+    for (int ownerIndex = 0; ownerIndex < MAX_ACTORS; ++ownerIndex) {
+        if (ownerIndex == thrown.ownerIndex) {
+            continue;
+        }
+        const uint8_t ownerBit = static_cast<uint8_t>(1u << ownerIndex);
+        if ((thrown.weaponHitMask & ownerBit) != 0) {
+            continue;
+        }
+        Actor& owner = world.actors[ownerIndex];
+        if (owner.active == 0 || owner.dead != 0 || owner.lightsaberThrown != 0) {
+            continue;
+        }
+        const WeaponTuning& wt = owner.weaponTuning;
+        const WeaponPose& wp = owner.weaponPose;
+        const Vec2 heldDir = {std::cos(wp.angle), std::sin(wp.angle)};
+        const float heldLength = std::max(4.0f, wt.length);
+        const float heldRadius = std::max(0.0f, wt.collisionRadius);
+
+        bool found = false;
+        float bestDepth = 0.0f;
+        Vec2 bestNormal{};
+        Vec2 bestPoint{};
+        float bestHeldU = 0.0f;
+        for (int si = 0; si < kThrownBladeSamples; ++si) {
+            const float u = static_cast<float>(si) / static_cast<float>(kThrownBladeSamples - 1);
+            const Vec2 thrownSample = thrown.pos + thrownDir * ((-1.0f + 2.0f * u) * halfLen);
+            for (int hi = 0; hi < kWeaponClashSamples; ++hi) {
+                const float hu = static_cast<float>(hi) / static_cast<float>(kWeaponClashSamples - 1);
+                const Vec2 heldSample = wp.grip + heldDir * (heldLength * hu);
+                const Vec2 delta = heldSample - thrownSample;
+                const float rSum = thrownRadius + heldRadius;
+                const float distSq = LengthSq(delta);
+                if (distSq >= rSum * rSum) {
+                    continue;
+                }
+                const float dist = std::sqrt(distSq);
+                const float depth = rSum - dist;
+                if (!found || depth > bestDepth) {
+                    found = true;
+                    bestDepth = depth;
+                    bestNormal = (dist > 1e-4f) ? (delta / dist) : Vec2{1.0f, 0.0f};
+                    bestPoint = heldSample;
+                    bestHeldU = hu;
+                }
+            }
+        }
+        if (!found) {
+            continue;
+        }
+        thrown.weaponHitMask = static_cast<uint8_t>(thrown.weaponHitMask | ownerBit);
+
+        // 计算被撞武器采样点的近似速度（握点速度 + 角速度 x 力臂），用于反弹判定。
+        const Vec2 heldPerp = {-heldDir.y, heldDir.x};
+        const float heldLever = heldLength * bestHeldU;
+        const Vec2 heldSampleVel = wp.gripVel + heldPerp * (wp.angularVel * heldLever);
+        ApplyThrownBounce(thrown, bestPoint, bestNormal, heldSampleVel);
+
+        // 对方武器被撞得产生反作用角速度；投掷光剑同时有额外旋转扰动。
+        const Vec2 heldLeverVec = bestPoint - wp.grip;
+        const float side = SkillCross2(heldLeverVec, bestNormal);
+        const float sign = (side >= 0.0f) ? 1.0f : -1.0f;
+        owner.weaponPose.angularVel = Clamp(
+            owner.weaponPose.angularVel + sign * kThrownWeaponClashRecoil,
+            -kWeaponAngularSpeedLimit, kWeaponAngularSpeedLimit);
+        thrown.angularVel += sign * kThrownWeaponClashSpinKick;
+        ClampThrownAngularSpeed(thrown);
+    }
+}
+
+// 武器/技能默认规则说明：
+// - 光球（LIGHTSABER_ORB）：不可被武器格挡、无视地形；对角色命中造成伤害且命中后不消失，
+//   飞满有限射程才消散；其他新月冲击波可以把它推开。
+// - 投掷光剑：本身是武器本体，按武器规则不碰持有者与地形，可撞角色/武器（当前用刃部碰撞角色）。
+// - 新月冲击波：无限射程且无视地形，不会因碰撞消失（仅飞出地图外时回收）；对角色持续
+//   推着走（每 tick 推开直到不再重叠，伤害每目标一次），并推开手持武器、投掷光剑、光球
+//   与其他批次的新月波，自身保持原速度前进。
+// 具体参数由各武器文件设置，这里只实现通用的实体推进与命中。
+
+} // namespace
+
+void ResetActorSkillState(Actor& actor) {
+    actor.katanaRushTicks = 0;       // 取消进行中的打刀冲击
+    actor.katanaRushDirX = 1.0f;     // 复位冲击方向 x 分量
+    actor.katanaRushDirY = 0.0f;     // 复位冲击方向 y 分量
+    actor.katanaRushHitMask = 0;     // 清空本次冲击命中记录
+    actor.rushContactMask = 0;       // 清空待结算碰撞目标
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        actor.rushContacts[i] = WeaponContact{};
+    }
+    actor.lightsaberThrown = 0;      // 恢复光剑在手状态
+}
+
+namespace skill {
+
+SkillEntity* SpawnSkillEntity(World& world) {
+    for (int i = 0; i < MAX_SKILL_ENTITIES; ++i) {
+        if (world.skillEntities[i].active == 0) {
+            world.skillEntities[i] = SkillEntity{};
+            world.skillEntities[i].active = 1;
+            return &world.skillEntities[i];
+        }
+    }
+    return nullptr;
+}
+
+void SolveWeaponHandAim(const Actor& actor, const StickSkeleton& skeleton, Vec2& outHandPos,
+                        Vec2& outHandDir) {
+    const int handIndex = (actor.weaponHand != 0) ? 1 : 0;
+    outHandPos = (handIndex == 0) ? skeleton.handL : skeleton.handR;
+    const Vec2 elbow = (handIndex == 0) ? skeleton.elbowL : skeleton.elbowR;
+    const Vec2 forearm = outHandPos - elbow;
+    if (LengthSq(forearm) > 1e-6f) {
+        outHandDir = Normalize(forearm);
+    } else {
+        outHandDir = {static_cast<float>(actor.facing >= 0 ? 1 : -1), 0.0f};
+    }
+}
+
+void ApplySkillDamage(World& world, int attackerIndex, int targetIndex, int damage, Vec2 point,
+                      Vec2 normal, uint8_t weaponKind, int hitstopTicks, bool spawnHitEffect) {
+    if (!IsValidActorIndex(attackerIndex) || !IsValidActorIndex(targetIndex) ||
+        attackerIndex == targetIndex || damage <= 0) {
+        return;
+    }
+    Actor& target = world.actors[targetIndex];
+    if (target.active == 0 || target.dead != 0) {
+        return;
+    }
+
+    target.hp = std::max(0, target.hp - damage);
+    target.lastHurtTick = world.tick; // 受伤后血条显示 1 秒的计时起点
+
+    if (hitstopTicks > 0) {
+        world.freezeTicks = std::max(world.freezeTicks, hitstopTicks);
+    }
+
+    if (spawnHitEffect) {
+        // 写入既有命中事件环形缓冲：渲染层按 weaponKind 播放原武器打击特效（特效不变）。
+        const uint32_t serial = world.hitSerial + 1u;
+        world.hitSerial = serial;
+        HitEvent& event = world.hitEvents[world.hitEventHead];
+        event = HitEvent{};
+        event.serial = serial;
+        event.weaponKind = weaponKind;
+        event.attackerIndex = static_cast<uint8_t>(attackerIndex);
+        event.targetIndex = static_cast<uint8_t>(targetIndex);
+        event.point = point;
+        event.normal = normal;
+        event.valid = 1;
+        world.hitEventHead = (world.hitEventHead + 1u) % static_cast<uint32_t>(MAX_HIT_EVENTS);
+    }
+
+    if (target.hp <= 0 && target.dead == 0) {
+        Vec2 fallDir = normal;
+        if (LengthSq(fallDir) < 1e-6f) {
+            const Actor& attacker = world.actors[attackerIndex];
+            fallDir = {static_cast<float>(attacker.facing >= 0 ? 1 : -1), 0.0f};
+        }
+        InitRagdoll(world, targetIndex, fallDir);
+    }
+}
+
+void SpawnCrescentUltimate(World& world, int actorIndex, Vec2 origin, Vec2 baseDir, int damage,
+                           uint8_t weaponKind) {
+    if (!IsValidActorIndex(actorIndex) || damage <= 0) {
+        return;
+    }
+    const Actor& actor = world.actors[actorIndex];
+    Vec2 handDir = baseDir;
+    if (LengthSq(handDir) < 1e-6f) {
+        handDir = {static_cast<float>(actor.facing >= 0 ? 1 : -1), 0.0f}; // 退化兜底：朝向前方
+    }
+    handDir = Normalize(handDir);
+    const Vec2 handPos = origin;
+
+    for (int step = -1; step <= 1; ++step) {
+        const float angleOffset = static_cast<float>(step) * kUltimateWaveAngleStep; // 三道波按步长对称展开
+        const float c = std::cos(angleOffset);
+        const float s = std::sin(angleOffset);
+        const Vec2 dir = {handDir.x * c - handDir.y * s, handDir.x * s + handDir.y * c};
+        SkillEntity* entity = SpawnSkillEntity(world);
+        if (entity == nullptr) {
+            break;
+        }
+        entity->kind = SKILL_ENTITY_CRESCENT_WAVE;
+        entity->ownerIndex = static_cast<uint8_t>(actorIndex);
+        entity->weaponKind = weaponKind;
+        entity->phase = 0;
+        entity->hitMask = 0;
+        entity->spawnTick = world.tick; // 同一大招批次的新月波组号（组内互不碰撞）
+        entity->spawnHitEffect = kUltimateWaveHitEffect;
+        entity->hitstopTicks = kUltimateWaveHitstopTicks;
+        entity->damage = damage;
+        entity->ageTicks = 0;
+        entity->lifeTicks = 0; // 无限射程：不按存活时间过期
+        entity->pos = origin; // 三道新月共用同一个起点（手位置或光剑剑尖）
+        entity->prevPos = entity->pos;
+        entity->origin = entity->pos;
+        entity->dir = dir;
+        entity->vel = dir * kUltimateWaveSpeed;
+        entity->angle = std::atan2(dir.y, dir.x);
+        entity->prevAngle = entity->angle;
+        entity->angularVel = 0.0f;
+        entity->radius = kUltimateWaveRadius;
+        entity->length = 0.0f;
+        entity->bladeRadius = 0.0f;
+        entity->traveled = 0.0f;
+        entity->maxDistance = 0.0f; // 无限射程：不按飞行距离过期
+        entity->returnSpeed = 0.0f;
+        entity->catchRadius = 0.0f;
+    }
+}
+
+} // namespace skill
+
+void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
+    // 每 tick 先清空上一 tick 记录的高速冲击碰撞缓存（真实碰撞会在本 tick 的
+    // ResolveActorBodyCollisions 里重新写入）。
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        Actor& actor = world.actors[i];
+        actor.rushContactMask = 0;
+        for (int j = 0; j < MAX_ACTORS; ++j) {
+            actor.rushContacts[j] = WeaponContact{};
+        }
+    }
+
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        Actor& actor = world.actors[i];
+        if (actor.active == 0 || actor.dead != 0) {
+            continue;
+        }
+
+        const bool eHeld = Held(cmds[i].buttons, BTN_DASH);  // E = 武器小技能
+        const bool ePrev = Held(actor.prevButtons, BTN_DASH);
+        const bool ePressed = eHeld && !ePrev;               // E 只在按下的边沿触发
+        const bool ultHeld = Held(cmds[i].buttons, BTN_ULT); // Space = 武器大招
+        const bool ultPrev = Held(actor.prevButtons, BTN_ULT);
+        const bool ultPressed = ultHeld && !ultPrev;         // Space 只在按下的边沿触发
+
+        // 正在高速冲击：每 tick 由技能模块按人物指向方向重新锁定冲击速度
+        // （控制器跳过普通加减速、重力与跳跃输入）。
+        if (actor.katanaRushTicks > 0) {
+            skill::ApplyKatanaRushVelocity(actor);
+        }
+
+        if (!ePressed && !ultPressed) {
+            continue;
+        }
+
+        // 施放方向取当前姿态骨架（手/剑方向在武器技能内部按需使用）。
+        StickSkeleton skel{};
+        SolveStickSkeleton(world.tune, actor.pose, skel);
+
+        if (ePressed) {
+            if (actor.weaponKind == WeaponKind::Katana) {
+                const bool left = Held(cmds[i].buttons, BTN_LEFT);
+                const bool right = Held(cmds[i].buttons, BTN_RIGHT);
+                const bool up = Held(cmds[i].buttons, BTN_UP);
+                const bool down = Held(cmds[i].buttons, BTN_DOWN);
+                const float aimX = static_cast<float>((right ? 1 : 0) - (left ? 1 : 0));
+                const float aimY = static_cast<float>((up ? 1 : 0) - (down ? 1 : 0));
+                Vec2 aimDir{};
+                if (aimX != 0.0f || aimY != 0.0f) {
+                    aimDir = Normalize(Vec2{aimX, aimY}); // WASD 八向指向方向（含斜向/竖直）
+                } else {
+                    aimDir = {static_cast<float>(actor.facing >= 0 ? 1 : -1), 0.0f};
+                }
+                skill::ActivateKatanaSmall(world, i, skel, aimDir);
+            } else if (actor.weaponKind == WeaponKind::Lightsaber) {
+                skill::ActivateLightsaberSmall(world, i, skel);
+            }
+            // 其他武器尚未实现技能：E 仍走 controller 中旧的冲刺占位。
+        }
+
+        if (ultPressed) {
+            if (actor.weaponKind == WeaponKind::Katana) {
+                skill::ActivateKatanaUltimate(world, i, skel);
+            } else if (actor.weaponKind == WeaponKind::Lightsaber) {
+                skill::ActivateLightsaberUltimate(world, i, skel);
+            }
+        }
+    }
+}
+
+void StepSkillEntities(World& world) {
+    // 1) 打刀高速冲击：消费角色碰撞记录的目标并扣伤害；冲击时长按 tick 递减。
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        Actor& actor = world.actors[i];
+        if (actor.active == 0) {
+            continue;
+        }
+        if (actor.dead != 0) {
+            actor.katanaRushTicks = 0;
+            actor.rushContactMask = 0;
+            continue;
+        }
+        if (actor.katanaRushTicks > 0 || actor.rushContactMask != 0) {
+            skill::UpdateKatanaRush(world, i);
+        }
+    }
+
+    // 2) 技能实体推进与命中。
+    for (int ei = 0; ei < MAX_SKILL_ENTITIES; ++ei) {
+        SkillEntity& entity = world.skillEntities[ei];
+        if (entity.active == 0) {
+            continue;
+        }
+
+        entity.prevPos = entity.pos;
+        entity.prevAngle = entity.angle;
+        ++entity.ageTicks;
+
+        if (entity.kind == SKILL_ENTITY_LIGHTSABER_ORB) {
+            entity.pos += entity.vel * DT;
+            entity.traveled += Length(entity.vel) * DT;
+
+            // 光球不会因命中角色而消失：继续沿手方向飞到最大距离（有限射程），
+            // 每个目标每次光球只结算一次伤害（hitMask 去重），可依次穿过多个角色。
+            for (int ti = 0; ti < MAX_ACTORS; ++ti) {
+                if (ti == entity.ownerIndex) {
+                    continue;
+                }
+                Actor& target = world.actors[ti];
+                if (target.active == 0 || target.dead != 0) {
+                    continue;
+                }
+                const uint8_t bit = static_cast<uint8_t>(1u << ti);
+                if ((entity.hitMask & bit) != 0) {
+                    continue;
+                }
+                Vec2 point{};
+                Vec2 normal{};
+                if (!FindCircleBodyOverlap(world, target, entity.pos, entity.radius, point, normal)) {
+                    continue;
+                }
+                HitActorWithEntity(world, entity, ti, point, normal);
+            }
+            if (entity.traveled >= entity.maxDistance ||
+                (entity.lifeTicks > 0 && entity.ageTicks >= entity.lifeTicks)) {
+                DeactivateSkillEntity(entity);
+            }
+            continue;
+        }
+
+        if (entity.kind == SKILL_ENTITY_THROWN_LIGHTSABER) {
+            if (entity.phase == 0) {
+                // 掷出阶段：按出手时的线速度/角速度做物理推进；没有固定转速，
+                // 是否旋转取决于出手时继承的光剑角速度与途中碰撞。
+                entity.pos += entity.vel * DT;
+                entity.traveled += Length(entity.vel) * DT;
+                entity.angle = WrapAngle(entity.angle + entity.angularVel * DT);
+                if (entity.angularDamping > 0.0f) {
+                    entity.angularVel *= std::max(0.0f, 1.0f - entity.angularDamping * DT);
+                }
+                ClampThrownAngularSpeed(entity);
+                if (entity.traveled >= entity.maxDistance) {
+                    entity.phase = 1; // 达到最大距离后进入飞回阶段
+                }
+            } else {
+                // 飞回阶段：用有限转向加速度追向持有者当前持武器手的位置（不是瞬移改速度），
+                // 因此途中碰撞产生的速度/角速度变化也会真实影响回程轨迹。
+                Vec2 targetHand = entity.origin;
+                bool hasOwner = false;
+                if (IsValidActorIndex(entity.ownerIndex)) {
+                    const Actor& owner = world.actors[entity.ownerIndex];
+                    if (owner.active != 0) {
+                        StickSkeleton skel{};
+                        SolveActorSkeletonCurrent(world, owner, skel);
+                        targetHand = (owner.weaponHand != 0) ? skel.handR : skel.handL;
+                        hasOwner = true;
+                    }
+                }
+                const Vec2 toOwner = targetHand - entity.pos;
+                const float dist = Length(toOwner);
+                if (hasOwner && dist <= entity.catchRadius) {
+                    // 回到手中：恢复手持渲染与武器二级摆角度/角速度。
+                    FinishThrownLightsaber(world, entity, true);
+                    continue;
+                }
+                const Vec2 dir = (dist > 1e-5f) ? (toOwner / dist) : entity.dir;
+                entity.dir = dir;
+                const Vec2 desiredVel = dir * entity.returnSpeed;
+                if (entity.returnSteerAccel > 0.0f) {
+                    entity.vel = MoveTowardVec(entity.vel, desiredVel,
+                                               entity.returnSteerAccel * DT);
+                } else {
+                    entity.vel = desiredVel;
+                }
+                entity.pos += entity.vel * DT;
+                entity.traveled += Length(entity.vel) * DT;
+                entity.angle = WrapAngle(entity.angle + entity.angularVel * DT);
+                if (entity.angularDamping > 0.0f) {
+                    entity.angularVel *= std::max(0.0f, 1.0f - entity.angularDamping * DT);
+                }
+                ClampThrownAngularSpeed(entity);
+            }
+
+            // 旋转刃部命中角色：造成伤害（每目标每次投掷只命中一次），并发生物理碰撞，
+            // 碰撞会改变投掷光剑的速度与角速度，之后继续飞行并返程。
+            for (int ti = 0; ti < MAX_ACTORS; ++ti) {
+                if (ti == entity.ownerIndex) {
+                    continue;
+                }
+                Actor& target = world.actors[ti];
+                if (target.active == 0 || target.dead != 0) {
+                    continue;
+                }
+                const uint8_t bit = static_cast<uint8_t>(1u << ti);
+                if ((entity.hitMask & bit) != 0) {
+                    continue;
+                }
+                Vec2 point{};
+                Vec2 normal{};
+                if (!FindSpinningBladeBodyOverlap(world, target, entity.pos, entity.angle,
+                                                  entity.length, entity.bladeRadius, point, normal)) {
+                    continue;
+                }
+                ApplyThrownBounce(entity, point, normal, target.vel);
+                HitActorWithEntity(world, entity, ti, point, normal);
+            }
+
+            // 与途中其他角色的手持武器碰撞：影响投掷光剑和对方武器的速度/旋转。
+            ResolveThrownVsHeldWeapons(world, entity);
+
+            if (entity.lifeTicks > 0 && entity.ageTicks >= entity.lifeTicks) {
+                // 超时保护：未追上持有者也恢复手持状态并回收实体。
+                FinishThrownLightsaber(world, entity, false);
+            }
+            continue;
+        }
+
+        if (entity.kind == SKILL_ENTITY_CRESCENT_WAVE) {
+            entity.pos += entity.vel * DT;
+            entity.traveled += Length(entity.vel) * DT;
+
+            // 新月冲击波无限射程且无视地形，碰撞不会使其消失：只推开其他角色武器、
+            // 武器技能（光球/其他新月波）以及角色，自身保持原速度继续前进。
+            ResolveCrescentWaveWeaponPush(world, entity);
+            ResolveCrescentWaveSkillEntityPush(world, ei, entity);
+
+            // 角色碰撞：伤害仍为每角色每道波只结算一次；但推开是持续的——只要角色
+            // 还与冲击波重叠，每 tick 都作为无限质量圆形实体把角色沿波前推开（推着走），
+            // 死亡布娃娃也会被持续推动但不结算伤害。冲击波自身位置/速度不变。
+            for (int ti = 0; ti < MAX_ACTORS; ++ti) {
+                if (ti == entity.ownerIndex) {
+                    continue;
+                }
+                Actor& target = world.actors[ti];
+                if (target.active == 0) {
+                    continue;
+                }
+                Vec2 point{};
+                Vec2 normal{};
+                if (!FindCircleBodyOverlap(world, target, entity.pos, entity.radius, point, normal)) {
+                    continue;
+                }
+                const uint8_t bit = static_cast<uint8_t>(1u << ti);
+                if (target.dead == 0 && (entity.hitMask & bit) == 0) {
+                    HitActorWithEntity(world, entity, ti, point, normal);
+                }
+                Vec2 wavePos = entity.pos; // 传给圆形碰撞的副本：无限质量（mass=0）不改变冲击波
+                Vec2 waveVel = entity.vel;
+                ResolveActorVsCircleEntity(world, ti, wavePos, entity.radius, waveVel, 0.0f);
+            }
+
+            // 仅飞出地图外时回收（地图内无限飞行，不按时间/距离消失）。
+            const float mapW = static_cast<float>(MAP_W * TILE_SIZE);
+            const float mapH = static_cast<float>(MAP_H * TILE_SIZE);
+            if (entity.pos.x < 0.0f || entity.pos.x > mapW || entity.pos.y < 0.0f ||
+                entity.pos.y > mapH) {
+                DeactivateSkillEntity(entity);
+            }
+            continue;
+        }
+
+        // 未知类型直接回收，避免占槽。
+        DeactivateSkillEntity(entity);
+    }
+}
+
+void HoldSkillEntities(World& world) {
+    for (int i = 0; i < MAX_SKILL_ENTITIES; ++i) {
+        SkillEntity& entity = world.skillEntities[i];
+        if (entity.active != 0) {
+            entity.prevPos = entity.pos;
+            entity.prevAngle = entity.angle;
+        }
+    }
+}
+
+} // namespace sf

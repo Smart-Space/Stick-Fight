@@ -93,8 +93,11 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
     const bool prevUp = Held(a.prevButtons, BTN_UP);
     const bool prevDash = Held(a.prevButtons, BTN_DASH);
     const int axis = (right ? 1 : 0) - (left ? 1 : 0);
+    const bool rushing = (a.katanaRushTicks > 0); // D9：打刀高速冲击期间锁定人物指向方向的冲击速度
+    const bool hasWeaponSkill =
+        (a.weaponKind == WeaponKind::Katana || a.weaponKind == WeaponKind::Lightsaber); // D9：已有武器技能
 
-    if (axis != 0) {
+    if (axis != 0 && !rushing) {
         a.facing = static_cast<int8_t>(axis);
     }
 
@@ -110,63 +113,68 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
         --a.dashCooldown;
     }
 
-    // Horizontal acceleration / friction.
+    // Horizontal acceleration / friction（高速冲击期间由技能速度接管，不做普通加减速）。
     bool grounded = a.onGround != 0;
-    if (axis != 0) {
-        const float target = static_cast<float>(axis) * t.moveSpeed;
-        const float accel = grounded ? t.groundAccel : t.airAccel;
-        a.vel.x = MoveToward(a.vel.x, target, accel * DT);
-    } else if (grounded) {
-        a.vel.x = MoveToward(a.vel.x, 0.0f, t.groundFriction * DT);
+    if (!rushing) {
+        if (axis != 0) {
+            const float target = static_cast<float>(axis) * t.moveSpeed;
+            const float accel = grounded ? t.groundAccel : t.airAccel;
+            a.vel.x = MoveToward(a.vel.x, target, accel * DT);
+        } else if (grounded) {
+            a.vel.x = MoveToward(a.vel.x, 0.0f, t.groundFriction * DT);
+        }
     }
 
     // 功能键各自独立触发：按住 A/D/W/S 的同时按 E 也能生效。
-    if (dash && !prevDash && a.dashCooldown == 0) {
+    // D9：katana / lightsaber 的 E 已由武器技能处理，只有其他武器保留旧冲刺占位。
+    if (!rushing && !hasWeaponSkill && dash && !prevDash && a.dashCooldown == 0) {
         const int dashDir = (axis != 0) ? axis : static_cast<int>(a.facing);
         a.vel.x = static_cast<float>(dashDir) * kDashSpeed;
         a.dashCooldown = kDashCooldownTicks;
     }
 
-    // Jump buffer: remember a W press shortly before landing/contact so the
-    // charge can begin as soon as the actor is supported again.
-    if (up && !prevUp) {
-        a.jumpBufferTicks = t.jumpBufferTicks;
-    } else if (a.jumpBufferTicks > 0) {
-        --a.jumpBufferTicks;
-    }
-
-    // 蓄力起跳：只要持续按住 W 且满足接触条件（或处于 coyote time 内），就开始蓄力。
-    // 一旦开始蓄力，即使离开地面也继续累计，满 40 帧后起跳。
-    const bool canStartCharge = (a.coyoteTicks > 0) || TouchingSolidEntity(world, actorIndex);
-    if (up && a.jumpCharge == 0 && canStartCharge) {
-        a.jumpCharge = 1; // 第一帧
-        a.jumpBufferTicks = 0;
-    } else if (a.jumpCharge > 0 && up) {
-        if (a.jumpCharge < JUMP_CHARGE_TICKS) {
-            ++a.jumpCharge;
+    if (!rushing) {
+        // Jump buffer: remember a W press shortly before landing/contact so the
+        // charge can begin as soon as the actor is supported again.
+        if (up && !prevUp) {
+            a.jumpBufferTicks = t.jumpBufferTicks;
+        } else if (a.jumpBufferTicks > 0) {
+            --a.jumpBufferTicks;
         }
-    }
-    if (!up) {
-        a.jumpCharge = 0; // 提前松开 W，取消蓄力
-        a.jumpBufferTicks = 0;
-    }
-    if (a.jumpCharge >= JUMP_CHARGE_TICKS) {
-        a.vel.y = t.jumpVel;
-        a.onGround = 0;
-        a.coyoteTicks = 0;
-        a.jumpBufferTicks = 0;
-        a.jumpCharge = 0;
-        grounded = false;
-    }
 
-    // Gravity. Holding W while rising lowers gravity -> variable jump height.
-    const float gMul = (up && a.vel.y > 0.0f) ? t.jumpHoldGravityMul : 1.0f;
-    a.vel.y -= t.gravity * gMul * DT;
-    if (down && a.vel.y <= 0.0f) {
-        a.vel.y -= kFastFallAccel * DT; // S：空中加速下坠，可与 A/D 同时使用
-    }
-    if (a.vel.y < -t.maxFallSpeed) {
-        a.vel.y = -t.maxFallSpeed;
+        // 蓄力起跳：只要持续按住 W 且满足接触条件（或处于 coyote time 内），就开始蓄力。
+        // 一旦开始蓄力，即使离开地面也继续累计，满 40 帧后起跳。
+        const bool canStartCharge = (a.coyoteTicks > 0) || TouchingSolidEntity(world, actorIndex);
+        if (up && a.jumpCharge == 0 && canStartCharge) {
+            a.jumpCharge = 1; // 第一帧
+            a.jumpBufferTicks = 0;
+        } else if (a.jumpCharge > 0 && up) {
+            if (a.jumpCharge < JUMP_CHARGE_TICKS) {
+                ++a.jumpCharge;
+            }
+        }
+        if (!up) {
+            a.jumpCharge = 0; // 提前松开 W，取消蓄力
+            a.jumpBufferTicks = 0;
+        }
+        if (a.jumpCharge >= JUMP_CHARGE_TICKS) {
+            a.vel.y = t.jumpVel;
+            a.onGround = 0;
+            a.coyoteTicks = 0;
+            a.jumpBufferTicks = 0;
+            a.jumpCharge = 0;
+            grounded = false;
+        }
+
+        // Gravity. Holding W while rising lowers gravity -> variable jump height.
+        const float gMul = (up && a.vel.y > 0.0f) ? t.jumpHoldGravityMul : 1.0f;
+        a.vel.y -= t.gravity * gMul * DT;
+        if (down && a.vel.y <= 0.0f) {
+            a.vel.y -= kFastFallAccel * DT; // S：空中加速下坠，可与 A/D 同时使用
+        }
+        if (a.vel.y < -t.maxFallSpeed) {
+            a.vel.y = -t.maxFallSpeed;
+        }
     }
 
     (void)grounded;

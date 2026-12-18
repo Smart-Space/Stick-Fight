@@ -395,6 +395,14 @@ void StepWeapon(World& world, int actorIndex) {
 
     wp.prevAngle = wp.angle;
 
+    // D9：光剑被掷出离手期间不做手持二级摆与普通碰撞（实体由技能系统推进，
+    // 飞回手中时 FinishThrownLightsaber 会把捕获瞬间角度/角速度写回 weaponPose）。
+    if (actor.lightsaberThrown != 0) {
+        wp.prevGrip = wp.grip;
+        wp.gripVel = {};
+        return;
+    }
+
     // 更新握点世界位置与速度/加速度估计。
     StickSkeleton skel{};
     SolveActorSkeletonForWeapon(world, actor, skel);
