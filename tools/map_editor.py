@@ -9,6 +9,9 @@
   - 放置/选择/拖动/删除 spawn1..4、弹簧板（spring）、尖刺（spike）、
     加速通道（accel）、虫洞对（wormhole）、移动平台（moving_platform），并编辑其属性。
   - 特殊地形支持横向/竖向摆放；虫洞自动成对（两端同 pair id，删除时成对删除）。
+  - 对象可复制（选中后点“复制”或 Ctrl+D）：特殊地形与移动平台均可复制，保留自身属性；
+    虫洞按对复制并换新 pair id。**不复制对象绑定**：特殊地形副本放到就近的未绑定位置，
+    复制移动平台时不会连同绑定在它上面的特殊地形一起复制。出生点不参与复制。
   - 弹簧板/尖刺/加速通道/虫洞可贴在移动平台任意一边（6px 内）并随平台移动；
     设计器用对象列表标签、画布连线和属性面板标明绑定的移动平台。
   - 撤销/重做（Ctrl+Z / Ctrl+Y）、保存（Ctrl+S）、打开（Ctrl+O）、新建（Ctrl+N）。
@@ -1059,6 +1062,75 @@ class MapDocument:
         except ValueError:
             return False
 
+    def _duplicate_offset(self, source: dict) -> tuple[float, float]:
+        """为副本挑选一个不与移动平台绑定的就近偏移（绑定由几何贴合决定）。"""
+        x = _finite(source.get("x", 0.0))
+        y = _finite(source.get("y", 0.0))
+        w = _finite(source.get("width", 0.0))
+        h = _finite(source.get("height", 0.0))
+        candidates = (
+            (TILE_SIZE, -TILE_SIZE),
+            (-TILE_SIZE, -TILE_SIZE),
+            (TILE_SIZE, TILE_SIZE),
+            (-TILE_SIZE, TILE_SIZE),
+            (2.0 * TILE_SIZE, 0.0),
+            (-2.0 * TILE_SIZE, 0.0),
+            (0.0, -2.0 * TILE_SIZE),
+            (0.0, 2.0 * TILE_SIZE),
+            (TILE_SIZE, 0.0),
+            (-TILE_SIZE, 0.0),
+            (0.0, -TILE_SIZE),
+            (0.0, TILE_SIZE),
+        )
+        fallback: tuple[float, float] | None = None
+        for dx, dy in candidates:
+            nx = max(0.0, min(x + dx, max(0.0, self.pixel_width - w)))
+            ny = max(0.0, min(y + dy, max(0.0, self.pixel_height - h)))
+            offset = (nx - x, ny - y)
+            probe = dict(source)
+            probe["x"] = nx
+            probe["y"] = ny
+            if find_bound_platform(self, probe) is None:
+                return offset
+            if fallback is None:
+                fallback = offset
+        # 没有完全脱离平台的空位时，退回第一个候选偏移（仍会在状态栏提示）。
+        return fallback if fallback is not None else candidates[0]
+
+    def duplicate_object(self, obj: dict) -> list[dict]:
+        """复制可放置对象：特殊地形（弹簧/尖刺/加速通道/虫洞对）与移动平台。
+
+        副本保留自身属性（power/damage/accel/方向/移动参数等），分配新 id；
+        不复制对象绑定关系：
+          - 特殊地形副本会被放到不再贴合移动平台的就近位置；
+          - 复制移动平台时不会连同绑定在它上面的特殊地形一起复制。
+        虫洞按对复制并使用新的 pair id，保证仍然成对。
+        """
+        kind = classify_object(obj)
+        if kind not in SPECIAL_KINDS and kind != "moving_platform":
+            raise ValueError("只能复制特殊地形或移动平台")
+        sources = [obj]
+        new_pair_id: int | None = None
+        if kind == "wormhole":
+            partner = self.wormhole_partner(obj)
+            if partner is None:
+                raise ValueError("虫洞必须成对后才能复制")
+            sources = [obj, partner]
+            new_pair_id = self._next_wormhole_pair_id()
+
+        clones: list[dict] = []
+        for source in sources:
+            dx, dy = self._duplicate_offset(source)
+            clone = copy.deepcopy(source)
+            clone["id"] = self.alloc_object_id()
+            clone["x"] = _finite(source.get("x", 0.0)) + dx
+            clone["y"] = _finite(source.get("y", 0.0)) + dy
+            if new_pair_id is not None:
+                set_wormhole_pair_id(clone, new_pair_id)
+            self.objects.append(clone)
+            clones.append(clone)
+        return clones
+
     def count_entities(self) -> int:
         return sum(1 for obj in self.objects if classify_object(obj) != "spawn")
 
@@ -1189,7 +1261,7 @@ class MapEditorApp:
         zoom_box.bind("<<ComboboxSelected>>", self._on_zoom_changed)
         ttk.Label(
             toolbar,
-            text="Ctrl+Z/Y 撤销重做 · Ctrl+S 保存 · Delete 删除对象",
+            text="Ctrl+Z/Y 撤销重做 · Ctrl+S 保存 · Ctrl+D 复制 · Delete 删除",
             foreground=COLOR_MUTED,
         ).pack(side=tk.RIGHT)
 
@@ -1283,10 +1355,13 @@ class MapEditorApp:
         obj_scroll.pack(side=tk.RIGHT, fill=tk.Y)
         self.object_tree.bind("<<TreeviewSelect>>", self._on_tree_select)
 
-        delete_row = ttk.Frame(list_box)
-        delete_row.pack(fill=tk.X, pady=(round(self._px(4)), 0))
-        ttk.Button(delete_row, text="删除选中对象", command=self.delete_selected).pack(
-            side=tk.LEFT, fill=tk.X, expand=True
+        edit_row = ttk.Frame(list_box)
+        edit_row.pack(fill=tk.X, pady=(round(self._px(4)), 0))
+        ttk.Button(edit_row, text="复制 (Ctrl+D)", command=self.duplicate_selected).pack(
+            side=tk.LEFT, fill=tk.X, expand=True, padx=(0, round(self._px(2)))
+        )
+        ttk.Button(edit_row, text="删除 (Del)", command=self.delete_selected).pack(
+            side=tk.LEFT, fill=tk.X, expand=True, padx=(round(self._px(2)), 0)
         )
 
         self.prop_panel = ttk.LabelFrame(right, text="选中对象属性", padding=round(self._px(6)))
@@ -1323,6 +1398,8 @@ class MapEditorApp:
         self.canvas.bind("<B1-Motion>", self._on_mouse_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_mouse_up)
         self.root.bind("<Delete>", self._on_delete_key)
+        self.root.bind("<Control-d>", self._on_duplicate_key)
+        self.root.bind("<Control-D>", self._on_duplicate_key)
         self.root.bind("<Control-z>", self._on_undo_key)
         self.root.bind("<Control-Z>", self._on_undo_key)
         self.root.bind("<Control-y>", self._on_redo_key)
@@ -1624,7 +1701,7 @@ class MapEditorApp:
         if not mode.startswith("place_wormhole"):
             self._cancel_pending_wormhole()
         descriptions = {
-            "select": "选择/移动对象：点击对象选中并拖动，Delete 删除",
+            "select": "选择/移动对象：点击对象选中并拖动，Ctrl+D 复制对象（不含绑定），Delete 删除",
             "paint_solid": "绘制实心块：在格子内按下并拖动连续绘制",
             "paint_oneway": "绘制单向平台：在格子内按下并拖动连续绘制",
             "erase": "橡皮擦：清除格子内的实心块/单向平台",
@@ -1656,6 +1733,12 @@ class MapEditorApp:
         if self._focus_in_text():
             return None
         self.delete_selected()
+        return "break"
+
+    def _on_duplicate_key(self, _event=None):
+        if self._focus_in_text():
+            return None
+        self.duplicate_selected()
         return "break"
 
     def _on_escape_key(self, _event=None):
@@ -2258,6 +2341,48 @@ class MapEditorApp:
                 set_property(obj, "phase", "float", rounded)
                 self._after_property_change(f"已更新 phase = {format_number(rounded)}")
                 return
+
+    def duplicate_selected(self) -> None:
+        if self.selected is None:
+            self._set_status("请先选中要复制的特殊地形")
+            return
+        kind = classify_object(self.selected)
+        if kind not in SPECIAL_KINDS and kind != "moving_platform":
+            self._set_status("只能复制特殊地形（弹簧/尖刺/加速通道/虫洞）或移动平台")
+            return
+        extra = 2 if kind == "wormhole" else 1
+        if self.mapdoc.count_entities() + extra > MAX_MAP_ENTITIES:
+            messagebox.showwarning("对象过多", f"地图实体数量上限 {MAX_MAP_ENTITIES} 个。")
+            return
+        self._push_undo()
+        try:
+            clones = self.mapdoc.duplicate_object(self.selected)
+        except ValueError as exc:
+            self.undo_stack.pop()
+            self._update_undo_buttons()
+            messagebox.showerror("复制失败", str(exc))
+            self._set_status(f"复制失败：{exc}")
+            return
+        self._set_dirty(True)
+        self.selected = clones[0]
+        self._refresh_all()
+        label = (
+            "虫洞对"
+            if kind == "wormhole"
+            else "移动平台"
+            if kind == "moving_platform"
+            else "特殊地形"
+        )
+        if kind == "moving_platform":
+            suffix = "（不复制绑定在其上的特殊地形）"
+        else:
+            still_bound = any(self._bound_platform(clone) is not None for clone in clones)
+            suffix = (
+                "（当前位置有限，副本可能仍贴合平台）"
+                if still_bound
+                else "（不继承移动平台绑定）"
+            )
+        self._set_status(f"已复制{label}：{self._object_label(clones[0])}{suffix}")
 
     def delete_selected(self) -> None:
         if self.selected is None:
