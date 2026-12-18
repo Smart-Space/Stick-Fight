@@ -37,6 +37,9 @@ constexpr int kSpikeHitCooldownTicks = 45;
 constexpr float kDefaultPlatformSpeed = 60.0f;
 constexpr float kDefaultAccelPower = 5200.0f;
 constexpr float kDefaultAccelMaxSpeed = 520.0f;
+// 风扇式通道：顺风向全功率加速；逆风向时风力减弱到低于空中加速度，
+// 玩家仍能进入/逆行穿过通道，只是速度变慢。
+constexpr float kAccelReverseScale = 0.25f;
 constexpr float kAccelLaneLength = 3.0f * static_cast<float>(TILE_SIZE);
 constexpr float kAccelLaneThickness = 16.0f;
 constexpr float kSpecialTerrainThickness = 10.0f;
@@ -1056,7 +1059,10 @@ void StepMapTriggers(World& world) {
                 if (entity.accelMaxSpeed > 0.0f && along >= entity.accelMaxSpeed) {
                     continue;
                 }
-                float add = entity.accelPower * DT;
+                // 逆着风向进入时只施加减弱后的风力，玩家仍可穿过通道（速度变慢）。
+                const float power =
+                    (along < 0.0f) ? entity.accelPower * kAccelReverseScale : entity.accelPower;
+                float add = power * DT;
                 if (entity.accelMaxSpeed > 0.0f) {
                     add = std::min(add, std::max(0.0f, entity.accelMaxSpeed - along));
                 }

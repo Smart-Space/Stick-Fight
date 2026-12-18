@@ -39,6 +39,23 @@ bool TouchingSolidEntity(const World& w, int self) {
     return false;
 }
 
+// 加速通道相当于风扇：身处区域内即可开始蓄力跳跃，即使脚下没有实体格子
+// （横向/竖向通道常悬空放置）。一旦开始蓄力，离开区域后仍会继续累计。
+bool InAccelLane(const World& w, int self) {
+    const Actor& a = w.actors[self];
+    for (int i = 0; i < w.map.entityCount; ++i) {
+        const MapEntity& e = w.map.entities[i];
+        if (e.active == 0 || e.type != MAP_ENTITY_ACCEL_LANE) {
+            continue;
+        }
+        if (a.pos.x + ACTOR_HALF_W > e.min.x && a.pos.x - ACTOR_HALF_W < e.max.x &&
+            a.pos.y + ACTOR_HALF_H > e.min.y && a.pos.y - ACTOR_HALF_H < e.max.y) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // 角色始终留在当前地图矩形内，防止从顶部/侧边“出框”。
 void ClampActorToWorld(const World& world, Actor& a) {
     const float minX = ACTOR_HALF_W;
@@ -145,7 +162,8 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
 
         // 蓄力起跳：只要持续按住 W 且满足接触条件（或处于 coyote time 内），就开始蓄力。
         // 一旦开始蓄力，即使离开地面也继续累计，满 40 帧后起跳。
-        const bool canStartCharge = (a.coyoteTicks > 0) || TouchingSolidEntity(world, actorIndex);
+        const bool canStartCharge = (a.coyoteTicks > 0) || TouchingSolidEntity(world, actorIndex) ||
+                                    InAccelLane(world, actorIndex);
         if (up && a.jumpCharge == 0 && canStartCharge) {
             a.jumpCharge = 1; // 第一帧
             a.jumpBufferTicks = 0;

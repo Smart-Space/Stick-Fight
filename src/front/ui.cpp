@@ -65,6 +65,39 @@ void DrawUi(World& world, Tuning& liveTune, WeaponDB& weapons, const AbilityDB& 
     }
 
     ImGui::Separator();
+    ImGui::TextUnformatted("Map switching (Debug)");
+    if (!state.maps.empty()) {
+        const int mapCount = static_cast<int>(state.maps.size());
+        int mapIndex = state.selectedMap;
+        if (mapIndex < 0) {
+            mapIndex = 0;
+        } else if (mapIndex >= mapCount) {
+            mapIndex = mapCount - 1;
+        }
+        if (ImGui::BeginCombo("Map", state.maps[static_cast<size_t>(mapIndex)].name.c_str())) {
+            for (int i = 0; i < mapCount; ++i) {
+                const bool isSelected = (i == mapIndex);
+                if (ImGui::Selectable(state.maps[static_cast<size_t>(i)].name.c_str(), isSelected)) {
+                    state.selectedMap = i;
+                }
+                if (isSelected) {
+                    ImGui::SetItemDefaultFocus();
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::Button("Load map")) {
+            actions.loadMap = true;
+            actions.mapPath = state.maps[static_cast<size_t>(mapIndex)].path;
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("respawns actors on the selected map");
+        ImGui::Text("Current: %s", state.currentMapName.empty() ? "-" : state.currentMapName.c_str());
+    } else {
+        ImGui::TextDisabled("No maps found in assets/maps");
+    }
+
+    ImGui::Separator();
 
     // --- Live tuning panel (foundation for D5 drag sliders) ---
     ImGui::TextUnformatted("Tuning (live, applied every tick)");

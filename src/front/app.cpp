@@ -2,6 +2,7 @@
 #include <cmath>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include <raylib.h>
 #if defined(SF_DEBUG_UI) && SF_DEBUG_UI
@@ -36,6 +37,21 @@ std::string EnsureTrailingSlash(std::string s) {
     if (!s.empty() && s.back() != '/' && s.back() != '\\') {
         s.push_back('/');
     }
+    return s;
+}
+
+std::string BaseName(const std::string& path) {
+    const size_t slash = path.find_last_of("/\\");
+    return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+std::string MapLabel(const std::string& path) {
+    return path.empty() ? std::string("Built-in fallback") : BaseName(path);
+}
+
+// Windows 下 filesystem 生成反斜杠、拼接的默认路径用正斜杠；比较前统一。
+std::string NormalizeSlashes(std::string s) {
+    std::replace(s.begin(), s.end(), '\\', '/');
     return s;
 }
 
@@ -80,6 +96,34 @@ fs::path FindProjectRoot(const fs::path& start) {
         cur = parent;
     }
     return {};
+}
+
+// 枚举 assets/maps 下的可切换地图；第一项固定为内置回退地图。
+// 编辑器另存的新地图只要放进该目录，下次启动即可在 Debug 面板中选中。
+std::vector<front::MapEntry> DiscoverMaps(const fs::path& dir) {
+    std::vector<front::MapEntry> entries;
+    entries.push_back(front::MapEntry{"Built-in (fallback)", ""});
+    std::error_code ec;
+    if (!IsDir(dir)) {
+        return entries;
+    }
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const fs::path& p = it->path();
+        if (!fs::is_regular_file(p, ec) || ec) {
+            continue;
+        }
+        std::string ext = p.extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        if (ext != ".tmj" && ext != ".json" && ext != ".txt") {
+            continue;
+        }
+        entries.push_back(front::MapEntry{Utf8FromPath(p.filename()), Utf8FromPath(p)});
+    }
+    std::sort(entries.begin() + 1, entries.end(),
+              [](const front::MapEntry& a, const front::MapEntry& b) { return a.name < b.name; });
+    return entries;
 }
 #endif
 
@@ -167,7 +211,8 @@ int RunApp() {
     front::audio::Init();
 
     const std::string root = ResolveRoot();
-    const std::string mapPath = root + "assets/maps/arena.tmj";
+    const std::string defaultMapPath = root + "assets/maps/arena.tmj";
+    std::string currentMapPath = defaultMapPath;
     const std::string weaponDirPath = root + "assets/data/weapons";
     const std::string abilityPath = root + "assets/data/abilities.json";
     const std::string tunePath = root + "config/default/tuning.json";
@@ -213,6 +258,16 @@ int RunApp() {
     uiState.showDebug = false;
 #if defined(SF_DEBUG_UI) && SF_DEBUG_UI
     uiState.showDebug = true;
+    uiState.maps = DiscoverMaps(fs::path(PathFromUtf8(root)) / "assets/maps");
+    for (size_t i = 0; i < uiState.maps.size(); ++i) {
+        if (NormalizeSlashes(uiState.maps[i].path) == NormalizeSlashes(currentMapPath)) {
+            uiState.selectedMap = static_cast<int>(i);
+            break;
+        }
+    }
+    TraceLog(LOG_INFO, "Discovered %d switchable maps; initial: %s",
+             static_cast<int>(uiState.maps.size()),
+             uiState.maps[static_cast<size_t>(uiState.selectedMap)].name.c_str());
 #endif
     // 默认预览刀剑类的 katana；找不到时用列表第一把。
     for (size_t i = 0; i < weapons.weapons.size(); ++i) {
@@ -256,19 +311,30 @@ int RunApp() {
         }
     };
 
-    auto resetToLive = [&]() {
-        WorldInit(world, liveSeed, liveTune, mapPath.c_str());
+    // 用指定地图重置世界（角色重生、tick 归零、特效清空）。
+    auto loadWorld = [&](const char* path) {
+        WorldInit(world, liveSeed, liveTune, path);
         applyPreviewWeapon();
         acc = 0.0;
         prevTime = GetTime();
         processedHitSerial = world.hitSerial;
         front::ClearHitEffects();
+    };
+
+    auto resetToLive = [&]() {
+        loadWorld(currentMapPath.c_str());
         statusMessage = "Live run (seed " + std::to_string(liveSeed) + ")";
     };
 
     auto applyActions = [&](const front::UiActions& a) {
         if (a.reset) {
             resetToLive();
+        }
+        if (a.loadMap) {
+            currentMapPath = a.mapPath;
+            loadWorld(currentMapPath.c_str());
+            uiState.currentMapName = MapLabel(currentMapPath);
+            statusMessage = "Loaded map: " + uiState.currentMapName;
         }
 
         if (a.saveTuning) {
@@ -308,6 +374,7 @@ int RunApp() {
         }
     };
 
+    uiState.currentMapName = MapLabel(currentMapPath);
     resetToLive();
 
     front::Camera cam;
