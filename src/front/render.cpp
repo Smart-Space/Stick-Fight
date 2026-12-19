@@ -20,6 +20,17 @@ Rectangle WorldRectToScreen(const Camera& cam, sf::Vec2 center, float w, float h
     return {tl.x, tl.y, w * cam.zoom, h * cam.zoom};
 }
 
+// raylib 开启了背面剔除，DrawTriangle 需要固定绕序：raylib 2D 正交投影下
+// 屏幕坐标负面积（顺时针）才是正面。这里统一调整为负面积，避免朝左/朝下的
+// 锯齿因绕序相反被剔除而只显示底座。
+void DrawTriangleVisible(Vector2 v1, Vector2 v2, Vector2 v3, Color color) {
+    const float area = (v2.x - v1.x) * (v3.y - v1.y) - (v2.y - v1.y) * (v3.x - v1.x);
+    if (area > 0.0f) {
+        std::swap(v2, v3);
+    }
+    DrawTriangle(v1, v2, v3, color);
+}
+
 // 当前仅使用明亮配色
 constexpr Color kBackdrop{228, 239, 250, 255};
 constexpr Color kBorder{150, 190, 230, 255};
@@ -339,7 +350,7 @@ void DrawWorld(const World& world, float alpha, const Camera& cam) {
                     const float y1 =
                         r.y + r.height * static_cast<float>(t + 1) / static_cast<float>(teeth);
                     const float mid = (y0 + y1) * 0.5f;
-                    DrawTriangle({tipX, mid}, {baseEdgeX, y0}, {baseEdgeX, y1}, kSpikeBody);
+                    DrawTriangleVisible({tipX, mid}, {baseEdgeX, y0}, {baseEdgeX, y1}, kSpikeBody);
                 }
             } else {
                 // 朝上/朝下：横向排列锯齿，底座在朝向的反侧。
@@ -356,7 +367,7 @@ void DrawWorld(const World& world, float alpha, const Camera& cam) {
                     const float x1 =
                         r.x + r.width * static_cast<float>(t + 1) / static_cast<float>(teeth);
                     const float mid = (x0 + x1) * 0.5f;
-                    DrawTriangle({mid, tipY}, {x0, baseEdgeY}, {x1, baseEdgeY}, kSpikeBody);
+                    DrawTriangleVisible({mid, tipY}, {x0, baseEdgeY}, {x1, baseEdgeY}, kSpikeBody);
                 }
             }
         } else if (entity.type == MAP_ENTITY_ACCEL_LANE) {
