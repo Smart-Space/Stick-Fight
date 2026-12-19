@@ -16,8 +16,8 @@ namespace {
 
 // D9 技能渲染参数（全部为世界单位或 0..255 颜色分量）。
 constexpr int kOrbAlpha = 128;                    // 大光球填充透明度（0..255，约 50%）
-constexpr float kCrescentOuterRadius = 27.0f;     // 新月形冲击波外弧半径（世界单位）
-constexpr float kCrescentInnerRadius = 19.0f;     // 新月中部内弧半径（世界单位，尖端收窄）
+constexpr float kCrescentOuterRadius = 32.0f;     // 新月形冲击波外弧半径（世界单位）
+constexpr float kCrescentInnerRadius = 24.0f;     // 新月中部内弧半径（世界单位，尖端收窄）
 constexpr float kCrescentHalfAngle = 1.08f;       // 新月半张角（rad，约 62°）
 constexpr int kCrescentArcSegments = 10;          // 新月弧线分段数
 constexpr int kCrescentPointCount = (kCrescentArcSegments + 1) * 2; // 三角带顶点数量

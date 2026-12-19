@@ -202,6 +202,29 @@ bool PropertyNumberAny(const Json& object, std::initializer_list<std::string_vie
     return false;
 }
 
+// 四向朝向（模拟坐标，Y 向上）：up / down / left / right。
+bool TryParseFourWayFacing(std::string_view text, Vec2& outDir) {
+    const std::string key = CompactKey(text);
+    if (key == "up" || key == "u") {
+        outDir = {0.0f, 1.0f};
+        return true;
+    }
+    if (key == "down" || key == "d") {
+        outDir = {0.0f, -1.0f};
+        return true;
+    }
+    if (key == "left" || key == "l") {
+        outDir = {-1.0f, 0.0f};
+        return true;
+    }
+    if (key == "right" || key == "r") {
+        outDir = {1.0f, 0.0f};
+        return true;
+    }
+    return false;
+}
+
+// 兼容旧地图的 horizontal / vertical（仅表示长边轴），未写时按矩形宽高判断。
 bool IsVerticalObject(const Json& object) {
     const std::string orientation = CompactKey(PropertyString(object, "orientation", ""));
     if (orientation == "vertical" || orientation == "v") {
@@ -461,11 +484,14 @@ void ParseObjectLayer(const Json& layer, TileMap& map) {
         if (nameKey == "spring" || nameKey == "springboard" || nameKey == "bouncepad" ||
             nameKey == "jumppad") {
             MapEntity& entity = AllocateEntity(map, MAP_ENTITY_SPRING);
-            const bool vertical = IsVerticalObject(object);
+            Vec2 facing{};
+            const bool hasFacing = TryParseFourWayFacing(PropertyString(object, "orientation", ""), facing);
+            const bool vertical = hasFacing ? (facing.x != 0.0f) : IsVerticalObject(object);
             const float defaultW = vertical ? kSpecialTerrainThickness : static_cast<float>(TILE_SIZE);
             const float defaultH = vertical ? static_cast<float>(TILE_SIZE) : kSpecialTerrainThickness;
             ObjectToSimRect(object, mapPixelH, defaultW, defaultH, entity.min, entity.max);
-            entity.springDir = ParseDirection(object, vertical ? Vec2{-1.0f, 0.0f} : Vec2{0.0f, 1.0f});
+            const Vec2 fallbackDir = hasFacing ? facing : (vertical ? Vec2{-1.0f, 0.0f} : Vec2{0.0f, 1.0f});
+            entity.springDir = ParseDirection(object, fallbackDir);
             float power = PropertyNumberOr(object, "power", kDefaultSpringPower);
             if (!(power > 0.0f) || !std::isfinite(power)) {
                 power = kDefaultSpringPower;
@@ -481,10 +507,14 @@ void ParseObjectLayer(const Json& layer, TileMap& map) {
         if (nameKey == "spike" || nameKey == "spikes" || nameKey == "hazard" ||
             nameKey == "hazards") {
             MapEntity& entity = AllocateEntity(map, MAP_ENTITY_SPIKE);
-            const bool vertical = IsVerticalObject(object);
+            Vec2 facing{};
+            const bool hasFacing = TryParseFourWayFacing(PropertyString(object, "orientation", ""), facing);
+            const bool vertical = hasFacing ? (facing.x != 0.0f) : IsVerticalObject(object);
             const float defaultW = vertical ? kSpecialTerrainThickness : static_cast<float>(TILE_SIZE);
             const float defaultH = vertical ? static_cast<float>(TILE_SIZE) : kSpecialTerrainThickness;
             ObjectToSimRect(object, mapPixelH, defaultW, defaultH, entity.min, entity.max);
+            const Vec2 fallbackDir = hasFacing ? facing : (vertical ? Vec2{-1.0f, 0.0f} : Vec2{0.0f, 1.0f});
+            entity.spikeDir = ParseDirection(object, fallbackDir);
             float damage = PropertyNumberOr(object, "damage", static_cast<float>(kDefaultSpikeDamage));
             if (!std::isfinite(damage)) {
                 damage = static_cast<float>(kDefaultSpikeDamage);
@@ -502,12 +532,14 @@ void ParseObjectLayer(const Json& layer, TileMap& map) {
             nameKey == "speedboostlane" || nameKey == "boost" || nameKey == "boostlane" ||
             nameKey == "speedlane") {
             MapEntity& entity = AllocateEntity(map, MAP_ENTITY_ACCEL_LANE);
-            const bool vertical = IsVerticalObject(object);
+            Vec2 facing{};
+            const bool hasFacing = TryParseFourWayFacing(PropertyString(object, "orientation", ""), facing);
+            const bool vertical = hasFacing ? (facing.y != 0.0f) : IsVerticalObject(object);
             const float defaultW = vertical ? kAccelLaneThickness : kAccelLaneLength;
             const float defaultH = vertical ? kAccelLaneLength : kAccelLaneThickness;
             ObjectToSimRect(object, mapPixelH, defaultW, defaultH, entity.min, entity.max);
-            entity.accelDir =
-                ParseDirection(object, vertical ? Vec2{0.0f, 1.0f} : Vec2{1.0f, 0.0f});
+            const Vec2 fallbackDir = hasFacing ? facing : (vertical ? Vec2{0.0f, 1.0f} : Vec2{1.0f, 0.0f});
+            entity.accelDir = ParseDirection(object, fallbackDir);
             float power = 0.0f;
             if (!PropertyNumberAny(object, {"accel", "acceleration", "power", "strength"},
                                    power) ||
@@ -531,7 +563,9 @@ void ParseObjectLayer(const Json& layer, TileMap& map) {
         if (nameKey == "wormhole" || nameKey == "wormholes" || nameKey == "portal" ||
             nameKey == "portals" || nameKey == "teleporter" || nameKey == "teleporters") {
             MapEntity& entity = AllocateEntity(map, MAP_ENTITY_WORMHOLE);
-            const bool vertical = IsVerticalObject(object);
+            Vec2 facing{};
+            const bool hasFacing = TryParseFourWayFacing(PropertyString(object, "orientation", ""), facing);
+            const bool vertical = hasFacing ? (facing.x != 0.0f) : IsVerticalObject(object);
             const float defaultW = vertical ? kDefaultWormholeH : kDefaultWormholeW;
             const float defaultH = vertical ? kDefaultWormholeW : kDefaultWormholeH;
             ObjectToSimRect(object, mapPixelH, defaultW, defaultH, entity.min, entity.max);
@@ -1033,13 +1067,25 @@ void StepMapTriggers(World& world) {
                     actor.hp = std::max(0, actor.hp - entity.spikeDamage);
                     actor.lastHurtTick = world.tick;
                 }
-                const float centerX = (entity.min.x + entity.max.x) * 0.5f;
-                const float dir = (actor.pos.x >= centerX) ? 1.0f : -1.0f;
-                actor.vel.x += dir * 180.0f;
-                actor.vel.y = std::max(actor.vel.y, 260.0f);
+                Vec2 normal = Normalize(entity.spikeDir);
+                if (LengthSq(normal) <= 0.5f) {
+                    normal = {0.0f, 1.0f};
+                }
+                const Vec2 center{(entity.min.x + entity.max.x) * 0.5f, (entity.min.y + entity.max.y) * 0.5f};
+                const Vec2 tangent{-normal.y, normal.x};
+                const float side = Dot(actor.pos - center, tangent) >= 0.0f ? 1.0f : -1.0f;
+                // 沿尖刺朝向弹开（不减慢已有更快速度），再沿切线方向略微推开。
+                constexpr float kSpikeKnockback = 260.0f;
+                constexpr float kSpikeKnockbackSide = 180.0f;
+                const float along = Dot(actor.vel, normal);
+                if (along < kSpikeKnockback) {
+                    actor.vel += normal * (kSpikeKnockback - along);
+                }
+                actor.vel += tangent * (side * kSpikeKnockbackSide);
                 actor.onGround = 0;
                 if (actor.hp <= 0 && actor.dead == 0) {
-                    InitRagdoll(world, ai, {dir, 0.0f});
+                    const Vec2 ragdollDir = tangent * side;
+                    InitRagdoll(world, ai, LengthSq(ragdollDir) > 0.5f ? ragdollDir : normal);
                 }
             }
         } else if (entity.type == MAP_ENTITY_ACCEL_LANE) {

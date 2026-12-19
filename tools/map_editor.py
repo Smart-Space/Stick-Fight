@@ -8,7 +8,8 @@
   - 绘制实心块（solid）/单向平台（one_way）瓦片，支持拖动连续绘制与橡皮擦。
   - 放置/选择/拖动/删除 spawn1..4、弹簧板（spring）、尖刺（spike）、
     加速通道（accel）、虫洞对（wormhole）、移动平台（moving_platform），并编辑其属性。
-  - 特殊地形支持横向/竖向摆放；虫洞自动成对（两端同 pair id，删除时成对删除）。
+  - 特殊地形支持上/下/左/右四向摆放（兼容旧 horizontal/vertical 地图）；
+    虫洞自动成对（两端同 pair id，删除时成对删除）。
   - 对象可复制（选中后点“复制”或 Ctrl+D）：特殊地形与移动平台均可复制，保留自身属性；
     虫洞按对复制并换新 pair id。**不复制对象绑定**：特殊地形副本放到就近的未绑定位置，
     复制移动平台时不会连同绑定在它上面的特殊地形一起复制。出生点不参与复制。
@@ -204,7 +205,26 @@ def property_number_any(obj: dict, names: tuple[str, ...], fallback: float) -> f
     return _finite(prop.get("value"), fallback)
 
 
+FACING_VALUES = ("up", "down", "left", "right")
+FACING_LABELS = {"up": "上", "down": "下", "left": "左", "right": "右"}
+
+
+def normalize_facing(value: object) -> str | None:
+    """四向朝向：up / down / left / right（也接受 上/下/左/右 与单字母）。"""
+    key = compact_key(value)
+    if key in ("up", "u", "上"):
+        return "up"
+    if key in ("down", "d", "下"):
+        return "down"
+    if key in ("left", "l", "左"):
+        return "left"
+    if key in ("right", "r", "右"):
+        return "right"
+    return None
+
+
 def normalize_orientation(value: object) -> str | None:
+    """兼容旧地图的 horizontal / vertical 长轴轴向。"""
     key = compact_key(value)
     if key in ("vertical", "v", "竖", "竖向"):
         return "vertical"
@@ -213,7 +233,7 @@ def normalize_orientation(value: object) -> str | None:
     return None
 
 
-def object_orientation(obj: dict) -> str:
+def legacy_orientation_axis(obj: dict) -> str:
     explicit = normalize_orientation(property_string(obj, "orientation", ""))
     if explicit is not None:
         return explicit
@@ -222,27 +242,68 @@ def object_orientation(obj: dict) -> str:
     return "vertical" if h > w else "horizontal"
 
 
-def default_direction_tiled(kind: str, orientation: str) -> tuple[float, float]:
-    """返回 Tiled 坐标下的默认方向 (dx, dy)（dy 向下）。"""
-    vertical = orientation == "vertical"
-    if kind == "spring":
-        return (-1.0, 0.0) if vertical else (0.0, -1.0)
+def facing_axis_vertical(kind: str, facing: str) -> bool:
+    """四向朝向对应的长条轴向：竖条返回 True。"""
     if kind == "accel_lane":
-        return (0.0, -1.0) if vertical else (1.0, 0.0)
-    return (0.0, 0.0)
+        return facing in ("up", "down")
+    # spring / spike / wormhole：上下朝向为横条，左右朝向为竖条。
+    return facing in ("left", "right")
+
+
+def default_facing_for_axis(kind: str, axis: str) -> str:
+    """旧 horizontal/vertical 轴向在当前对象类型下的默认四向朝向。"""
+    vertical = axis == "vertical"
+    if kind == "accel_lane":
+        return "up" if vertical else "right"
+    if kind == "spike":
+        return "left" if vertical else "up"
+    if kind == "wormhole":
+        return "left" if vertical else "up"
+    return "left" if vertical else "up"
+
+
+def default_direction_tiled(kind: str, orientation: str) -> tuple[float, float]:
+    """按朝向返回 Tiled 坐标下的方向 (dx, dy)（dy 向下）。"""
+    facing = normalize_facing(orientation)
+    if facing is None:
+        facing = default_facing_for_axis(kind, normalize_orientation(orientation) or "horizontal")
+    if facing == "up":
+        return (0.0, -1.0)
+    if facing == "down":
+        return (0.0, 1.0)
+    if facing == "left":
+        return (-1.0, 0.0)
+    return (1.0, 0.0)
+
+
+def coerce_facing(kind: str, value: object, fallback: str = "up") -> str:
+    explicit = normalize_facing(value)
+    if explicit is not None:
+        return explicit
+    axis = normalize_orientation(value)
+    if axis is not None:
+        return default_facing_for_axis(kind, axis)
+    return fallback
+
+
+def object_vertical_axis(obj: dict, kind: str) -> bool:
+    """对象默认/当前形状是否为竖向长条（与 C++ 解析规则一致）。"""
+    explicit = normalize_facing(property_string(obj, "orientation", ""))
+    if explicit is not None:
+        return facing_axis_vertical(kind, explicit)
+    return legacy_orientation_axis(obj) == "vertical"
 
 
 def object_direction_tiled(obj: dict, kind: str) -> tuple[float, float]:
-    direction = compact_key(property_string(obj, "direction", ""))
-    if direction == "up":
-        return (0.0, -1.0)
-    if direction == "down":
-        return (0.0, 1.0)
-    if direction == "left":
-        return (-1.0, 0.0)
-    if direction == "right":
-        return (1.0, 0.0)
-    fallback = default_direction_tiled(kind, object_orientation(obj))
+    direction = normalize_facing(property_string(obj, "direction", ""))
+    if direction is not None:
+        return default_direction_tiled(kind, direction)
+    explicit_orientation = normalize_facing(property_string(obj, "orientation", ""))
+    fallback = (
+        default_direction_tiled(kind, explicit_orientation)
+        if explicit_orientation is not None
+        else default_direction_tiled(kind, legacy_orientation_axis(obj))
+    )
     prop_x = find_property_any(obj, ("dx", "dirx", "directionx"))
     prop_y = find_property_any(obj, ("dy", "diry", "directiony"))
     dx = _finite(prop_x.get("value"), fallback[0]) if prop_x is not None else fallback[0]
@@ -250,6 +311,19 @@ def object_direction_tiled(obj: dict, kind: str) -> tuple[float, float]:
     if abs(dx) < 1e-6 and abs(dy) < 1e-6:
         return fallback
     return dx, dy
+
+
+def object_facing(obj: dict, kind: str) -> str:
+    """返回对象的四向朝向（优先 direction / dx / dy，再退回 orientation / 几何）。"""
+    dx, dy_tiled = object_direction_tiled(obj, kind)
+    if abs(dx) < 1e-6 and abs(dy_tiled) < 1e-6:
+        explicit = normalize_facing(property_string(obj, "orientation", ""))
+        if explicit is not None:
+            return explicit
+        return default_facing_for_axis(kind, legacy_orientation_axis(obj))
+    if abs(dx) >= abs(dy_tiled):
+        return "right" if dx > 0.0 else "left"
+    return "up" if dy_tiled < 0.0 else "down"
 
 
 def wormhole_pair_id(obj: dict) -> int:
@@ -860,13 +934,17 @@ class MapDocument:
             for member in members:
                 set_wormhole_pair_id(member, pair_id)
             groups[pair_id] = members
-        # 统一属性名为 pair，并补齐缺失的 orientation 默认值。
+        # 统一属性名为 pair，并补齐缺失/无效的 orientation 默认值。
         for pair_id, members in groups.items():
             for member in members:
                 if wormhole_pair_id(member) != pair_id or find_property(member, "pair") is None:
                     set_wormhole_pair_id(member, pair_id)
-                if normalize_orientation(property_string(member, "orientation", "")) is None:
-                    set_property(member, "orientation", "string", object_orientation(member))
+                orientation = property_string(member, "orientation", "")
+                if (
+                    normalize_facing(orientation) is None
+                    and normalize_orientation(orientation) is None
+                ):
+                    set_property(member, "orientation", "string", object_facing(member, "wormhole"))
 
     def wormhole_partner(self, obj: dict) -> dict | None:
         if classify_object(obj) != "wormhole":
@@ -925,54 +1003,58 @@ class MapDocument:
         self.objects.append(obj)
         return obj
 
-    def add_spring(self, col: int, trow: int, orientation: str = "horizontal") -> dict:
+    def _clamp_object_pos(self, x: float, y: float, w: float, h: float) -> tuple[float, float]:
+        x = max(0.0, min(x, max(0.0, self.pixel_width - w)))
+        y = max(0.0, min(y, max(0.0, self.pixel_height - h)))
+        return x, y
+
+    def add_spring(self, col: int, trow: int, orientation: str = "up") -> dict:
         if col < 0 or col >= self.width or trow < 0 or trow >= self.height:
             raise ValueError("弹簧板格子超出地图范围")
-        orient = normalize_orientation(orientation) or "horizontal"
-        if orient == "vertical":
-            w, h = DEFAULT_SPECIAL_THICKNESS, float(TILE_SIZE)
-            x = min((col + 1) * TILE_SIZE - w, max(0.0, self.pixel_width - w))
-            y = min(trow * TILE_SIZE, max(0.0, self.pixel_height - h))
-            x = max(0.0, x)
-            y = max(0.0, y)
-        else:
+        facing = coerce_facing("spring", orientation)
+        if facing in ("up", "down"):
             w, h = float(TILE_SIZE), DEFAULT_SPRING_H
             x = col * TILE_SIZE
-            y = min((trow + 1) * TILE_SIZE - h, max(0.0, self.pixel_height - h))
-            y = max(0.0, y)
+            y = (trow + 1) * TILE_SIZE - h if facing == "up" else trow * TILE_SIZE
+        else:
+            w, h = DEFAULT_SPECIAL_THICKNESS, float(TILE_SIZE)
+            x = (col + 1) * TILE_SIZE - w if facing == "left" else col * TILE_SIZE
+            y = trow * TILE_SIZE
+        x, y = self._clamp_object_pos(x, y, w, h)
         obj = self._new_rect_object("spring", x, y, w, h)
         set_property(obj, "power", "float", DEFAULT_SPRING_POWER)
-        set_property(obj, "orientation", "string", orient)
-        dx, dy = default_direction_tiled("spring", orient)
+        set_property(obj, "orientation", "string", facing)
+        dx, dy = default_direction_tiled("spring", facing)
         set_property(obj, "dx", "float", dx)
         set_property(obj, "dy", "float", dy)
         return obj
 
-    def add_spike(self, col: int, trow: int, orientation: str = "horizontal") -> dict:
+    def add_spike(self, col: int, trow: int, orientation: str = "up") -> dict:
         if col < 0 or col >= self.width or trow < 0 or trow >= self.height:
             raise ValueError("尖刺格子超出地图范围")
-        orient = normalize_orientation(orientation) or "horizontal"
-        if orient == "vertical":
-            w, h = DEFAULT_SPECIAL_THICKNESS, float(TILE_SIZE)
-            x = min((col + 1) * TILE_SIZE - w, max(0.0, self.pixel_width - w))
-            y = min(trow * TILE_SIZE, max(0.0, self.pixel_height - h))
-            x = max(0.0, x)
-            y = max(0.0, y)
-        else:
+        facing = coerce_facing("spike", orientation)
+        if facing in ("up", "down"):
             w, h = float(TILE_SIZE), DEFAULT_SPIKE_H
             x = col * TILE_SIZE
-            y = min((trow + 1) * TILE_SIZE - h, max(0.0, self.pixel_height - h))
-            y = max(0.0, y)
+            y = (trow + 1) * TILE_SIZE - h if facing == "up" else trow * TILE_SIZE
+        else:
+            w, h = DEFAULT_SPECIAL_THICKNESS, float(TILE_SIZE)
+            x = (col + 1) * TILE_SIZE - w if facing == "left" else col * TILE_SIZE
+            y = trow * TILE_SIZE
+        x, y = self._clamp_object_pos(x, y, w, h)
         obj = self._new_rect_object("spike", x, y, w, h)
         set_property(obj, "damage", "int", DEFAULT_SPIKE_DAMAGE)
-        set_property(obj, "orientation", "string", orient)
+        set_property(obj, "orientation", "string", facing)
+        dx, dy = default_direction_tiled("spike", facing)
+        set_property(obj, "dx", "float", dx)
+        set_property(obj, "dy", "float", dy)
         return obj
 
-    def add_accel_lane(self, col: int, trow: int, orientation: str = "horizontal") -> dict:
+    def add_accel_lane(self, col: int, trow: int, orientation: str = "up") -> dict:
         if col < 0 or col >= self.width or trow < 0 or trow >= self.height:
             raise ValueError("加速通道格子超出地图范围")
-        orient = normalize_orientation(orientation) or "horizontal"
-        if orient == "vertical":
+        facing = coerce_facing("accel_lane", orientation)
+        if facing in ("up", "down"):
             w, h = DEFAULT_ACCEL_LANE_THICKNESS, DEFAULT_ACCEL_LANE_LENGTH
             x = col * TILE_SIZE + (TILE_SIZE - w) * 0.5
             y = trow * TILE_SIZE
@@ -980,13 +1062,12 @@ class MapDocument:
             w, h = DEFAULT_ACCEL_LANE_LENGTH, DEFAULT_ACCEL_LANE_THICKNESS
             x = col * TILE_SIZE
             y = trow * TILE_SIZE + (TILE_SIZE - h) * 0.5
-        x = max(0.0, min(x, max(0.0, self.pixel_width - w)))
-        y = max(0.0, min(y, max(0.0, self.pixel_height - h)))
+        x, y = self._clamp_object_pos(x, y, w, h)
         obj = self._new_rect_object("accel", x, y, w, h)
         set_property(obj, "accel", "float", DEFAULT_ACCEL_POWER)
         set_property(obj, "maxSpeed", "float", DEFAULT_ACCEL_MAX_SPEED)
-        set_property(obj, "orientation", "string", orient)
-        dx, dy = default_direction_tiled("accel_lane", orient)
+        set_property(obj, "orientation", "string", facing)
+        dx, dy = default_direction_tiled("accel_lane", facing)
         set_property(obj, "dx", "float", dx)
         set_property(obj, "dy", "float", dy)
         return obj
@@ -995,13 +1076,13 @@ class MapDocument:
         self,
         col: int,
         trow: int,
-        orientation: str = "horizontal",
+        orientation: str = "up",
         pair_id: int | None = None,
     ) -> dict:
         if col < 0 or col >= self.width or trow < 0 or trow >= self.height:
             raise ValueError("虫洞格子超出地图范围")
-        orient = normalize_orientation(orientation) or "horizontal"
-        if orient == "vertical":
+        facing = coerce_facing("wormhole", orientation)
+        if facing_axis_vertical("wormhole", facing):
             w, h = DEFAULT_WORMHOLE_H, DEFAULT_WORMHOLE_W
             x = col * TILE_SIZE + (TILE_SIZE - w) * 0.5
             y = trow * TILE_SIZE
@@ -1009,12 +1090,11 @@ class MapDocument:
             w, h = DEFAULT_WORMHOLE_W, DEFAULT_WORMHOLE_H
             x = col * TILE_SIZE
             y = trow * TILE_SIZE + (TILE_SIZE - h) * 0.5
-        x = max(0.0, min(x, max(0.0, self.pixel_width - w)))
-        y = max(0.0, min(y, max(0.0, self.pixel_height - h)))
+        x, y = self._clamp_object_pos(x, y, w, h)
         if pair_id is None:
             pair_id = self._next_wormhole_pair_id()
         obj = self._new_rect_object("wormhole", x, y, w, h)
-        set_property(obj, "orientation", "string", orient)
+        set_property(obj, "orientation", "string", facing)
         set_wormhole_pair_id(obj, int(pair_id))
         return obj
 
@@ -1024,19 +1104,22 @@ class MapDocument:
         trow1: int,
         col2: int,
         trow2: int,
-        orientation: str = "horizontal",
+        orientation: str = "up",
     ) -> tuple[dict, dict]:
         for col, trow in ((col1, trow1), (col2, trow2)):
             if col < 0 or col >= self.width or trow < 0 or trow >= self.height:
                 raise ValueError("虫洞格子超出地图范围")
         if col1 == col2 and trow1 == trow2:
             raise ValueError("虫洞对的两个位置不能相同")
-        orient = normalize_orientation(orientation)
-        if orient is None:
-            raise ValueError("虫洞方向必须是 horizontal 或 vertical")
+        facing = normalize_facing(orientation)
+        if facing is None:
+            axis = normalize_orientation(orientation)
+            if axis is None:
+                raise ValueError("虫洞朝向必须是 up/down/left/right（上/下/左/右）")
+            facing = default_facing_for_axis("wormhole", axis)
         pair_id = self._next_wormhole_pair_id()
-        first = self.add_wormhole(col1, trow1, orient, pair_id)
-        second = self.add_wormhole(col2, trow2, orient, pair_id)
+        first = self.add_wormhole(col1, trow1, facing, pair_id)
+        second = self.add_wormhole(col2, trow2, facing, pair_id)
         return first, second
 
     def add_moving_platform(self, col: int, trow: int) -> dict:
@@ -1170,7 +1253,7 @@ class MapEditorApp:
         self.dpi_scale = max(0.5, float(root.winfo_fpixels("1i")) / 96.0)
         self.cell = 24  # 逻辑像素/格（75% -> 24，地图逻辑规格仍为 32px/格）
         self.mode_var = tk.StringVar(value="select")
-        self.orientation_var = tk.StringVar(value="horizontal")
+        self.orientation_var = tk.StringVar(value="up")
         self.status_var = tk.StringVar(value="")
         self.zoom_var = tk.StringVar(value="75%")
         self.size_var = tk.StringVar(value="")
@@ -1294,24 +1377,23 @@ class MapEditorApp:
         ):
             self._add_tool_button(tools_box, text, value)
 
-        orient_box = ttk.LabelFrame(left, text="特殊地形摆放方向", padding=round(self._px(4)))
+        orient_box = ttk.LabelFrame(left, text="特殊地形朝向", padding=round(self._px(4)))
         orient_box.pack(side=tk.TOP, fill=tk.X, pady=(0, round(self._px(8))))
         orient_row = ttk.Frame(orient_box)
         orient_row.pack(fill=tk.X)
-        ttk.Radiobutton(
-            orient_row,
-            text="横向",
-            value="horizontal",
-            variable=self.orientation_var,
-            command=self._on_orientation_changed,
-        ).pack(side=tk.LEFT, expand=True)
-        ttk.Radiobutton(
-            orient_row,
-            text="竖向",
-            value="vertical",
-            variable=self.orientation_var,
-            command=self._on_orientation_changed,
-        ).pack(side=tk.LEFT, expand=True)
+        for text, value in (
+            ("上", "up"),
+            ("下", "down"),
+            ("左", "left"),
+            ("右", "right"),
+        ):
+            ttk.Radiobutton(
+                orient_row,
+                text=text,
+                value=value,
+                variable=self.orientation_var,
+                command=self._on_orientation_changed,
+            ).pack(side=tk.LEFT, expand=True)
 
         entity_box = ttk.LabelFrame(left, text="放置对象", padding=round(self._px(4)))
         entity_box.pack(side=tk.TOP, fill=tk.X)
@@ -1692,9 +1774,11 @@ class MapEditorApp:
 
     def _on_orientation_changed(self) -> None:
         self._cancel_pending_wormhole()
-        orientation = self.orientation_var.get()
-        label = "竖向" if orientation == "vertical" else "横向"
-        self._set_status(f"特殊地形摆放方向：{label}（弹簧/尖刺/加速通道/虫洞对）")
+        facing = normalize_facing(self.orientation_var.get()) or "up"
+        label = FACING_LABELS[facing]
+        self._set_status(
+            f"特殊地形朝向：{label} ({facing})（弹簧/尖刺/加速通道/虫洞对）"
+        )
 
     def _on_mode_changed(self) -> None:
         mode = self.mode_var.get()
@@ -1709,11 +1793,11 @@ class MapEditorApp:
             "place_spawn2": "放置出生点 2（spawn2）",
             "place_spawn3": "放置出生点 3（spawn3）",
             "place_spawn4": "放置出生点 4（spawn4）",
-            "place_spring": "放置弹簧板（按所选横向/竖向摆放，可贴在移动平台任意边）",
-            "place_spike": "放置尖刺（按所选横向/竖向摆放，可贴在移动平台任意边）",
-            "place_accel": "放置加速通道（长条渐变，按所选方向横向/竖向摆放）",
+            "place_spring": "放置弹簧板（按所选上/下/左/右朝向贴格边摆放，可贴在移动平台任意边）",
+            "place_spike": "放置尖刺（按所选上/下/左/右朝向贴格边摆放，可贴在移动平台任意边）",
+            "place_accel": "放置加速通道（长条渐变，按所选上/下/左/右朝向摆放）",
             "place_platform": "放置移动平台（顶边贴格底，默认 96×14）",
-            "place_wormhole": "放置虫洞对：依次点击两个格子，自动配对为一对",
+            "place_wormhole": "放置虫洞对：依次点击两个格子，自动配对为一对（上/下为横放，左/右为竖放）",
         }
         self._set_status(descriptions.get(mode, ""))
 
@@ -1807,7 +1891,7 @@ class MapEditorApp:
         kind = classify_object(obj)
         x = _finite(obj.get("x", 0.0))
         y = _finite(obj.get("y", 0.0))
-        orient = "竖向" if object_orientation(obj) == "vertical" else "横向"
+        orient = FACING_LABELS[object_facing(obj, kind)] if kind in SPECIAL_KINDS else ""
         if kind == "spawn":
             index = parse_spawn_index(obj)
             return f"spawn{index + 1 if index >= 0 else '?'}  ({format_number(x)}, {format_number(y)})"
@@ -1916,7 +2000,7 @@ class MapEditorApp:
                 ("y", "Y (px)"),
                 ("width", "宽 (px)"),
                 ("height", "高 (px)"),
-                ("orientation", "朝向 orientation (horizontal/vertical)"),
+                ("orientation", "朝向 orientation (up/down/left/right)"),
                 ("dx", "方向 dx (Tiled)"),
                 ("dy", "方向 dy (Tiled, 下为正)"),
                 ("power", "弹射速度 power"),
@@ -1927,7 +2011,9 @@ class MapEditorApp:
                 ("y", "Y (px)"),
                 ("width", "宽 (px)"),
                 ("height", "高 (px)"),
-                ("orientation", "朝向 orientation (horizontal/vertical)"),
+                ("orientation", "朝向 orientation (up/down/left/right)"),
+                ("dx", "尖端方向 dx (Tiled)"),
+                ("dy", "尖端方向 dy (Tiled, 下为正)"),
                 ("damage", "伤害 damage"),
             ]
         elif kind == "accel_lane":
@@ -1936,9 +2022,9 @@ class MapEditorApp:
                 ("y", "Y (px)"),
                 ("width", "宽 (px)"),
                 ("height", "高 (px)"),
-                ("orientation", "朝向 orientation (horizontal/vertical)"),
-                ("dx", "方向 dx (Tiled)"),
-                ("dy", "方向 dy (Tiled, 下为正)"),
+                ("orientation", "朝向 orientation (up/down/left/right)"),
+                ("dx", "风向 dx (Tiled)"),
+                ("dy", "风向 dy (Tiled, 下为正)"),
                 ("accel", "加速度 accel (px/s²)"),
                 ("maxSpeed", "最高速度 maxSpeed (px/s)"),
             ]
@@ -1948,7 +2034,7 @@ class MapEditorApp:
                 ("y", "Y (px)"),
                 ("width", "宽 (px)"),
                 ("height", "高 (px)"),
-                ("orientation", "朝向 orientation (horizontal/vertical)"),
+                ("orientation", "摆放 orientation (up/down/left/right)"),
             ]
         else:  # moving_platform
             fields = [
@@ -2031,34 +2117,36 @@ class MapEditorApp:
         self.prop_vars["x"].set(format_number(obj.get("x", 0.0)))
         self.prop_vars["y"].set(format_number(obj.get("y", 0.0)))
         if kind in ("spring", "spike", "moving_platform", "accel_lane", "wormhole"):
-            orient = object_orientation(obj)
+            vertical_axis = (
+                object_vertical_axis(obj, kind) if kind in SPECIAL_KINDS else False
+            )
             if kind == "moving_platform":
                 default_w, default_h = DEFAULT_PLATFORM_W, DEFAULT_PLATFORM_H
             elif kind == "accel_lane":
                 default_w = (
                     DEFAULT_ACCEL_LANE_THICKNESS
-                    if orient == "vertical"
+                    if vertical_axis
                     else DEFAULT_ACCEL_LANE_LENGTH
                 )
                 default_h = (
                     DEFAULT_ACCEL_LANE_LENGTH
-                    if orient == "vertical"
+                    if vertical_axis
                     else DEFAULT_ACCEL_LANE_THICKNESS
                 )
             elif kind == "wormhole":
-                default_w = DEFAULT_WORMHOLE_H if orient == "vertical" else DEFAULT_WORMHOLE_W
-                default_h = DEFAULT_WORMHOLE_W if orient == "vertical" else DEFAULT_WORMHOLE_H
+                default_w = DEFAULT_WORMHOLE_H if vertical_axis else DEFAULT_WORMHOLE_W
+                default_h = DEFAULT_WORMHOLE_W if vertical_axis else DEFAULT_WORMHOLE_H
             elif kind == "spring":
-                default_w = DEFAULT_SPECIAL_THICKNESS if orient == "vertical" else float(TILE_SIZE)
-                default_h = float(TILE_SIZE) if orient == "vertical" else DEFAULT_SPRING_H
+                default_w = DEFAULT_SPECIAL_THICKNESS if vertical_axis else float(TILE_SIZE)
+                default_h = float(TILE_SIZE) if vertical_axis else DEFAULT_SPRING_H
             else:  # spike
-                default_w = DEFAULT_SPECIAL_THICKNESS if orient == "vertical" else float(TILE_SIZE)
-                default_h = float(TILE_SIZE) if orient == "vertical" else DEFAULT_SPIKE_H
+                default_w = DEFAULT_SPECIAL_THICKNESS if vertical_axis else float(TILE_SIZE)
+                default_h = float(TILE_SIZE) if vertical_axis else DEFAULT_SPIKE_H
             self.prop_vars["width"].set(format_number(obj.get("width", default_w), default_w))
             self.prop_vars["height"].set(format_number(obj.get("height", default_h), default_h))
         if kind in SPECIAL_KINDS:
-            self.prop_vars["orientation"].set(object_orientation(obj))
-        if kind in ("spring", "accel_lane"):
+            self.prop_vars["orientation"].set(object_facing(obj, kind))
+        if kind in ("spring", "spike", "accel_lane"):
             dx, dy = object_direction_tiled(obj, kind)
             self.prop_vars["dx"].set(format_number(dx))
             self.prop_vars["dy"].set(format_number(dy))
@@ -2118,31 +2206,40 @@ class MapEditorApp:
             return
         raw = self.prop_vars[key].get().strip()
         if key == "orientation":
-            orient = normalize_orientation(raw)
-            if orient is None:
-                self._prop_error("朝向必须是 horizontal 或 vertical")
+            facing = normalize_facing(raw)
+            if facing is None:
+                legacy_axis = normalize_orientation(raw)
+                if legacy_axis is not None:
+                    facing = default_facing_for_axis(kind, legacy_axis)
+            if facing is None:
+                self._prop_error("朝向必须是 up/down/left/right（或 上/下/左/右）")
                 return
-            old_orient = object_orientation(obj)
-            if orient == old_orient:
+            old_facing = object_facing(obj, kind)
+            old_stored = normalize_facing(property_string(obj, "orientation", ""))
+            if facing == old_facing and facing == old_stored:
                 self._load_property_values()
                 return
             self._push_undo()
+            old_vertical = object_vertical_axis(obj, kind)
+            new_vertical = facing_axis_vertical(kind, facing)
             w = _finite(obj.get("width", 0.0))
             h = _finite(obj.get("height", 0.0))
             x = _finite(obj.get("x", 0.0))
             y = _finite(obj.get("y", 0.0))
-            if w > 0.0 and h > 0.0:
+            if old_vertical != new_vertical and w > 0.0 and h > 0.0:
                 cx = x + w * 0.5
                 cy = y + h * 0.5
                 obj["width"], obj["height"] = h, w
                 obj["x"] = cx - h * 0.5
                 obj["y"] = cy - w * 0.5
-            set_property(obj, "orientation", "string", orient)
-            if kind in ("spring", "accel_lane"):
-                dx, dy = default_direction_tiled(kind, orient)
+            set_property(obj, "orientation", "string", facing)
+            if kind in ("spring", "spike", "accel_lane"):
+                dx, dy = default_direction_tiled(kind, facing)
                 set_property(obj, "dx", "float", dx)
                 set_property(obj, "dy", "float", dy)
-            self._after_property_change(f"已更新朝向为 {orient}")
+            self._after_property_change(
+                f"已更新朝向为 {FACING_LABELS[facing]} ({facing})"
+            )
             return
         try:
             value = float(raw)
@@ -2211,7 +2308,7 @@ class MapEditorApp:
             self._after_property_change(f"已更新 {key} = {format_number(value)}")
             return
 
-        if kind in ("spring", "accel_lane") and key in ("dx", "dy"):
+        if kind in ("spring", "spike", "accel_lane") and key in ("dx", "dy"):
             dx, dy = object_direction_tiled(obj, kind)
             if key == "dx":
                 dx = value
@@ -2575,7 +2672,8 @@ class MapEditorApp:
         col, trow, orient = self._pending_wormhole
         if col < 0 or col >= self.mapdoc.width or trow < 0 or trow >= self.mapdoc.height:
             return
-        if orient == "vertical":
+        facing = coerce_facing("wormhole", orient)
+        if facing_axis_vertical("wormhole", facing):
             w, h = DEFAULT_WORMHOLE_H, DEFAULT_WORMHOLE_W
             x = col * TILE_SIZE + (TILE_SIZE - w) * 0.5
             y = trow * TILE_SIZE
@@ -2637,16 +2735,15 @@ class MapEditorApp:
         h_px = y1 - y0
         if kind == "spring":
             canvas.create_rectangle(x0, y0, x1, y1, fill=COLOR_SPRING, outline=COLOR_SPRING_TOP)
-            dx, dy_tiled = object_direction_tiled(obj, "spring")
-            sim_dx, sim_dy = dx, -dy_tiled
-            if h_px > w_px:
+            facing = object_facing(obj, "spring")
+            if facing in ("left", "right"):
                 cap_w = max(self._px(2.0), min(self._px(6.0), w_px * 0.35))
-                cap_left = sim_dx <= 0.0
+                cap_left = facing == "left"
                 cx0 = x0 if cap_left else x1 - cap_w
                 canvas.create_rectangle(cx0, y0, cx0 + cap_w, y1, fill=COLOR_SPRING_TOP, outline="")
             else:
                 cap_h = max(self._px(2.0), min(self._px(6.0), h_px * 0.35))
-                cap_top = sim_dy >= 0.0
+                cap_top = facing == "up"
                 cy0 = y0 if cap_top else y1 - cap_h
                 canvas.create_rectangle(x0, cy0, x1, cy0 + cap_h, fill=COLOR_SPRING_TOP, outline="")
                 if w_px > self._px(26.0):
@@ -2659,43 +2756,53 @@ class MapEditorApp:
                     )
         elif kind == "spike":
             cell_px = self._cell_phys()
-            if h_px > w_px:
-                base_x = x1 - w_px * 0.42
+            facing = object_facing(obj, "spike")
+            tooth_unit = max(self._px(5.0), cell_px * 0.42)
+            if facing in ("left", "right"):
+                point_left = facing == "left"
+                base_w = w_px * 0.42
+                base_x = x1 - base_w if point_left else x0
+                base_edge_x = base_x if point_left else base_x + base_w
+                tip_x = x0 if point_left else x1
                 canvas.create_rectangle(
-                    base_x, y0, x1, y1, fill=COLOR_SPIKE_BASE, outline=COLOR_SPIKE_BASE
+                    base_x, y0, base_x + base_w, y1, fill=COLOR_SPIKE_BASE, outline=COLOR_SPIKE_BASE
                 )
-                teeth = max(1, int(round(h_px / max(self._px(5.0), cell_px * 0.42))))
+                teeth = max(1, int(round(h_px / tooth_unit)))
                 for index in range(teeth):
                     ty0 = y0 + h_px * index / teeth
                     ty1 = y0 + h_px * (index + 1) / teeth
                     mid = (ty0 + ty1) * 0.5
                     canvas.create_polygon(
-                        x0,
+                        tip_x,
                         mid,
-                        base_x,
+                        base_edge_x,
                         ty0,
-                        base_x,
+                        base_edge_x,
                         ty1,
                         fill=COLOR_SPIKE,
                         outline=COLOR_SPIKE_BASE,
                     )
             else:
-                base_y = y0 + h_px * 0.58
+                point_up = facing == "up"
+                base_h = h_px * 0.42
+                base_y = y1 - base_h if point_up else y0
+                base_edge_y = base_y if point_up else base_y + base_h
+                tip_y = y0 if point_up else y1
                 canvas.create_rectangle(
-                    x0, base_y, x1, y1, fill=COLOR_SPIKE_BASE, outline=COLOR_SPIKE_BASE
+                    x0, base_y, x1, base_y + base_h, fill=COLOR_SPIKE_BASE, outline=COLOR_SPIKE_BASE
                 )
-                teeth = max(1, int(round(w_px / max(self._px(5.0), cell_px * 0.42))))
+                teeth = max(1, int(round(w_px / tooth_unit)))
                 for index in range(teeth):
                     tx0 = x0 + w_px * index / teeth
                     tx1 = x0 + w_px * (index + 1) / teeth
                     mid = (tx0 + tx1) * 0.5
                     canvas.create_polygon(
                         mid,
-                        y0,
+                        tip_y,
                         tx0,
-                        base_y,
+                        base_edge_y,
                         tx1,
-                        base_y,
+                        base_edge_y,
                         fill=COLOR_SPIKE,
                         outline=COLOR_SPIKE_BASE,
                     )
@@ -2929,7 +3036,7 @@ class MapEditorApp:
         self.redraw()
 
     def _place_object(self, mode: str, col: int, trow: int) -> None:
-        orientation = normalize_orientation(self.orientation_var.get()) or "horizontal"
+        orientation = normalize_facing(self.orientation_var.get()) or "up"
         if mode == "place_wormhole":
             if self._pending_wormhole is None:
                 self._pending_wormhole = (col, trow, orientation)

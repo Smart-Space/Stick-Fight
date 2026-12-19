@@ -182,9 +182,10 @@ struct MapEntity {
     int8_t moveDir = 1;
     uint8_t movePad = 0;
 
-    // 弹簧起跳方向与速度；尖刺伤害与每角色受击冷却。
+    // 弹簧起跳方向与速度；尖刺朝向（尖端方向）、伤害与每角色受击冷却。
     Vec2 springDir{0.0f, 1.0f};
     float springPower = 0.0f;
+    Vec2 spikeDir{0.0f, 1.0f};
     int spikeDamage = 0;
     uint16_t spikeCooldown[MAX_ACTORS] = {};
 

@@ -291,41 +291,58 @@ void DrawWorld(const World& world, float alpha, const Camera& cam) {
         } else if (entity.type == MAP_ENTITY_SPRING) {
             DrawRectangleRec(r, kSpringBody);
             const float capSize = std::max(1.0f, 3.0f * cam.zoom);
-            if (h > w) {
-                const bool capLeft = entity.springDir.x <= 0.0f;
+            sf::Vec2 dir = sf::Normalize(entity.springDir);
+            if (sf::LengthSq(dir) <= 0.5f) {
+                dir = {0.0f, 1.0f};
+            }
+            const bool horizontalFacing = std::fabs(dir.x) > std::fabs(dir.y);
+            if (horizontalFacing) {
+                const bool capLeft = dir.x < 0.0f;
                 DrawRectangleRec({capLeft ? r.x : r.x + r.width - capSize, r.y, capSize, r.height},
                                  kSpringTop);
             } else {
-                const bool capTop = entity.springDir.y >= 0.0f;
+                const bool capTop = dir.y > 0.0f;
                 DrawRectangleRec({r.x, capTop ? r.y : r.y + r.height - capSize, r.width, capSize},
                                  kSpringTop);
             }
         } else if (entity.type == MAP_ENTITY_SPIKE) {
-            const int teeth = std::max(1, static_cast<int>(std::lround((h > w ? h : w) / 10.0f)));
-            if (h > w) {
-                // 竖直摆放：锯齿朝左，底座在右侧。
-                const float baseX = r.x + r.width * 0.58f;
-                DrawRectangleRec({baseX, r.y, r.x + r.width - baseX, r.height}, kSpikeBase);
-                const int verticalTeeth =
-                    std::max(1, static_cast<int>(std::lround(h / 10.0f)));
-                for (int t = 0; t < verticalTeeth; ++t) {
+            sf::Vec2 dir = sf::Normalize(entity.spikeDir);
+            if (sf::LengthSq(dir) <= 0.5f) {
+                dir = {0.0f, 1.0f};
+            }
+            if (std::fabs(dir.x) > std::fabs(dir.y)) {
+                // 朝左/朝右：竖向排列锯齿，底座在朝向的反侧。
+                const bool pointLeft = dir.x < 0.0f;
+                const float baseW = r.width * 0.42f;
+                const float baseX = pointLeft ? r.x + r.width - baseW : r.x;
+                const float baseEdgeX = pointLeft ? baseX : baseX + baseW;
+                const float tipX = pointLeft ? r.x : r.x + r.width;
+                DrawRectangleRec({baseX, r.y, baseW, r.height}, kSpikeBase);
+                const int teeth = std::max(1, static_cast<int>(std::lround(h / 10.0f)));
+                for (int t = 0; t < teeth; ++t) {
                     const float y0 =
-                        r.y + r.height * static_cast<float>(t) / static_cast<float>(verticalTeeth);
+                        r.y + r.height * static_cast<float>(t) / static_cast<float>(teeth);
                     const float y1 =
-                        r.y + r.height * static_cast<float>(t + 1) / static_cast<float>(verticalTeeth);
+                        r.y + r.height * static_cast<float>(t + 1) / static_cast<float>(teeth);
                     const float mid = (y0 + y1) * 0.5f;
-                    DrawTriangle({r.x, mid}, {baseX, y0}, {baseX, y1}, kSpikeBody);
+                    DrawTriangle({tipX, mid}, {baseEdgeX, y0}, {baseEdgeX, y1}, kSpikeBody);
                 }
             } else {
-                const float baseY = r.y + r.height * 0.58f;
-                DrawRectangleRec({r.x, baseY, r.width, r.height - (baseY - r.y)}, kSpikeBase);
+                // 朝上/朝下：横向排列锯齿，底座在朝向的反侧。
+                const bool pointUp = dir.y > 0.0f;
+                const float baseH = r.height * 0.42f;
+                const float baseY = pointUp ? r.y + r.height - baseH : r.y;
+                const float baseEdgeY = pointUp ? baseY : baseY + baseH;
+                const float tipY = pointUp ? r.y : r.y + r.height;
+                DrawRectangleRec({r.x, baseY, r.width, baseH}, kSpikeBase);
+                const int teeth = std::max(1, static_cast<int>(std::lround(w / 10.0f)));
                 for (int t = 0; t < teeth; ++t) {
                     const float x0 =
                         r.x + r.width * static_cast<float>(t) / static_cast<float>(teeth);
                     const float x1 =
                         r.x + r.width * static_cast<float>(t + 1) / static_cast<float>(teeth);
                     const float mid = (x0 + x1) * 0.5f;
-                    DrawTriangle({mid, r.y}, {x0, baseY}, {x1, baseY}, kSpikeBody);
+                    DrawTriangle({mid, tipY}, {x0, baseEdgeY}, {x1, baseEdgeY}, kSpikeBody);
                 }
             }
         } else if (entity.type == MAP_ENTITY_ACCEL_LANE) {
