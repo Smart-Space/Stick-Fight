@@ -39,9 +39,9 @@ struct UiState {
                                     ACTOR_CONTROL_BOT};
     std::vector<std::string> botModules; // 已加载的 Bot 动态模块显示名
     int selectedBotModule = 0;           // 0 = Idle（不动）；1..N = botModules[index-1]
-    int botReactionTicks = 10;           // 决策反应延迟 tick
-    float botAimNoiseRad = 0.18f;        // 瞄准噪声（弧度）
-    int botDecisionTicks = 6;            // 决策间隔 tick（6 = 10Hz）
+    int botReactionTicks = 22;           // 决策反应延迟 tick（默认低难度）
+    float botAimNoiseRad = 0.5f;         // 瞄准噪声（弧度，默认低难度）
+    int botDecisionTicks = 10;           // 决策间隔 tick（10 ≈ 6Hz，低难度）
     bool botUseSkills = true;            // Bot 是否使用 E / Space 技能
 
     std::string statusMessage;

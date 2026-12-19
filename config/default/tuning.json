@@ -48,5 +48,6 @@
   "twoHandReach": 0.7200000286102295,
   "twoHandSpan": 0.3199999928474426,
   "walkHipHeightRatio": 0.800000011920929,
-  "walkStepThreshold": 9.0
+  "walkStepThreshold": 9.0,
+  "worldSpeed": 0.7
 }

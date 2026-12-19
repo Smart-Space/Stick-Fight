@@ -34,9 +34,9 @@ uint8_t SfBotThink(SfBotHandle, const sf::World* world, const SfBotParams* param
 `src/bot_default/bot_default.cpp` 是默认实现和替换模板：
 
 - 选择最近的敌方阵营存活角色（同 `match.actorTeam` 视为友军，不互相攻击）；
-- 10Hz 错峰决策（默认 6 tick），决策结果按反应延迟（默认 8~14 tick，可由面板覆盖）入队；
-- WASD 八向指向 + 接近/拉扯，叠加瞄准噪声；
-- 冷却好且在范围内时按 E / Space 技能（按 2 tick 脉冲后松开，满足边沿触发）；
+- 错峰决策（面板默认 10 tick ≈ 6Hz），决策结果按反应延迟（默认 17~27 tick，可由面板覆盖）入队；
+- WASD 八向指向 + 接近/拉扯，叠加瞄准噪声（默认 0.5 rad），远距离较常停下犹豫、近身概率后撤；
+- 冷却好且在近距离内按较低概率释放 E / Space 技能（按 2 tick 脉冲后松开，满足边沿触发）；
 - 卡墙时按住 W 蓄力跳。
 
 ## 加载与替换

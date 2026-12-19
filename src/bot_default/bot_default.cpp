@@ -61,6 +61,7 @@ struct DefaultBotState {
     int stuckTicks = 0;
     int jumpHoldUntilTick = -1;
     int retreatUntilTick = -1;
+    int idleUntilTick = -1;
     float retreatDirX = 0.0f;
     int lastSkillCooldown = 0;
     int lastUltCooldown = 0;
@@ -74,8 +75,8 @@ void ResetState(DefaultBotState& s, uint32_t seed, int actorIndex) {
     if (s.rng == 0u) {
         s.rng = 1u;
     }
-    // 8~14 tick 反应延迟；按角色槽位错峰开始第一次决策。
-    s.defaultReactionTicks = 8 + static_cast<int>(BotNextRandom(s.rng) % 7u);
+    // 17~27 tick 反应延迟（低难度）；按角色槽位错峰开始第一次决策。
+    s.defaultReactionTicks = 17 + static_cast<int>(BotNextRandom(s.rng) % 11u);
     s.nextDecisionTick = (index * 2) % 6;
 }
 
@@ -128,10 +129,25 @@ uint8_t DecideButtons(const sf::World& world, DefaultBotState& s, int tick,
         return 0;
     }
 
+    if (tick < s.idleUntilTick) {
+        return 0; // 犹豫/发呆：降低追敌压迫感
+    }
+
     const sf::Actor& target = world.actors[targetIndex];
     const float dx = target.pos.x - self.pos.x;
     const float dy = target.pos.y - self.pos.y;
     const float dist = std::sqrt(dx * dx + dy * dy);
+
+    // 索敌更保守：远距离经常停下观望；贴身时也偶尔犹豫，降低围殴压迫感。
+    if (dist > 240.0f) {
+        if ((BotNextRandom(s.rng) % 100u) < 45u) {
+            s.idleUntilTick = tick + 20 + static_cast<int>(BotNextRandom(s.rng) % 25u);
+            return 0;
+        }
+    } else if ((BotNextRandom(s.rng) % 100u) < 16u) {
+        s.idleUntilTick = tick + 10 + static_cast<int>(BotNextRandom(s.rng) % 15u);
+        return 0;
+    }
 
     // 瞄准方向叠加噪声（噪声在决策时刻采样，10Hz 决策 + 反应延迟由队列模拟）。
     float aimAngle = std::atan2(dy, dx);
@@ -146,10 +162,10 @@ uint8_t DecideButtons(const sf::World& world, DefaultBotState& s, int tick,
     float moveX = (dx >= 0.0f) ? 1.0f : -1.0f;
     if (tick < s.retreatUntilTick) {
         moveX = s.retreatDirX;
-    } else if (dist < preferred + 22.0f) {
-        const uint32_t chance = (self.hp <= 35) ? 30u : 10u;
+    } else if (dist < preferred + 40.0f) {
+        const uint32_t chance = (self.hp <= 40) ? 55u : 35u;
         if ((BotNextRandom(s.rng) % 100u) < chance) {
-            s.retreatUntilTick = tick + 18 + static_cast<int>(BotNextRandom(s.rng) % 14u);
+            s.retreatUntilTick = tick + 28 + static_cast<int>(BotNextRandom(s.rng) % 27u);
             s.retreatDirX = (dx >= 0.0f) ? -1.0f : 1.0f;
             moveX = s.retreatDirX;
         }
@@ -169,12 +185,14 @@ uint8_t DecideButtons(const sf::World& world, DefaultBotState& s, int tick,
         buttons |= sf::BTN_DOWN;
     }
 
-    // 技能：在合理距离内冷却好就释放（技能方向同样使用 WASD 指向）。
+    // 技能：进一步降低释放频率与距离（技能方向同样使用 WASD 指向）。
     if (useSkills != 0) {
-        if (self.skillCooldown == 0 && dist < 190.0f) {
+        if (self.skillCooldown == 0 && dist < 115.0f &&
+            (BotNextRandom(s.rng) % 100u) < 25u) {
             buttons |= sf::BTN_DASH;
         }
-        if (self.ultimateCooldown == 0 && dist < 260.0f && self.hp > 0) {
+        if (self.ultimateCooldown == 0 && dist < 150.0f && self.hp > 0 &&
+            (BotNextRandom(s.rng) % 100u) < 12u) {
             buttons |= sf::BTN_ULT;
         }
     }
@@ -204,7 +222,7 @@ uint8_t ThinkDefault(DefaultBotState& s, const sf::World& world, const SfBotPara
                                : 0.0f;
     const int decisionTicks = (params != nullptr && params->decisionTicks > 0)
                                   ? params->decisionTicks
-                                  : 6;
+                                  : 10;
     const int useSkills = (params != nullptr) ? (params->useSkills != 0 ? 1 : 0) : 1;
 
     const sf::Actor& self = world.actors[s.actorIndex];

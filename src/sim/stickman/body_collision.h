@@ -94,7 +94,7 @@ void ResolveActorBodyCollisions(World& world);
 // circular entity (weapon / projectile / moving platform). Modifies entityPos/entityVel
 // and the actor's root + torso simulation; caller supplies entity mass (<=0 means static).
 bool ResolveActorVsCircleEntity(World& world, int actorIndex, Vec2& entityPos, float entityRadius,
-                                Vec2& entityVel, float entityMass);
+                                Vec2& entityVel, float entityMass, float knockbackScale = 1.0f);
 
 // Applies a world-space impulse to one body node of an actor (normalized by actor total
 // mass) and feeds the extra limb response into arms / legs as well as root + torso.

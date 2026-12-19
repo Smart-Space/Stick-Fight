@@ -18,6 +18,7 @@ bool ApplyTuningJson(const Json& j, Tuning& t) {
     if (!j.is_object()) {
         return false;
     }
+    t.worldSpeed = j.value("worldSpeed", t.worldSpeed);
     t.moveSpeed = j.value("moveSpeed", t.moveSpeed);
     t.groundAccel = j.value("groundAccel", t.groundAccel);
     t.airAccel = j.value("airAccel", t.airAccel);
@@ -109,7 +110,8 @@ bool SaveTuningFile(const Tuning& tuning, const std::string& path, std::string* 
         }
 
         Json j;
-        j["moveSpeed"] = tuning.moveSpeed;
+        j["worldSpeed"] = tuning.worldSpeed;
+    j["moveSpeed"] = tuning.moveSpeed;
         j["groundAccel"] = tuning.groundAccel;
         j["airAccel"] = tuning.airAccel;
         j["groundFriction"] = tuning.groundFriction;

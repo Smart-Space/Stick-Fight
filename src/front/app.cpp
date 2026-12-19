@@ -591,6 +591,9 @@ int RunApp() {
         }
         acc += frameDt;
 
+        const float worldSpeed = std::clamp(liveTune.worldSpeed, 0.1f, 3.0f);
+        const double simStepDt = DT_D / static_cast<double>(worldSpeed);
+
         front::UiActions actions{};
 #if defined(SF_DEBUG_UI) && SF_DEBUG_UI
         if (IsKeyPressed(KEY_F1)) {
@@ -607,7 +610,7 @@ int RunApp() {
         syncBotsLive();
 
         int steps = 0;
-        while (acc >= DT_D && steps < 64) {
+        while (acc >= simStepDt && steps < 64) {
             InputCmd cmds[MAX_ACTORS] = {};
             world.tune = liveTune;
             const SfBotParams botParams = buildBotParams();
@@ -627,11 +630,11 @@ int RunApp() {
                 }
             }
             SimStep(world, cmds);
-            acc -= DT_D;
+            acc -= simStepDt;
             ++steps;
         }
 
-        const float alpha = Clamp(static_cast<float>(acc / DT_D), 0.0f, 1.0f);
+        const float alpha = Clamp(static_cast<float>(acc / simStepDt), 0.0f, 1.0f);
 
         // 消费模拟层新增的命中事件，按武器类型生成渲染层打击特效。
         if (world.hitSerial > processedHitSerial) {
@@ -648,7 +651,7 @@ int RunApp() {
             }
             processedHitSerial = world.hitSerial;
         }
-        front::UpdateHitEffects(static_cast<float>(frameDt));
+        front::UpdateHitEffects(static_cast<float>(frameDt * worldSpeed));
 
 #if defined(SF_DEBUG_UI) && SF_DEBUG_UI
         // Follow host DPI if the window moves to a monitor with a different scale.

@@ -131,6 +131,7 @@ bool ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& 
         entity->hitstopTicks = kLightsaberOrbHitstopTicks;
         entity->damage = ResolveOrbDamage(actor);
         entity->knockback = kLightsaberOrbKnockback; // 光球命中击退目标
+        entity->knockbackScale = 1.5f; // 刀剑类技能击退冲量
         entity->ageTicks = 0;
         entity->lifeTicks = kLightsaberOrbMaxLifeTicks;
         entity->pos = orbSpawn; // 发射中心：光剑剑尖（不是手心）
@@ -189,6 +190,7 @@ bool ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& 
     entity->restitution = kLightsaberThrowRestitution;
     entity->collisionSpin = kLightsaberThrowCollisionSpin;
     entity->knockMass = kLightsaberThrowKnockMass;
+    entity->knockbackScale = 1.5f; // 刀剑类技能击退冲量
     entity->radius = 0.0f;
     entity->length = throwLength;
     entity->bladeRadius = std::max(kLightsaberThrowBladeRadiusMin, actor.weaponTuning.collisionRadius);

@@ -24,6 +24,8 @@ struct StickmanLook {
 };
 
 StickmanLook DefaultStickmanLook(int actorIndex);
+// D11 对局配色：人机 1v3 用户蓝/敌人红；正常多人使用玩家色板。
+StickmanLook MatchStickmanLook(const World& world, int actorIndex);
 
 // Draws one stickman (bent-knee IK legs, symmetric limbs, interpolated pose) in world space.
 // Must be called between BeginDrawing/EndDrawing.

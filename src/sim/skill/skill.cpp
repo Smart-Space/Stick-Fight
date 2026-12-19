@@ -25,10 +25,10 @@ constexpr uint8_t kUltimateWaveHitEffect = 0;         // 大招无额外打击�
 constexpr int kThrownBladeSamples = 6; // 投掷光剑刃部碰撞采样点数量
 // 新月冲击波碰撞目标时的推开参数（冲击波自身不被阻挡、不消失，只会推开目标）。
 constexpr float kCrescentWeaponClashRecoil = 4.0f;        // 撞到持有武器时附加给武器的角速度（rad/s）
-constexpr float kCrescentWeaponHolderPushSpeed = 220.0f;  // 撞到持有武器时推开武器持有者的速度增量（世界单位/秒）
+constexpr float kCrescentWeaponHolderPushSpeed = 440.0f;  // 撞到持有武器时推开武器持有者的速度增量（世界单位/秒，刀剑类翻倍）
 constexpr float kWeaponAngularSpeedLimit = 60.0f;         // 武器角速度上限（rad/s）
 constexpr int kWeaponClashSamples = 6;                    // 武器轴碰撞采样点数量
-constexpr float kCrescentThrownRecoilSpeed = 140.0f;      // 新月撞到投掷光剑时推开它的速度增量（世界单位/秒）
+constexpr float kCrescentThrownRecoilSpeed = 280.0f;      // 新月撞到投掷光剑时推开它的速度增量（世界单位/秒，刀剑类翻倍）
 constexpr float kCrescentThrownSpinKick = 8.0f;           // 新月撞到投掷光剑时附加的角速度扰动（rad/s）
 constexpr float kCrescentOrbPushSpeed = 200.0f;           // 新月推开光球时的速度增量（世界单位/秒）
 constexpr float kCrescentWavePushSpeed = 140.0f;          // 新月推开其他新月波时的速度增量（世界单位/秒）
@@ -188,8 +188,9 @@ void HitActorWithEntity(World& world, SkillEntity& entity, int targetIndex, Vec2
     skill::ApplySkillDamage(world, entity.ownerIndex, targetIndex, entity.damage, point, normal,
                             entity.weaponKind, entity.hitstopTicks, entity.spawnHitEffect != 0);
     if (entity.knockback > 0.0f && LengthSq(normal) > 1e-8f) {
-        ApplyActorBodyImpulse(world, targetIndex, normal * entity.knockback, point, BODY_TORSO,
-                              LIMB_NONE, 0, 0.5f, normal);
+        ApplyActorBodyImpulse(world, targetIndex,
+                              normal * (entity.knockback * entity.knockbackScale), point,
+                              BODY_TORSO, LIMB_NONE, 0, 0.5f, normal);
     }
 }
 
@@ -946,6 +947,7 @@ bool SpawnCrescentUltimate(World& world, int actorIndex, Vec2 origin, Vec2 baseD
         entity->spawnHitEffect = kUltimateWaveHitEffect;
         entity->hitstopTicks = kUltimateWaveHitstopTicks;
         entity->damage = damage;
+        entity->knockbackScale = 1.5f; // 刀剑类大招冲击波击退冲量
         entity->ageTicks = 0;
         entity->lifeTicks = 0; // 无限射程：不按存活时间过期
         entity->pos = origin; // 三道新月共用同一个起点（手位置或光剑剑尖）
@@ -1419,7 +1421,8 @@ void StepSkillEntities(World& world) {
                     const float thrownMass =
                         (entity.knockMass > 1e-4f) ? entity.knockMass : kThrownWeaponMassFallback;
                     const float reducedMass = thrownMass / (1.0f + thrownMass);
-                    const float impulse = (1.0f + restitution) * closingSpeed * reducedMass;
+                    const float impulse = (1.0f + restitution) * closingSpeed * reducedMass *
+                                          entity.knockbackScale;
                     ApplyActorBodyImpulse(world, ti, normal * impulse, point, BODY_TORSO, LIMB_NONE, 0, 0.5f, normal);
                 }
                 HitActorWithEntity(world, entity, ti, point, normal);
@@ -1466,7 +1469,8 @@ void StepSkillEntities(World& world) {
                 }
                 Vec2 wavePos = entity.pos; // 传给圆形碰撞的副本：无限质量（mass=0）不改变冲击波
                 Vec2 waveVel = entity.vel;
-                ResolveActorVsCircleEntity(world, ti, wavePos, entity.radius, waveVel, 0.0f);
+                ResolveActorVsCircleEntity(world, ti, wavePos, entity.radius, waveVel, 0.0f,
+                                           entity.knockbackScale);
             }
 
             // 仅飞出地图外时回收（地图内无限飞行，不按时间/距离消失）。

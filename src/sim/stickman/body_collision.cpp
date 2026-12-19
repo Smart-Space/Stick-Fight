@@ -1085,7 +1085,7 @@ void ApplyActorBodyImpulse(World& world, int actorIndex, Vec2 impulseOnActor, Ve
 }
 
 bool ResolveActorVsCircleEntity(World& world, int actorIndex, Vec2& entityPos, float entityRadius,
-                                Vec2& entityVel, float entityMass) {
+                                Vec2& entityVel, float entityMass, float knockbackScale) {
     if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
         return false;
     }
@@ -1162,14 +1162,15 @@ bool ResolveActorVsCircleEntity(World& world, int actorIndex, Vec2& entityPos, f
     if (relVel < 0.0f) {
         const float invActor = 1.0f + armInfo.effInv;
         const float impulseMag = -(1.0f + 1.0f) * relVel / (invActor + invEntityMass);
-        const Vec2 impulseOnActor = bestNormal * (-impulseMag);
+        const float scale = std::max(0.0f, knockbackScale);
+        const Vec2 impulseOnActor = bestNormal * (-impulseMag * scale);
         if (actor.dead != 0) {
             ApplyRagdollImpulse(actor, impulseOnActor, bestContact, bestPart, bestLimb, bestSide,
                                 bestAlong, bestNormal);
         } else {
             ApplyActorSplitImpulse(actor, impulseOnActor, bestContact, bestPart, t);
             if (bestPart == BODY_ARM) {
-                AddArmImpulse(actor.pose, bestSide, armInfo, -impulseMag);
+                AddArmImpulse(actor.pose, bestSide, armInfo, -impulseMag * scale);
             } else if (bestPart == BODY_LEG) {
                 // 腿部被动态实体撞击：脚获得冲量（落地脚会滑步/压弯，空中脚会甩动）。
                 Vec2& footVel = (bestSide == 0) ? actor.pose.footVelL : actor.pose.footVelR;

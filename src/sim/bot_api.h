@@ -52,9 +52,9 @@ typedef struct SfBotCreateInfo {
 // 每次决策可调参数（来自调试面板/难度设置；0 或负值表示模块默认）。
 typedef struct SfBotParams {
     uint32_t structSize;     // = sizeof(SfBotParams)
-    int32_t reactionTicks;   // 反应延迟（tick），默认 10
-    float aimNoiseRadians;   // 瞄准方向噪声幅度（弧度），默认 0.15
-    int32_t decisionTicks;   // 决策间隔（tick），默认 6（10Hz）
+    int32_t reactionTicks;   // 反应延迟（tick），默认 22
+    float aimNoiseRadians;   // 瞄准方向噪声幅度（弧度），默认 0.5
+    int32_t decisionTicks;   // 决策间隔（tick），默认 10（约 6Hz）
     int32_t useSkills;       // 是否使用 E / Space 技能（0/1）
 } SfBotParams;
 

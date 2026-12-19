@@ -111,6 +111,8 @@ static_assert(sizeof(InputCmd) == 1, "InputCmd must stay a single byte");
 // Tunable movement parameters. Kept in the World so snapshots include them;
 // edited live by the debug ImGui panel.
 struct Tuning {
+    // 世界整体节奏倍率（仅前端按此倍率推进固定 60Hz 模拟；1 = 正常，越低越慢）。
+    float worldSpeed = 0.7f;
     float moveSpeed = 150.0f;
     float groundAccel = 2600.0f;
     float airAccel = 1600.0f;

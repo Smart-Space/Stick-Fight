@@ -47,6 +47,7 @@ struct SkillEntity {
     int damage = 0;          // 命中伤害
     int hitstopTicks = 0;    // 命中时写入 world.freezeTicks 的停帧 tick
     float knockback = 0.0f;  // 命中角色时施加的击退冲量（0 = 不击退）
+    float knockbackScale = 1.0f; // 冲击波/投掷武器碰撞传递到角色的击退冲量倍率
     Vec2 pos{};              // 当前世界位置（光球/飞剑中心/冲击波中心）
     Vec2 prevPos{};          // 上一 tick 位置（渲染插值用）
     Vec2 vel{};              // 当前速度（世界单位/秒）

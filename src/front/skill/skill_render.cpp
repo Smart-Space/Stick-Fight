@@ -24,11 +24,8 @@ constexpr int kCrescentPointCount = (kCrescentArcSegments + 1) * 2; // 三角带
 constexpr float kWeaponRenderMinLength = 4.0f;    // 投掷武器渲染长度下限（世界单位）
 
 Color ActorBaseColor(const World& world, int actorIndex) {
-    if (actorIndex >= 0 && actorIndex < MAX_ACTORS && world.actors[actorIndex].active != 0) {
-        return DefaultStickmanLook(actorIndex).body;
-    }
     if (actorIndex >= 0 && actorIndex < MAX_ACTORS) {
-        return DefaultStickmanLook(actorIndex).body;
+        return MatchStickmanLook(world, actorIndex).body;
     }
     return Color{255, 255, 255, 255};
 }

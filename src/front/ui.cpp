@@ -247,6 +247,7 @@ void DrawUi(World& world, Tuning& liveTune, WeaponDB& weapons, const AbilityDB& 
     ImGui::TextUnformatted("Tuning (live, applied every tick)");
     ImGui::PushItemWidth(240.0f * s);
 
+    ImGui::SliderFloat("World speed", &liveTune.worldSpeed, 0.25f, 1.5f, "%.2fx");
     ImGui::DragFloat("Move speed", &liveTune.moveSpeed, 2.0f, 40.0f, 900.0f, "%.0f");
     ImGui::DragFloat("Ground accel", &liveTune.groundAccel, 20.0f, 100.0f, 12000.0f, "%.0f");
     ImGui::DragFloat("Air accel", &liveTune.airAccel, 20.0f, 100.0f, 12000.0f, "%.0f");
