@@ -19,7 +19,7 @@ cmake --build --preset debug
 | A / D | 左右移动 / 左右瞄准 |
 | W | 蓄力起跳 / 向上瞄准 |
 | S | 快速下坠 / 向下瞄准 |
-| E | 武器技能（D9） |
+| M | 武器技能（D9） |
 | Space | 大招（D9） |
 | R | 重置当前对局（仅 Debug 构建） |
 | F1 | 显示/隐藏 ImGui 调试面板（仅 Debug 构建；Release 无调试面板） |

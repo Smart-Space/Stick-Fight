@@ -179,7 +179,7 @@ void DrawSkillBadge(Vector2 center, float radius, bool alive, bool ready,
     }
 }
 
-// 绘制徽章下方的按键标签（E / Space）。
+// 绘制徽章下方的按键标签（M / Space）。
 void DrawSkillKeyPill(float centerX, float centerY, const char* label, bool ready, float scale) {
     const int fontSize = std::max(10, static_cast<int>(std::lround(13.0f * scale)));
     const int textW = MeasureText(label, fontSize);
@@ -194,7 +194,7 @@ void DrawSkillKeyPill(float centerX, float centerY, const char* label, bool read
     DrawText(label, tx, ty, fontSize, ready ? kSkillPillTextReady : kSkillPillTextMuted);
 }
 
-// 右下角技能 UI：小技能（E）在左，大招（Space）在右，底边对齐。
+// 右下角技能 UI：小技能（M）在左，大招（Space）在右，底边对齐。
 void DrawSkillHud(const HudInfo& hud, const Camera& cam, float scale) {
     const float screenW = static_cast<float>(cam.screenW);
     const float screenH = static_cast<float>(cam.screenH);
@@ -230,7 +230,7 @@ void DrawSkillHud(const HudInfo& hud, const Camera& cam, float scale) {
                    scale);
 
     const float pillCenterY = screenH - margin - pillHeight * 0.5f;
-    DrawSkillKeyPill(smallCenterX, pillCenterY, "E", hud.smallSkillReady, scale);
+    DrawSkillKeyPill(smallCenterX, pillCenterY, "M", hud.smallSkillReady, scale);
     DrawSkillKeyPill(ultCenterX, pillCenterY, "Space", hud.ultimateReady, scale);
 }
 
@@ -552,7 +552,7 @@ void DrawHud(const HudInfo& hud, const Camera& cam, float uiScale) {
 
     std::snprintf(line1, sizeof(line1), "StickFight - D3 stickman | FPS %d | tick %d", hud.fps, hud.tick);
     std::snprintf(line2, sizeof(line2),
-                  "A/D move  W charge jump  S fast fall  E weapon skill  Space ult");
+                  "A/D move  W charge jump  S fast fall  M weapon skill  Space ult");
     std::snprintf(line3, sizeof(line3), "R reset  F1 show/hide ImGui debug panel");
 
     const int fontSize = std::max(1, static_cast<int>(std::lround(18.0f * s)));

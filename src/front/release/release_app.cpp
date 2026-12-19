@@ -15,6 +15,7 @@
 
 #include "front/camera.h"
 #include "front/hit_effect/hit_effect.h"
+#include "front/input.h"
 #include "front/release/customize_ui.h"
 #include "front/render.h"
 #include "front/shapes.h"
@@ -847,6 +848,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         phase = ReleasePhase::Countdown;
         processedHitSerial = world.hitSerial;
         ClearHitEffects();
+        ResetInputState();
     };
 
     auto StartSession = [&](int botCount) {
@@ -871,6 +873,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         release_ui::CloseWeaponPopup(menuCustomize);
         release_ui::CloseWeaponPopup(pauseCustomize);
         ClearHitEffects();
+        ResetInputState();
         toastTimer = 0.0f;
     };
 
@@ -914,7 +917,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
 
     auto StepWorldTick = [&]() {
         InputCmd cmds[MAX_ACTORS] = {};
-        cmds[0] = SampleInput();
+        cmds[0] = ConsumeInput();
         const SfBotParams botParams = MakeReleaseBotParams();
         for (int i = 1; i < MAX_ACTORS; ++i) {
             if (world.actors[i].active == 0) {
@@ -943,6 +946,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         if (frameDt > 0.25) {
             frameDt = 0.25;
         }
+        PollInput();
 
         const int screenW = GetScreenWidth();
         const int screenH = GetScreenHeight();
@@ -1086,6 +1090,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                     paused = true;
                     release_ui::CloseWeaponPopup(pauseCustomize);
                 }
+                ResetInputState();
             }
 
             if (paused) {
@@ -1113,6 +1118,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                                                     selectedWeapon);
                     } else if (PointInRect(mouse, pl.continueBtn)) {
                         paused = false;
+                        ResetInputState();
                     } else if (PointInRect(mouse, pl.exitBtn)) {
                         ReturnToMenu();
                     }
@@ -1129,6 +1135,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                         if (--countdownTicks <= 0) {
                             countdownTicks = 0;
                             phase = ReleasePhase::Playing;
+                            ResetInputState();
                         }
                     } else if (phase == ReleasePhase::Playing) {
                         StepWorldTick();
@@ -1366,7 +1373,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             DrawMatchStats(stats, settings, lw, lh, s);
 
             // Compact control hint, top-left.
-            DrawTextLeft("A/D move  W charge jump  S drop  E skill  Space ult  Esc pause",
+            DrawTextLeft("A/D move  W charge jump  S drop  M skill  Space ult  Esc pause",
                          22.0f, 18.0f, 14.0f, Color{54, 78, 112, 235}, s);
 
             if (phase == ReleasePhase::Countdown) {

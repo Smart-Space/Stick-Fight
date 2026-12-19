@@ -393,7 +393,7 @@ bool ActivateBoomerangSmall(World& world, int actorIndex, const StickSkeleton& s
         return false;
     }
     if (actor.weaponThrown != 0) {
-        return false; // 回旋镖离手期间不重复抛掷，等飞回手中后再按 E
+        return false; // 回旋镖离手期间不重复抛掷，等飞回手中后再按 M
     }
 
     Vec2 handPos{};

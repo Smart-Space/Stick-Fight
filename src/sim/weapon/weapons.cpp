@@ -167,7 +167,7 @@ std::optional<WeaponDef> ParseWeaponFile(const fs::path& filePath, const std::st
     }
     // D9 每把武器独立的技能冷却（秒 -> tick）：刀剑等各自在 JSON 中特例化配置。
     def.weaponSkills.skillCooldownTicks = ParseCooldownTicks(
-        item, "skill_cooldown_sec", DEFAULT_WEAPON_SKILL_COOLDOWN_TICKS); // E 小技能冷却
+        item, "skill_cooldown_sec", DEFAULT_WEAPON_SKILL_COOLDOWN_TICKS); // M 小技能冷却
     def.weaponSkills.ultimateCooldownTicks = ParseCooldownTicks(
         item, "ultimate_cooldown_sec", DEFAULT_WEAPON_ULTIMATE_COOLDOWN_TICKS); // Space 大招冷却
 

@@ -7,7 +7,7 @@
 
 namespace sf {
 
-// Abilities share one data-driven shape; E and Space only differ by slot
+// Abilities share one data-driven shape; M and Space only differ by slot
 // and resource threshold (see docs/总规划.md section 4).
 struct AbilityPhase {
     std::string tag;
@@ -17,7 +17,7 @@ struct AbilityPhase {
 struct AbilityDef {
     std::string id;
     std::string name;
-    std::string slot; // "E" or "Space"
+    std::string slot; // "M" or "Space"
     int cost = 0;
     int cooldown = 0; // ticks
     std::vector<AbilityPhase> phases;

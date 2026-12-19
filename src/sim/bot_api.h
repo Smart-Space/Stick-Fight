@@ -55,7 +55,7 @@ typedef struct SfBotParams {
     int32_t reactionTicks;   // 反应延迟（tick），默认 22
     float aimNoiseRadians;   // 瞄准方向噪声幅度（弧度），默认 0.5
     int32_t decisionTicks;   // 决策间隔（tick），默认 10（约 6Hz）
-    int32_t useSkills;       // 是否使用 E / Space 技能（0/1）
+    int32_t useSkills;       // 是否使用 M / Space 技能（0/1）
 } SfBotParams;
 
 typedef uint32_t(SF_BOT_CALL* SfBotApiVersionFn)(void);

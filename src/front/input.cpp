@@ -4,7 +4,12 @@
 
 namespace sf::front {
 
-InputCmd SampleInput() {
+namespace {
+
+InputCmd gHeld{};
+InputCmd gLatched{};
+
+InputCmd ReadKeyboard() {
     InputCmd cmd{};
 
     if (IsKeyDown(KEY_A) || IsKeyDown(KEY_LEFT)) {
@@ -19,7 +24,7 @@ InputCmd SampleInput() {
     if (IsKeyDown(KEY_S) || IsKeyDown(KEY_DOWN)) {
         cmd.buttons |= BTN_DOWN;
     }
-    if (IsKeyDown(KEY_E)) {
+    if (IsKeyDown(KEY_M)) {
         cmd.buttons |= BTN_DASH;
     }
     if (IsKeyDown(KEY_SPACE)) {
@@ -27,6 +32,29 @@ InputCmd SampleInput() {
     }
 
     return cmd;
+}
+
+} // namespace
+
+InputCmd SampleInput() {
+    return ReadKeyboard();
+}
+
+void PollInput() {
+    gHeld = ReadKeyboard();
+    gLatched.buttons = static_cast<uint8_t>(gLatched.buttons | gHeld.buttons);
+}
+
+InputCmd ConsumeInput() {
+    InputCmd cmd{};
+    cmd.buttons = static_cast<uint8_t>(gLatched.buttons | gHeld.buttons);
+    gLatched.buttons = 0;
+    return cmd;
+}
+
+void ResetInputState() {
+    gHeld = InputCmd{};
+    gLatched = InputCmd{};
 }
 
 } // namespace sf::front

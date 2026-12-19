@@ -7,7 +7,7 @@ namespace sf {
 
 namespace {
 
-// 打刀小技能：高速冲击（E）。
+// 打刀小技能：高速冲击（M）。
 constexpr int kKatanaRushDurationTicks = 12;   // 高速冲击持续时间（tick，约 0.2 秒）
 constexpr float kKatanaRushSpeed = 560.0f;     // 高速冲击速度（沿人物指向方向，世界单位/秒）
 constexpr int kKatanaRushDamageFallback = 10;  // 武器 JSON 未配置技能伤害时的默认伤害

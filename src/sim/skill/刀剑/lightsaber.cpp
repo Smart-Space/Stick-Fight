@@ -9,7 +9,7 @@ namespace sf {
 
 namespace {
 
-// 光剑小技能：40% 大光球（E）。
+// 光剑小技能：40% 大光球（M）。
 constexpr float kLightsaberOrbProbabilityFallback = 40.0f; // JSON 未配置概率时的光球概率（%）
 constexpr int kLightsaberOrbDamageFallback = 10;           // JSON 未配置时的光球伤害
 constexpr float kLightsaberOrbSpeed = 430.0f;              // 光球飞行速度（世界单位/秒）
@@ -18,7 +18,7 @@ constexpr float kLightsaberOrbRadius = 17.0f;              // 大光球碰撞/�
 constexpr int kLightsaberOrbMaxLifeTicks = 600;            // 光球安全存活上限（10 秒）
 constexpr float kLightsaberOrbKnockback = 1000.0f;          // 光球命中击退冲量
 
-// 光剑小技能：60% 掷出光剑并飞回（E）。
+// 光剑小技能：60% 掷出光剑并飞回（M）。
 constexpr int kLightsaberThrowDamageFallback = 7;       // JSON 未配置时的飞剑伤害
 constexpr float kLightsaberThrowSpeed = 520.0f;         // 掷出初速度（世界单位/秒）
 constexpr float kLightsaberThrowMaxDistance = 340.0f;   // 掷出最大距离（世界单位）
@@ -97,7 +97,7 @@ bool ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& 
         return false;
     }
     if (actor.weaponThrown != 0) {
-        return false; // 光剑离手飞行期间不重复触发，等飞回手中后再按 E
+        return false; // 光剑离手飞行期间不重复触发，等飞回手中后再按 M
     }
 
     // 施放方向取持武器手的小臂指向（elbow -> hand），不是光剑的二级摆方向。

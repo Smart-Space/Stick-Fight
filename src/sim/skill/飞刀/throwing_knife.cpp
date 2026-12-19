@@ -8,7 +8,7 @@ namespace sf {
 
 namespace {
 
-// 飞刀小技能：掷出后飞回（E）。
+// 飞刀小技能：掷出后飞回（M）。
 constexpr int kThrowingKnifeThrowDamageFallback = 10;     // JSON 未配置时的飞刀投掷伤害
 constexpr float kThrowingKnifeThrowSpeed = 560.0f;        // 掷出初速度（世界单位/秒）
 constexpr float kThrowingKnifeThrowMaxDistance = 460.0f; // 掷出最大距离（世界单位）
@@ -63,7 +63,7 @@ bool ActivateThrowingKnifeSmall(World& world, int actorIndex, const StickSkeleto
         return false;
     }
     if (actor.weaponThrown != 0) {
-        return false; // 飞刀离手飞行期间不重复触发，等飞回手中后再按 E
+        return false; // 飞刀离手飞行期间不重复触发，等飞回手中后再按 M
     }
 
     // 施放方向取持武器手的小臂指向（elbow -> hand）。

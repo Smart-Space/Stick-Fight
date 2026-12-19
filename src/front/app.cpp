@@ -524,6 +524,7 @@ int RunApp() {
         prevTime = GetTime();
         processedHitSerial = world.hitSerial;
         front::ClearHitEffects();
+        front::ResetInputState();
     };
 
     auto resetToLive = [&]() {
@@ -611,6 +612,9 @@ int RunApp() {
             frameDt = 0.25; // after alt-tab / drag, never run hundreds of catch-up ticks
         }
         acc += frameDt;
+        front::PollInput();
+        applyWeaponsLive();
+        syncBotsLive();
 
         front::UiActions actions{};
 #if defined(SF_DEBUG_UI) && SF_DEBUG_UI
@@ -623,13 +627,10 @@ int RunApp() {
         }
 #endif
 
-        const InputCmd liveCmd = front::SampleInput();
-        applyWeaponsLive();
-        syncBotsLive();
-
         int steps = 0;
         while (acc >= DT_D && steps < 64) {
             InputCmd cmds[MAX_ACTORS] = {};
+            const InputCmd humanCmd = front::ConsumeInput();
             world.tune = liveTune;
             const SfBotParams botParams = buildBotParams();
             const int botChoice = uiState.selectedBotModule;
@@ -639,7 +640,7 @@ int RunApp() {
                 if (control == ACTOR_CONTROL_HUMAN) {
                     // 当前仅 Actor 0 接入本地键盘；正常多人其余人类槽位保留待输入映射。
                     if (i == 0) {
-                        cmds[i] = liveCmd;
+                        cmds[i] = humanCmd;
                     }
                 } else if (control == ACTOR_CONTROL_BOT) {
                     if (botChoice >= 1 && botChoice <= botModuleCount) {

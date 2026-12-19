@@ -230,7 +230,7 @@ void DrawUi(World& world, Tuning& liveTune, WeaponDB& weapons, const AbilityDB& 
             ImGui::SliderInt("Bot reaction ticks", &state.botReactionTicks, 1, 24);
             ImGui::SliderFloat("Bot aim noise (rad)", &state.botAimNoiseRad, 0.0f, 0.8f, "%.2f");
             ImGui::SliderInt("Bot decision ticks", &state.botDecisionTicks, 2, 12);
-            ImGui::Checkbox("Bot uses E / Space skills", &state.botUseSkills);
+            ImGui::Checkbox("Bot uses M / Space skills", &state.botUseSkills);
             if (ImGui::Button("Apply match / reset")) {
                 actions.applyMatch = true;
             }

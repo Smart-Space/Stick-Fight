@@ -47,7 +47,7 @@ bool LoadAbilitiesJson(const char* path, AbilityDB& outDb, std::string* outErr) 
                 throw std::runtime_error("ability with empty id");
             }
             def.name = item.value("name", def.id);
-            def.slot = item.value("slot", std::string("E"));
+            def.slot = item.value("slot", std::string("M"));
             def.cost = item.value("cost", 0);
             def.cooldown = item.value("cooldown", 0);
             def.power = item.value("power", 0.0f);
@@ -69,7 +69,7 @@ bool LoadAbilitiesJson(const char* path, AbilityDB& outDb, std::string* outErr) 
                 }
             }
 
-            if (def.slot != "E" && def.slot != "Space") {
+            if (def.slot != "M" && def.slot != "Space") {
                 throw std::runtime_error("unknown ability slot '" + def.slot + "' for " + def.id);
             }
 

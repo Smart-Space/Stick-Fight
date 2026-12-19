@@ -42,7 +42,7 @@ struct UiState {
     int botReactionTicks = 22;           // 决策反应延迟 tick（默认低难度）
     float botAimNoiseRad = 0.5f;         // 瞄准噪声（弧度，默认低难度）
     int botDecisionTicks = 10;           // 决策间隔 tick（10 ≈ 6Hz，低难度）
-    bool botUseSkills = true;            // Bot 是否使用 E / Space 技能
+    bool botUseSkills = true;            // Bot 是否使用 M / Space 技能
 
     std::string statusMessage;
 };

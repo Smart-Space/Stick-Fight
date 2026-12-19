@@ -99,7 +99,7 @@ enum Button : uint8_t {
     BTN_RIGHT = 1u << 1,  // D
     BTN_UP = 1u << 2,     // W (jump / aim up)
     BTN_DOWN = 1u << 3,   // S (aim down / drop)
-    BTN_DASH = 1u << 4,   // E
+    BTN_DASH = 1u << 4,   // M
     BTN_ULT = 1u << 5,    // Space
 };
 
@@ -370,8 +370,10 @@ struct Actor {
     uint8_t ruyiStaffExtendHitMask = 0; // 本次伸长技能已命中的角色位掩码
 
     // D9 技能冷却剩余 tick（0 = 可用；技能成功施放时写入完整冷却，每 tick 递减）。
-    int skillCooldown = 0;    // E 小技能剩余冷却（开局即可用）
+    int skillCooldown = 0;    // M 小技能剩余冷却（开局即可用）
     int ultimateCooldown = 0; // Space 大招剩余冷却（开局即开始冷却）
+    int skillInputBufferTicks = 0;    // M 输入缓冲剩余 tick（按下后短时间内有效）
+    int ultimateInputBufferTicks = 0; // Space 输入缓冲剩余 tick（按下后短时间内有效）
 
     // 武器接触状态（每 tick 由 StepWeapon 写入，由 StepCombat 结算并维护命中去重）。
     uint8_t weaponContactMask = 0; // 本 tick 刃部接触到的其他角色位掩码

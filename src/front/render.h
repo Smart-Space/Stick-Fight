@@ -16,8 +16,8 @@ struct HudInfo {
     bool playerAlive = true;         // 玩家存活且槽位激活
     bool smallSkillReady = false;    // 当前可立即施放（存活、冷却为 0、不在施放占用中）
     bool ultimateReady = false;      // 当前可立即施放（存活且冷却为 0）
-    int smallCooldown = 0;           // E 剩余冷却 tick
-    int smallCooldownTotal = 1;      // E 完整冷却 tick（绘制扇形比例）
+    int smallCooldown = 0;           // M 剩余冷却 tick
+    int smallCooldownTotal = 1;      // M 完整冷却 tick（绘制扇形比例）
     int ultimateCooldown = 0;        // Space 剩余冷却 tick
     int ultimateCooldownTotal = 1;   // Space 完整冷却 tick（绘制扇形比例）
 };

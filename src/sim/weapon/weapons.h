@@ -35,7 +35,7 @@ WeaponKind WeaponKindFromId(std::string_view id);
 
 // 单把武器的技能池配置（从武器 JSON 顶层 "skills" / "ultimate_dmg" 读取）。
 // 所有字段保持 POD，运行时复制进 Actor 随 World 快照保存。
-constexpr int MAX_WEAPON_SMALL_SKILLS = 2; // 每把武器最多两个小技能配置（E）
+constexpr int MAX_WEAPON_SMALL_SKILLS = 2; // 每把武器最多两个小技能配置（M）
 
 // 武器 JSON 未写冷却字段时的默认值（秒换算成 tick）：小技能 3 秒、大招 15 秒。
 constexpr int DEFAULT_WEAPON_SKILL_COOLDOWN_TICKS = 180;
@@ -48,10 +48,10 @@ struct WeaponSkillDef {
 static_assert(std::is_trivially_copyable_v<WeaponSkillDef>, "WeaponSkillDef must stay trivially copyable");
 
 struct WeaponSkillSet {
-    WeaponSkillDef small[MAX_WEAPON_SMALL_SKILLS] = {}; // 小技能概率/伤害池（E）
+    WeaponSkillDef small[MAX_WEAPON_SMALL_SKILLS] = {}; // 小技能概率/伤害池（M）
     int smallCount = 0;                                 // 已配置的小技能数量
     int ultimateDamage = 0;                             // 大招（Space）单次伤害
-    int skillCooldownTicks = DEFAULT_WEAPON_SKILL_COOLDOWN_TICKS;       // E 小技能完整冷却 tick（按武器单独配置）
+    int skillCooldownTicks = DEFAULT_WEAPON_SKILL_COOLDOWN_TICKS;       // M 小技能完整冷却 tick（按武器单独配置）
     int ultimateCooldownTicks = DEFAULT_WEAPON_ULTIMATE_COOLDOWN_TICKS; // Space 大招完整冷却 tick（按武器单独配置）
 };
 static_assert(std::is_trivially_copyable_v<WeaponSkillSet>, "WeaponSkillSet must stay trivially copyable");
@@ -94,7 +94,7 @@ struct WeaponDef {
     float projGravity = 0.0f; // 投射物重力（D8 使用）
     int pierce = 0;          // 穿透次数（D8 使用）
 
-    // D9 武器技能配置：小技能概率/伤害（E）、大招伤害（Space）与各自的冷却 tick。
+    // D9 武器技能配置：小技能概率/伤害（M）、大招伤害（Space）与各自的冷却 tick。
     WeaponSkillSet weaponSkills{};
 
     WeaponTuning pendulum{};

@@ -46,6 +46,7 @@ constexpr int kPistolMaxBounces = 5; // 小技能子弹最大反弹次数（超�
 constexpr int kAkUltMaxBounces = 2; // AK47 大招子弹最多反弹次数（第三次碰撞碎裂消失）
 constexpr float kAkUltWeaponRecoil = 5.0f; // AK47 大招子弹撞武器时给武器的角速度反冲（rad/s）
 constexpr float kAkOutOfBoundsMargin = 96.0f; // AK47 子弹飞出地图该距离后回收（无限射程的地图外清理）
+constexpr int kSkillInputBufferTicks = 8; // M/Space 输入缓冲时长（tick，约 0.13 秒）
 
 float SkillCross2(Vec2 a, Vec2 b) {
     return a.x * b.y - a.y * b.x;
@@ -866,6 +867,8 @@ void ResetActorSkillState(Actor& actor) {
     actor.weaponThrown = 0;      // 恢复光剑在手状态
     actor.skillCooldown = 0;         // 小技能开局即可用（不进入初始冷却）
     actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 大招从开局起按该武器时长完整冷却
+    actor.skillInputBufferTicks = 0;    // 清空技能输入缓冲
+    actor.ultimateInputBufferTicks = 0; // 清空大招输入缓冲
 }
 
 namespace skill {
@@ -1017,9 +1020,9 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
             --actor.ultimateCooldown;
         }
 
-        const bool eHeld = Held(cmds[i].buttons, BTN_DASH);  // E = 武器小技能
-        const bool ePrev = Held(actor.prevButtons, BTN_DASH);
-        const bool ePressed = eHeld && !ePrev;               // E 只在按下的边沿触发
+        const bool skillHeld = Held(cmds[i].buttons, BTN_DASH);  // M = 武器小技能
+        const bool skillPrev = Held(actor.prevButtons, BTN_DASH);
+        const bool skillPressed = skillHeld && !skillPrev;       // M 只在按下的边沿触发
         const bool ultHeld = Held(cmds[i].buttons, BTN_ULT); // Space = 武器大招
         const bool ultPrev = Held(actor.prevButtons, BTN_ULT);
         const bool ultPressed = ultHeld && !ultPrev;         // Space 只在按下的边沿触发
@@ -1030,7 +1033,25 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
             skill::ApplyKatanaRushVelocity(actor);
         }
 
-        if (!ePressed && !ultPressed) {
+        // 技能按下后保留短暂输入缓冲：冷却/忙碌状态刚好结束或 tick
+        // 采样间隙中的短按不会被直接丢弃。
+        if (skillPressed) {
+            actor.skillInputBufferTicks = kSkillInputBufferTicks;
+        }
+        if (ultPressed) {
+            actor.ultimateInputBufferTicks = kSkillInputBufferTicks;
+        }
+        const bool trySmallSkill =
+            actor.skillInputBufferTicks > 0 && actor.skillCooldown == 0;
+        const bool tryUltimate =
+            actor.ultimateInputBufferTicks > 0 && actor.ultimateCooldown == 0;
+        if (actor.skillInputBufferTicks > 0) {
+            --actor.skillInputBufferTicks;
+        }
+        if (actor.ultimateInputBufferTicks > 0) {
+            --actor.ultimateInputBufferTicks;
+        }
+        if (!trySmallSkill && !tryUltimate) {
             continue;
         }
 
@@ -1038,7 +1059,7 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
         StickSkeleton skel{};
         SolveStickSkeleton(world.tune, actor.pose, skel);
 
-        if (ePressed) {
+        if (trySmallSkill) {
             // 只有冷却归零才允许施放；成功施放后进入完整小技能冷却。
             if (actor.weaponKind == WeaponKind::Katana && actor.skillCooldown == 0) {
                 const bool left = Held(cmds[i].buttons, BTN_LEFT);
@@ -1093,9 +1114,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 锤子专属小技能冷却
                 }
             }
+            actor.skillInputBufferTicks = 0; // 本次尝试后消费缓冲
         }
 
-        if (ultPressed) {
+        if (tryUltimate) {
             // 大招冷却从开局开始计时；归零后成功施放才重新进入完整冷却。
             if (actor.ultimateCooldown == 0) {
                 if (actor.weaponKind == WeaponKind::Katana) {
@@ -1140,6 +1162,7 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                     }
                 }
             }
+            actor.ultimateInputBufferTicks = 0; // 本次尝试后消费缓冲
         }
     }
 }

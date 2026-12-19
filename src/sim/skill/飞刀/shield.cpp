@@ -13,7 +13,7 @@ namespace sf {
 
 namespace {
 
-// 盾牌小技能 1：投掷盾牌（E，50%）。
+// 盾牌小技能 1：投掷盾牌（M，50%）。
 constexpr int kShieldThrowDamageFallback = 12;        // JSON 未配置时的飞盾投掷伤害
 constexpr float kShieldThrowSpeed = 640.0f;           // 飞盾初速度（世界单位/秒）
 constexpr float kShieldThrowGravity = 360.0f;         // 飞盾飞行重力加速度（世界单位/秒²）
@@ -33,7 +33,7 @@ constexpr float kShieldThrowAngularDamping = 0.35f;   // 飞行自旋阻尼（1/
 constexpr float kShieldThrowAngularSpeedLimit = 22.0f; // 飞行自旋角速度上限（rad/s）
 constexpr int kShieldThrowTerrainSubSteps = 4;        // 飞盾撞地形检测子步数（防高速穿墙）
 
-// 盾牌小技能 2：慢速新月冲击波（E，50%）。
+// 盾牌小技能 2：慢速新月冲击波（M，50%）。
 constexpr int kShieldWaveDamageFallback = 8;         // JSON 未配置时的慢速新月伤害
 constexpr float kShieldWaveSpeed = 175.0f;           // 比刀剑大招更慢的新月速度（世界单位/秒）
 constexpr float kShieldWaveRadius = 36.0f;           // 新月碰撞半径（世界单位）

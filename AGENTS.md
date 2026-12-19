@@ -21,7 +21,7 @@ C++20 火柴人武器格斗游戏。`docs/总规划.md` 是最初的路线图，
 ## 非显而易见的约束 / 注意事项
 
 - **不要**添加 `FLAG_WINDOW_HIGHDPI`：raylib 5.5 在启用它时窗口缩放有问题。窗口先隐藏创建，再按 `GetWindowScaleDPI()` 手动设置物理分辨率，HUD/ImGui 也手动缩放；动态 DPI 更新使用 `ImGui::GetStyle().FontScaleMain`（旧版 `FontGlobalScale` 已移除）。
-- Space / `BTN_ULT` 预留给 D9 大招，目前对物理没有任何效果。E （`BTN_DASH`）当前用冲刺替代实现，之后改为武器小技能。
+- Space / `BTN_ULT` 预留给 D9 大招，目前对物理没有任何效果。M （`BTN_DASH`）当前用冲刺替代实现，之后改为武器小技能。
 - 普通攻击通过人物与武器碰撞判定，无自伤、友伤。
 - 跳跃是按住 W 蓄力：只有接触实体格子或角色时（或在 coyote/跳跃缓冲窗口内）才能开始蓄力，蓄满 `JUMP_CHARGE_TICKS = 40` 帧后起跳，松开 W 取消；可变跳高来自上升阶段按住 W 时的 `jumpHoldGravityMul`。
 - 遵循现有风格：使用 `sf::` 命名空间、`#include "sim/..."` / `#include "front/..."` 路径，玩法代码中可以写注释。

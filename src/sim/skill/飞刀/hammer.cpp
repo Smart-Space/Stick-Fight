@@ -11,7 +11,7 @@ namespace sf {
 
 namespace {
 
-// 锤子小技能 1：抛掷（E，50%）——类似盾牌飞掷，受地形/角色/武器/其他实体反弹后飞回手中。
+// 锤子小技能 1：抛掷（M，50%）——类似盾牌飞掷，受地形/角色/武器/其他实体反弹后飞回手中。
 constexpr float kHammerThrowSpeed = 620.0f;            // 抛掷初速度（世界单位/秒）
 constexpr float kHammerThrowOutboundDistance = 500.0f; // 去程最大路程（超过后进入返程）
 constexpr float kHammerThrowReturnSpeed = 660.0f;      // 返程追手速度（世界单位/秒）
@@ -28,7 +28,7 @@ constexpr float kHammerThrowAngularDamping = 0.30f;    // 飞行自旋阻尼（1
 constexpr float kHammerThrowAngularSpeedLimit = 22.0f; // 飞行自旋角速度上限（rad/s）
 constexpr int kHammerThrowDamageFallback = 12;         // JSON 未配置时的抛掷伤害
 
-// 锤子小技能 2：闪电（E，50%）——参考激光枪闪电：短距离、无视地形与阻挡、贯穿沿途敌人。
+// 锤子小技能 2：闪电（M，50%）——参考激光枪闪电：短距离、无视地形与阻挡、贯穿沿途敌人。
 constexpr float kHammerLightningRange = 340.0f;      // 闪电最大射程（世界单位）
 constexpr float kHammerLightningRadius = 5.0f;       // 闪电命中判定半径（世界单位）
 constexpr int kHammerLightningLifeTicks = 12;        // 闪电特效存活 tick
