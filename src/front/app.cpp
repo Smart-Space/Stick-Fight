@@ -602,6 +602,7 @@ int RunApp() {
     front::Camera cam;
 
     while (!WindowShouldClose()) {
+        front::SetImeSuppressed(true);
         const double now = GetTime();
         double frameDt = now - prevTime;
         prevTime = now;
@@ -731,6 +732,7 @@ int RunApp() {
         applyActions(actions);
     }
 
+    front::SetImeSuppressed(false);
     front::audio::Shutdown();
 #if defined(SF_DEBUG_UI) && SF_DEBUG_UI
     rlImGuiShutdown();

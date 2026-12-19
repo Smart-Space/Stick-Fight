@@ -51,6 +51,14 @@ struct ReleaseSettings {
     std::string weaponId = "katana";
 };
 
+// Configurable title-screen metadata: config/default/app_info.json.
+// `repository` is reserved; leave empty to show the reserved placeholder.
+struct ReleaseAppInfo {
+    std::string version = "v0.1.0";
+    std::string author = "Smart-Space";
+    std::string repository;
+};
+
 struct ReleaseSessionStats {
     int playerKills = 0;
     int botKills = 0;
@@ -87,6 +95,11 @@ fs::path PathFromUtf8(const std::string& s) {
 std::string Utf8FromPath(const fs::path& p) {
     const std::u8string u8 = p.u8string();
     return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+}
+
+std::string MapDisplayLabel(const std::string& path) {
+    const std::string name = path.empty() ? std::string() : Utf8FromPath(PathFromUtf8(path).stem());
+    return name.empty() ? "MAP: UNKNOWN" : "MAP: " + name;
 }
 
 std::string SanitizeName(const std::string& raw) {
@@ -150,6 +163,67 @@ bool SaveReleaseSettings(const std::string& path, const ReleaseSettings& setting
         file << j.dump(2) << '\n';
         return file.good();
     } catch (...) {
+        return false;
+    }
+}
+
+std::string SanitizeAppInfoText(const std::string& raw, size_t maxChars) {
+    size_t begin = 0;
+    size_t end = raw.size();
+    while (begin < end && (raw[begin] == ' ' || raw[begin] == '\t')) {
+        ++begin;
+    }
+    while (end > begin && (raw[end - 1] == ' ' || raw[end - 1] == '\t')) {
+        --end;
+    }
+    std::string out;
+    for (size_t i = begin; i < end && out.size() < maxChars; ++i) {
+        const unsigned char ch = static_cast<unsigned char>(raw[i]);
+        if (ch >= 32 && ch <= 126) {
+            out.push_back(static_cast<char>(ch));
+        }
+    }
+    return out;
+}
+
+bool LoadReleaseAppInfo(const std::string& path, ReleaseAppInfo& out) {
+    ReleaseAppInfo info{};
+    try {
+        const fs::path p = PathFromUtf8(path);
+        std::error_code ec;
+        if (!fs::exists(p, ec) || ec) {
+            out = info;
+            return false;
+        }
+        std::ifstream file(p);
+        if (!file) {
+            out = info;
+            return false;
+        }
+        Json j = Json::parse(file);
+        if (!j.is_object()) {
+            out = info;
+            return false;
+        }
+        if (j.contains("version") && j["version"].is_string()) {
+            const std::string v = SanitizeAppInfoText(j["version"].get<std::string>(), 24);
+            if (!v.empty()) {
+                info.version = v;
+            }
+        }
+        if (j.contains("author") && j["author"].is_string()) {
+            const std::string a = SanitizeAppInfoText(j["author"].get<std::string>(), 32);
+            if (!a.empty()) {
+                info.author = a;
+            }
+        }
+        if (j.contains("repository") && j["repository"].is_string()) {
+            info.repository = SanitizeAppInfoText(j["repository"].get<std::string>(), 64);
+        }
+        out = info;
+        return true;
+    } catch (...) {
+        out = info;
         return false;
     }
 }
@@ -333,6 +407,13 @@ void DrawTextLeft(const char* text, float x, float y, float fontSize, Color colo
     const int fs = std::max(1, static_cast<int>(std::lround(fontSize * s)));
     DrawText(text, static_cast<int>(std::lround(x * s)), static_cast<int>(std::lround(y * s)), fs,
              color);
+}
+
+void DrawTextRight(const char* text, float rightX, float y, float fontSize, Color color, float s) {
+    const int fs = std::max(1, static_cast<int>(std::lround(fontSize * s)));
+    const int textWidth = MeasureText(text, fs);
+    DrawText(text, static_cast<int>(std::lround(rightX * s)) - textWidth,
+             static_cast<int>(std::lround(y * s)), fs, color);
 }
 
 void DrawTextCentered(const char* text, float cx, float y, float fontSize, Color color, float s) {
@@ -971,6 +1052,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     LoadReleaseSettings(settingsPath, settings);
     settings.colorIndex = std::clamp(settings.colorIndex, 0, kColorCount - 1);
     settings.name = SanitizeName(settings.name);
+    ReleaseAppInfo appInfo{};
+    LoadReleaseAppInfo(root + "config/default/app_info.json", appInfo);
 
     int selectedWeapon = 0;
     for (size_t i = 0; i < weapons.weapons.size(); ++i) {
@@ -1058,6 +1141,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     bool paused = false;
     int currentBotCount = 3;
     std::string currentMapPath;
+    std::string currentMapLabel = "MAP: UNKNOWN";
     uint32_t shuffleCounter = 0;
     int aliveCount = 0;
     bool prevDead[MAX_ACTORS] = {};
@@ -1221,6 +1305,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
 
     auto StartRound = [&]() {
         currentMapPath = mapPool.TakeNext();
+        currentMapLabel = MapDisplayLabel(currentMapPath);
         MatchSetup setup{};
         setup.mode = MATCH_BOT_1V3;
         setup.playerCount = static_cast<uint8_t>(1 + currentBotCount);
@@ -1343,6 +1428,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                     : static_cast<uint8_t>(0xFF);
         }
         currentMapPath = mapPool.TakeNext();
+        currentMapLabel = MapDisplayLabel(currentMapPath);
         MatchSetup setup{};
         setup.mode = MATCH_MULTIPLAYER;
         setup.playerCount = static_cast<uint8_t>(playerCount);
@@ -1794,6 +1880,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     SetExitKey(KEY_NULL); // Release 用 ESC 打开暂停弹窗，避免 raylib 默认退出窗口
 
     while (!WindowShouldClose()) {
+        SetImeSuppressed(phase != ReleasePhase::Menu);
         const double now = GetTime();
         double frameDt = now - prevTime;
         prevTime = now;
@@ -1840,6 +1927,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 ProcessWorldHitEvents();
             }
         }
+        SetImeSuppressed(phase != ReleasePhase::Menu);
 
         const int screenW = GetScreenWidth();
         const int screenH = GetScreenHeight();
@@ -2323,6 +2411,12 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             DrawTextCentered("StickFight", centerX, titleY, 74.0f, Color{24, 58, 112, 255}, s);
             DrawTextCentered("LAST STICKMAN STANDING", centerX, titleY + 98.0f, 18.0f,
                              Color{68, 98, 142, 235}, s);
+            {
+                const std::string versionAuthor = "VERSION " + appInfo.version + "   |   AUTHOR " + appInfo.author;
+                DrawTextCentered(versionAuthor.c_str(), centerX, titleY + 130.0f, 13.0f, Color{84, 104, 134, 232}, s);
+                const std::string repoLine = std::string("REPOSITORY  ") + appInfo.repository;
+                DrawTextCentered(repoLine.c_str(), centerX, titleY + 151.0f, 12.0f, Color{112, 134, 166, 225}, s);
+            }
 
             // Left panel: customization.
             DrawGlassPanel(menuLayout.leftCard, s, kPanelFill, kPanelBorder, 0.06f, 2.0f);
@@ -2518,6 +2612,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
 
             DrawTextLeft("A/D move  W charge jump  S drop  M skill  Space ult  Esc pause",
                          22.0f, 18.0f, 14.0f, Color{54, 78, 112, 235}, s);
+            DrawTextRight(currentMapLabel.c_str(), lw - 22.0f, 18.0f, 14.0f,
+                          Color{54, 78, 112, 235}, s);
 
             if (phase == ReleasePhase::Countdown) {
                 DrawCountdownOverlay(countdownTicks, screenH, lw, lh, s);
@@ -2558,6 +2654,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         EndDrawing();
     }
 
+    SetImeSuppressed(false);
     if (sessionMode == SessionMode::LanHost) {
         lan.HostSendEndSession(0);
     } else if (sessionMode == SessionMode::LanClient) {

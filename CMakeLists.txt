@@ -112,7 +112,7 @@ add_executable(StickFight
 target_include_directories(StickFight PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(StickFight PRIVATE stickfight_sim stickfight_imgui raylib ${CMAKE_DL_LIBS})
 if(WIN32)
-  target_link_libraries(StickFight PRIVATE ws2_32)
+  target_link_libraries(StickFight PRIVATE ws2_32 imm32)
 endif()
 add_dependencies(StickFight stickfight_bot_default)
 sf_set_target_flags(StickFight)

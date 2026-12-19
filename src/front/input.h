@@ -15,6 +15,9 @@ InputCmd ConsumeInput();
 // 清空锁存与当前按键状态（重置对局 / 菜单 / 暂停切换时使用）。
 void ResetInputState();
 
+// 对局期间关闭 Windows 输入法，并在回到菜单时恢复进入对局前的状态。
+void SetImeSuppressed(bool suppressed);
+
 // Sample keyboard into the single-byte InputCmd.
 // WASD is movement and 8-way aim; W is also jump.
 // M triggers the weapon skill.

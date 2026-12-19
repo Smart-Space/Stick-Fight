@@ -1102,8 +1102,8 @@
      "name": "spawn2",
      "type": "",
      "point": true,
-     "x": 304,
-     "y": 208,
+     "x": 464,
+     "y": 400,
      "width": 0,
      "height": 0,
      "rotation": 0,
@@ -1114,8 +1114,8 @@
      "name": "spawn3",
      "type": "",
      "point": true,
-     "x": 816,
-     "y": 208,
+     "x": 656,
+     "y": 400,
      "width": 0,
      "height": 0,
      "rotation": 0,
@@ -1206,10 +1206,10 @@
      "name": "accel",
      "type": "",
      "point": false,
-     "x": 768,
-     "y": 104.0,
-     "width": 96.0,
-     "height": 16.0,
+     "x": 672.0,
+     "y": 168.0,
+     "width": 192.0,
+     "height": 32.0,
      "rotation": 0,
      "visible": true,
      "properties": [
@@ -1221,7 +1221,7 @@
       {
        "name": "maxSpeed",
        "type": "float",
-       "value": 520.0
+       "value": 1024.0
       },
       {
        "name": "orientation",
@@ -1246,9 +1246,9 @@
      "type": "",
      "point": false,
      "x": 256,
-     "y": 104.0,
-     "width": 96.0,
-     "height": 16.0,
+     "y": 168.0,
+     "width": 192.0,
+     "height": 32.0,
      "rotation": 0,
      "visible": true,
      "properties": [
@@ -1260,7 +1260,7 @@
       {
        "name": "maxSpeed",
        "type": "float",
-       "value": 520.0
+       "value": 1024.0
       },
       {
        "name": "orientation",
