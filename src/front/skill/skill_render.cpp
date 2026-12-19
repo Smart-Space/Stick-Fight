@@ -335,6 +335,254 @@ void DrawBoomerangFan(const World& world, const SkillEntity& entity, Vec2 pos, c
     DrawFilledCircle(cam.ToScreen(pos + dir * 2.0f), std::max(1.0f, 1.8f * cam.zoom), color);
 }
 
+// 激光枪技能统一配色：持有者颜色叠加白色（whiteMix）并带半透明 alpha。
+Color LaserEffectColor(const World& world, const SkillEntity& entity, float whiteMix,
+                       unsigned char alpha) {
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+    Color color = LerpColor(base, Color{255, 255, 255, 255}, whiteMix);
+    color.a = alpha;
+    return color;
+}
+
+Vec2 LaserNormalizeOr(Vec2 v, Vec2 fallback) {
+    if (LengthSq(v) > 1e-8f) {
+        return Normalize(v);
+    }
+    return fallback;
+}
+
+void DrawScreenPolyline(const Vector2* pts, int count, float thickness, Color color) {
+    if (pts == nullptr || count < 2) {
+        return;
+    }
+    for (int i = 0; i + 1 < count; ++i) {
+        DrawLineEx(pts[i], pts[i + 1], thickness, color);
+    }
+    const float radius = std::max(0.5f, thickness * 0.5f);
+    for (int i = 0; i < count; ++i) {
+        DrawFilledCircle(pts[i], radius, color);
+    }
+}
+
+// 闪电：短距离锯齿电弧 + 分叉 + 白色芯线，随存活时间淡出；位置和分叉由实体种子确定。
+void DrawLaserLightning(const World& world, const SkillEntity& entity, const Camera& cam) {
+    const int life = std::max(1, entity.lifeTicks);
+    const float t = Clamp(static_cast<float>(entity.ageTicks) / static_cast<float>(life), 0.0f, 1.0f);
+    const float fade = 1.0f - t;
+    if (fade <= 0.001f) {
+        return;
+    }
+    const Vec2 start = entity.origin;
+    const Vec2 end = entity.pos;
+    const Vec2 delta = end - start;
+    const float boltLength = Length(delta);
+    if (boltLength < 1e-3f) {
+        return;
+    }
+    const Vec2 dir = delta / boltLength;
+    const Vec2 side{-dir.y, dir.x};
+    constexpr int kSegments = 10;
+    constexpr float kJitter = 5.2f;
+    uint32_t seed = static_cast<uint32_t>(entity.spawnTick) * 0x9E3779B9u ^
+                    (static_cast<uint32_t>(entity.ownerIndex) * 0x85EBCA6Bu) ^ 0xA341316Cu;
+    if (seed == 0u) {
+        seed = 1u;
+    }
+    auto next01 = [&seed]() {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        return static_cast<float>(seed >> 8) * (1.0f / 16777216.0f);
+    };
+
+    Vec2 worldPts[kSegments + 1];
+    for (int i = 0; i <= kSegments; ++i) {
+        const float u = static_cast<float>(i) / static_cast<float>(kSegments);
+        const float taper = std::sin(kPi * u);
+        const float zig = ((i & 1) != 0 ? 1.0f : -1.0f) * 2.2f * taper;
+        const float jitter = (next01() * 2.0f - 1.0f) * kJitter * taper;
+        worldPts[i] = start + delta * u + side * (zig + jitter);
+    }
+    worldPts[0] = start;
+    worldPts[kSegments] = end;
+
+    Vector2 screenPts[kSegments + 1];
+    for (int i = 0; i <= kSegments; ++i) {
+        screenPts[i] = cam.ToScreen(worldPts[i]);
+    }
+    const float zoom = cam.zoom;
+    const Color glow = LaserEffectColor(
+        world, entity, 0.15f, static_cast<unsigned char>(Clamp(85.0f * fade, 0.0f, 255.0f)));
+    const Color main = LaserEffectColor(
+        world, entity, 0.58f, static_cast<unsigned char>(Clamp(230.0f * fade, 0.0f, 255.0f)));
+    const Color core{255, 255, 255, static_cast<unsigned char>(Clamp(215.0f * fade, 0.0f, 255.0f))};
+
+    // 两段分叉电弧（先画光晕再画主线）。
+    for (int b = 0; b < 2; ++b) {
+        const int baseIndex = (b == 0) ? 3 : 6;
+        const Vec2 branchStart = worldPts[baseIndex];
+        const float sideBias = (b == 0) ? -0.72f : 0.72f;
+        Vec2 branchDir = LaserNormalizeOr(side * sideBias + dir * 0.55f +
+                                              side * ((next01() * 2.0f - 1.0f) * 0.35f),
+                                          side);
+        const float branchLen = boltLength * (0.14f + 0.06f * next01());
+        const Vec2 branchMid = branchStart + branchDir * (branchLen * 0.55f) +
+                               side * ((next01() * 2.0f - 1.0f) * 2.4f);
+        const Vec2 branchEnd = branchStart + branchDir * branchLen + dir * (branchLen * 0.15f);
+        const Vector2 branchPts[3] = {cam.ToScreen(branchStart), cam.ToScreen(branchMid),
+                                      cam.ToScreen(branchEnd)};
+        DrawScreenPolyline(branchPts, 3, std::max(1.6f, 3.6f * zoom), glow);
+        DrawScreenPolyline(branchPts, 3, std::max(1.0f, 1.3f * zoom), main);
+    }
+
+    DrawScreenPolyline(screenPts, kSegments + 1, std::max(2.2f, 6.4f * zoom), glow);
+    DrawScreenPolyline(screenPts, kSegments + 1, std::max(1.3f, 2.3f * zoom), main);
+    DrawScreenPolyline(screenPts, kSegments + 1, std::max(0.8f, 0.95f * zoom), core);
+    // 起点（发射水晶侧）与终点的亮点。
+    const float endR = std::max(1.2f, 2.3f * zoom);
+    DrawFilledCircle(cam.ToScreen(start), endR * 1.7f, glow);
+    DrawFilledCircle(cam.ToScreen(start), endR, main);
+    DrawFilledCircle(cam.ToScreen(end), endR * 1.5f, glow);
+    DrawFilledCircle(cam.ToScreen(end), endR * 0.85f, core);
+}
+
+// 细小激光：持续激光线，沿反射折线路径绘制持有者颜色叠加白色半透明的光束，随持续时间淡出。
+void DrawLaserThin(const World& world, const SkillEntity& entity, const Camera& cam) {
+    const int count =
+        ClampInt(static_cast<int>(entity.pathPointCount), 0, MAX_SKILL_ENTITY_PATH_POINTS);
+    if (count < 2) {
+        return;
+    }
+    const float life = static_cast<float>(std::max(1, entity.lifeTicks));
+    const float t = Clamp(static_cast<float>(entity.ageTicks) / life, 0.0f, 1.0f);
+    const float fade = Clamp(1.0f - t * t, 0.0f, 1.0f);
+    if (fade <= 0.001f) {
+        return;
+    }
+    const float zoom = cam.zoom;
+    Vector2 screenPts[MAX_SKILL_ENTITY_PATH_POINTS];
+    for (int i = 0; i < count; ++i) {
+        screenPts[i] = cam.ToScreen(entity.pathPoints[i]);
+    }
+
+    const Color glow = LaserEffectColor(
+        world, entity, 0.12f, static_cast<unsigned char>(Clamp(72.0f * fade, 0.0f, 255.0f)));
+    const Color outer = LaserEffectColor(
+        world, entity, 0.42f, static_cast<unsigned char>(Clamp(205.0f * fade, 0.0f, 255.0f)));
+    const Color inner = LaserEffectColor(
+        world, entity, 0.78f, static_cast<unsigned char>(Clamp(240.0f * fade, 0.0f, 255.0f)));
+    const Color core{255, 255, 255,
+                     static_cast<unsigned char>(Clamp(235.0f * fade, 0.0f, 255.0f))};
+
+    // 光束本体：外层光晕 + 持有者色 + 白色芯线，沿着包含反射点的整条折线绘制。
+    DrawScreenPolyline(screenPts, count, std::max(2.2f, 5.0f * zoom), glow);
+    DrawScreenPolyline(screenPts, count, std::max(1.2f, 2.1f * zoom), outer);
+    DrawScreenPolyline(screenPts, count, std::max(0.8f, 1.05f * zoom), inner);
+    DrawScreenPolyline(screenPts, count, std::max(0.6f, 0.52f * zoom), core);
+
+    // 枪口端水晶亮点与光束末端亮点。
+    const float startR = std::max(1.8f, 3.2f * zoom);
+    DrawFilledCircle(screenPts[0], startR * 1.6f, glow);
+    DrawFilledCircle(screenPts[0], startR, outer);
+    DrawFilledCircle(screenPts[0], startR * 0.55f, core);
+    const Vector2 endScreen = screenPts[count - 1];
+    DrawFilledCircle(endScreen, std::max(1.4f, 2.4f * zoom), glow);
+    DrawFilledCircle(endScreen, std::max(1.0f, 1.6f * zoom), outer);
+    DrawFilledCircle(endScreen, std::max(0.7f, 0.9f * zoom), core);
+}
+
+// 激光枪大招：预警阶段画标准三箭头 >>>；发射阶段画贯穿性粗光束（持有者色叠加白半透明）。
+void DrawLaserUltimate(const World& world, const SkillEntity& entity, const Camera& cam) {
+    const Vec2 dir = LaserNormalizeOr(entity.dir, {1.0f, 0.0f});
+    const Vec2 side{-dir.y, dir.x};
+    const float zoom = cam.zoom;
+
+    if (entity.phase == 0) {
+        const float life = static_cast<float>(std::max(1, entity.lifeTicks));
+        const float progress = Clamp(static_cast<float>(entity.ageTicks) / life, 0.0f, 1.0f);
+        const float appear = Clamp(progress * 6.0f, 0.0f, 1.0f);
+        const float pulse = 0.78f + 0.22f * std::sin(static_cast<float>(entity.ageTicks) * 1.05f);
+        const float alphaMul = appear * pulse;
+        const float slide = progress * 5.0f;
+
+        constexpr int kArrowCount = 3;       // 标准三箭头数量
+        constexpr float kArrowStart = 14.0f; // 第一个箭头中心距枪口（世界单位）
+        constexpr float kArrowSpacing = 18.0f; // 相邻箭头间距（世界单位）
+        constexpr float kArrowForward = 7.0f;  // 箭头尖端到中心的前向距离
+        constexpr float kArrowHalfHeight = 7.0f; // 箭头上下两臂的半高
+
+        Vector2 arrowPts[kArrowCount][3]; // [backUp, tip, backDown]
+        for (int i = 0; i < kArrowCount; ++i) {
+            const Vec2 center =
+                entity.origin + dir * (kArrowStart + static_cast<float>(i) * kArrowSpacing + slide);
+            const Vec2 tip = center + dir * kArrowForward;
+            const Vec2 backUp = center - dir * kArrowForward + side * kArrowHalfHeight;
+            const Vec2 backDown = center - dir * kArrowForward - side * kArrowHalfHeight;
+            arrowPts[i][0] = cam.ToScreen(backUp);
+            arrowPts[i][1] = cam.ToScreen(tip);
+            arrowPts[i][2] = cam.ToScreen(backDown);
+        }
+
+        const Color glow = LaserEffectColor(
+            world, entity, 0.12f,
+            static_cast<unsigned char>(Clamp(80.0f * alphaMul, 0.0f, 255.0f)));
+        const Color main = LaserEffectColor(
+            world, entity, 0.55f,
+            static_cast<unsigned char>(Clamp(230.0f * alphaMul, 0.0f, 255.0f)));
+        const Color core{255, 255, 255,
+                         static_cast<unsigned char>(Clamp(190.0f * alphaMul, 0.0f, 255.0f))};
+        const float glowW = std::max(2.4f, 5.2f * zoom);
+        const float mainW = std::max(1.4f, 2.2f * zoom);
+        const float coreW = std::max(0.8f, 0.85f * zoom);
+        for (int i = 0; i < kArrowCount; ++i) {
+            DrawScreenPolyline(arrowPts[i], 3, glowW, glow);
+            DrawScreenPolyline(arrowPts[i], 3, mainW, main);
+            DrawScreenPolyline(arrowPts[i], 3, coreW, core);
+        }
+        return;
+    }
+
+    // 发射阶段：从枪口 origin 到地形阻挡/最大射程终点 pos 的粗光束。
+    const float life = static_cast<float>(std::max(1, entity.lifeTicks));
+    const float t = Clamp(static_cast<float>(entity.ageTicks) / life, 0.0f, 1.0f);
+    const float fade = Clamp(1.0f - t * t, 0.0f, 1.0f);
+    if (fade <= 0.001f) {
+        return;
+    }
+    const Vec2 start = entity.origin;
+    const Vec2 end = entity.pos;
+    const float radius = std::max(1.0f, entity.radius);
+    const float widthFactor = 0.80f + 0.20f * (1.0f - t);
+
+    const Color glow = LaserEffectColor(
+        world, entity, 0.10f, static_cast<unsigned char>(Clamp(65.0f * fade, 0.0f, 255.0f)));
+    const Color outer = LaserEffectColor(
+        world, entity, 0.35f, static_cast<unsigned char>(Clamp(175.0f * fade, 0.0f, 255.0f)));
+    const Color inner = LaserEffectColor(
+        world, entity, 0.74f, static_cast<unsigned char>(Clamp(228.0f * fade, 0.0f, 255.0f)));
+    const Color coreColor{255, 255, 255,
+                          static_cast<unsigned char>(Clamp(232.0f * fade, 0.0f, 255.0f))};
+
+    const Vector2 sStart = cam.ToScreen(start);
+    const Vector2 sEnd = cam.ToScreen(end);
+    auto drawBeamLayer = [&](float thicknessWorld, float endFlare, Color color) {
+        const float thickness = std::max(1.2f, thicknessWorld * widthFactor * zoom);
+        DrawLineEx(sStart, sEnd, thickness, color);
+        const float capR = thickness * 0.5f;
+        DrawFilledCircle(sStart, capR, color);
+        DrawFilledCircle(sEnd, capR * endFlare, color);
+    };
+    drawBeamLayer(radius * 2.0f * 2.55f, 1.35f, glow); // 外层半透明光晕
+    drawBeamLayer(radius * 2.0f * 1.18f, 1.12f, outer); // 持有者色光束
+    drawBeamLayer(radius * 2.0f * 0.64f, 1.0f, inner);  // 亮色内束
+    drawBeamLayer(radius * 2.0f * 0.27f, 1.0f, coreColor); // 白热芯线
+    // 枪口与终点爆发光点。
+    const float muzzleR = std::max(2.0f, radius * 1.25f * widthFactor * zoom);
+    DrawFilledCircle(sStart, muzzleR * 1.55f, glow);
+    DrawFilledCircle(sEnd, std::max(2.0f, radius * 1.35f * widthFactor * zoom), outer);
+    DrawFilledCircle(sEnd, std::max(1.5f, radius * 0.72f * widthFactor * zoom), coreColor);
+}
+
 } // namespace
 
 void DrawSkillEntities(const World& world, float alpha, const Camera& cam) {
@@ -383,6 +631,15 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam) {
             break;
         case SKILL_ENTITY_SHIELD_RING:
             DrawShieldRing(world, entity, pos, cam);
+            break;
+        case SKILL_ENTITY_LASER_LIGHTNING:
+            DrawLaserLightning(world, entity, cam);
+            break;
+        case SKILL_ENTITY_LASER_THIN:
+            DrawLaserThin(world, entity, cam);
+            break;
+        case SKILL_ENTITY_LASER_ULT:
+            DrawLaserUltimate(world, entity, cam);
             break;
         case SKILL_ENTITY_NONE:
         default:

@@ -303,14 +303,6 @@ int RunApp() {
         int selected = 0;
         if (!initial) {
             selected = (previous > 0 && previous <= loaded) ? previous : 0;
-        } else if (loaded > 0) {
-            selected = 1;
-            for (int i = 0; i < loaded; ++i) {
-                if (uiState.botModules[static_cast<size_t>(i)] == "default_bot") {
-                    selected = i + 1;
-                    break;
-                }
-            }
         }
         uiState.selectedBotModule = selected;
         if (outErr != nullptr) {

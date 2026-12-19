@@ -7,7 +7,7 @@ namespace sf::weapon_physics {
 WeaponPhysicsProfile Ak47Physics(const WeaponTuning& tuning) {
     WeaponPhysicsProfile profile{};
     profile.inertia = WeaponBaseInertia(tuning) * 1.05f;
-    profile.impactScale = 1.0f;
+    profile.impactScale = 0.5f;
     profile.gravityTorque = 1.0f;
     return profile;
 }

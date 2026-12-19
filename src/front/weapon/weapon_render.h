@@ -58,6 +58,7 @@ void DrawBoomerang(const WeaponRenderContext& ctx);
 void DrawPistol(const WeaponRenderContext& ctx);
 void DrawShield(const WeaponRenderContext& ctx);
 void DrawAk47(const WeaponRenderContext& ctx);
+void DrawLaser(const WeaponRenderContext& ctx);
 
 } // namespace weapon
 

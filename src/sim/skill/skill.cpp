@@ -1052,6 +1052,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 if (skill::ActivateAk47Small(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // AK47 专属小技能冷却
                 }
+            } else if (actor.weaponKind == WeaponKind::Laser && actor.skillCooldown == 0) {
+                if (skill::ActivateLaserSmall(world, i, skel)) {
+                    actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 激光枪专属小技能冷却
+                }
             } else if (actor.weaponKind == WeaponKind::ThrowingKnife && actor.skillCooldown == 0) {
                 if (skill::ActivateThrowingKnifeSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 飞刀专属小技能冷却
@@ -1089,6 +1093,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 } else if (actor.weaponKind == WeaponKind::AK47) {
                     if (skill::ActivateAk47Ultimate(world, i, skel)) {
                         actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // AK47 专属大招冷却
+                    }
+                } else if (actor.weaponKind == WeaponKind::Laser) {
+                    if (skill::ActivateLaserUltimate(world, i, skel)) {
+                        actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 激光枪专属大招冷却
                     }
                 } else if (actor.weaponKind == WeaponKind::ThrowingKnife) {
                     if (skill::ActivateThrowingKnifeUltimate(world, i, skel)) {
@@ -1153,6 +1161,14 @@ void StepSkillEntities(World& world) {
         }
         if (entity.kind == SKILL_ENTITY_SHIELD_RING) {
             skill::UpdateShieldRing(world, ei);
+            continue;
+        }
+
+        // 激光枪专属技能实体：闪电 / 可反射细小激光 / 三箭头预警后发射的粗激光。
+        if (entity.kind == SKILL_ENTITY_LASER_LIGHTNING ||
+            entity.kind == SKILL_ENTITY_LASER_THIN ||
+            entity.kind == SKILL_ENTITY_LASER_ULT) {
+            skill::UpdateLaserSkillEntity(world, ei);
             continue;
         }
 

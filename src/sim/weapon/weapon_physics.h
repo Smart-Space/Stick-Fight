@@ -33,6 +33,7 @@ WeaponPhysicsProfile BoomerangPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile PistolPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile ShieldPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile Ak47Physics(const WeaponTuning& tuning);
+WeaponPhysicsProfile LaserPhysics(const WeaponTuning& tuning);
 
 } // namespace weapon_physics
 

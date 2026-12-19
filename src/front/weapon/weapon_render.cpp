@@ -175,6 +175,9 @@ void DrawWeapon(const World& world, const Actor& actor, const StickSkeleton& ske
     case WeaponKind::AK47:
         weapon::DrawAk47(ctx);
         break;
+    case WeaponKind::Laser:
+        weapon::DrawLaser(ctx);
+        break;
     case WeaponKind::Shield:
         weapon::DrawShield(ctx);
         break;

@@ -62,6 +62,9 @@ bool ActivatePistolSmall(World& world, int actorIndex, const StickSkeleton& skel
 bool ActivatePistolUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivateAk47Small(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivateAk47Ultimate(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivateLaserSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivateLaserUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
+void UpdateLaserSkillEntity(World& world, int entityIndex);
 bool ActivateThrowingKnifeSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivateThrowingKnifeUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivateBoomerangSmall(World& world, int actorIndex, const StickSkeleton& skeleton);

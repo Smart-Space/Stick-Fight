@@ -28,7 +28,13 @@ enum SkillEntityKind : uint8_t {
     SKILL_ENTITY_BOOMERANG_THROWN = 13, // 回旋镖小技能1：抛掷（无视地形，撞角色/武器反弹后飞回）
     SKILL_ENTITY_BOOMERANG_WAVE = 14,   // 回旋镖小技能2：双轮光波抛掷（含地形在内全部反弹）
     SKILL_ENTITY_BOOMERANG_FAN = 15,    // 回旋镖大招：五枚拟色飞镖扇形展开
+    SKILL_ENTITY_LASER_LIGHTNING = 16,  // 激光枪小技能1：短距离闪电（无视地形、不可阻挡）
+    SKILL_ENTITY_LASER_THIN = 17,       // 激光枪小技能2：可反射的持续细小激光（有限射程）
+    SKILL_ENTITY_LASER_ULT = 18,        // 激光枪大招：三箭头预警后发射的粗激光
 };
+
+// 激光枪专属技能实体：闪电 / 持续反射细小激光 / 三箭头预警后发射的粗激光。
+constexpr int MAX_SKILL_ENTITY_PATH_POINTS = 12; // 持续激光折线路径最大点数（含起点与各反射点）
 
 struct SkillEntity {
     uint8_t active = 0;      // 是否激活（1=参与模拟与渲染）
@@ -71,6 +77,8 @@ struct SkillEntity {
     float knockMass = 0.0f;  // 动量定理击退用的等效质量（0=用通用默认值）
     uint64_t effectHitLo = 0; // 盾牌光圈已处理技能实体槽位 0..63 的位掩码
     uint64_t effectHitHi = 0; // 盾牌光圈已处理技能实体槽位 64..95 的位掩码
+    uint8_t pathPointCount = 0; // 持续性激光的折线路径点数量（含起点与反射点）
+    Vec2 pathPoints[MAX_SKILL_ENTITY_PATH_POINTS] = {}; // 持续性激光折线路径（世界坐标）
 };
 static_assert(std::is_trivially_copyable_v<SkillEntity>, "SkillEntity must stay trivially copyable");
 
