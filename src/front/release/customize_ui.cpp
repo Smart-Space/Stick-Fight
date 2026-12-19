@@ -23,6 +23,7 @@ constexpr float kPopupPad = 10.0f;
 constexpr float kPopupHeaderH = 30.0f;
 constexpr int kPopupColumns = 2;
 constexpr int kPopupVisibleRows = 3;
+constexpr float kPopupViewportPad = 4.0f;
 constexpr float kPopupCellH = 58.0f;
 constexpr float kPopupRowGap = 8.0f;
 constexpr float kPopupColGap = 8.0f;
@@ -62,7 +63,7 @@ float ViewportHeightForRows(int rows) {
 }
 
 float PopupContentHeight(int weaponCount) {
-    return ViewportHeightForRows(PopupRows(weaponCount));
+    return 2.0f * kPopupViewportPad + ViewportHeightForRows(PopupRows(weaponCount));
 }
 
 float PopupMaxScroll(Rectangle popup, int weaponCount) {
@@ -72,7 +73,8 @@ float PopupMaxScroll(Rectangle popup, int weaponCount) {
 
 Rectangle PopupScrollbarTrack(Rectangle popup) {
     const Rectangle vp = ComputeWeaponPopupViewport(popup);
-    return {popup.x + popup.width - kPopupPad - kPopupScrollbarW, vp.y, kPopupScrollbarW, vp.height};
+    return {popup.x + popup.width - kPopupPad - kPopupScrollbarW, vp.y + kPopupViewportPad,
+            kPopupScrollbarW, std::max(1.0f, vp.height - 2.0f * kPopupViewportPad)};
 }
 
 Rectangle PopupScrollbarThumb(Rectangle popup, int weaponCount, float scroll) {
@@ -169,7 +171,7 @@ void OpenWeaponPopup(CustomizeUiState& state, Rectangle popup, int weaponCount, 
     const Rectangle vp = ComputeWeaponPopupViewport(popup);
     const Rectangle cell = WeaponPopupCell(popup, clamped, 0.0f);
     const float reveal =
-        std::max(0.0f, (cell.y + cell.height) - (vp.y + vp.height));
+        std::max(0.0f, (cell.y + cell.height) - (vp.y + vp.height - kPopupViewportPad));
     state.weaponScroll = std::clamp(reveal, 0.0f, PopupMaxScroll(popup, count));
 }
 
@@ -204,11 +206,12 @@ void DrawWeaponSelector(Rectangle button, const WeaponDB& weapons, int selected,
 Rectangle ComputeWeaponPopup(Rectangle weaponButton, int weaponCount) {
     const int rows = PopupRows(weaponCount);
     const int visibleRows = std::min(rows, kPopupVisibleRows);
-    const float viewportH = ViewportHeightForRows(visibleRows);
+    const float viewportH =
+        ViewportHeightForRows(visibleRows) + 2.0f * kPopupViewportPad;
     const float popupH = kPopupHeaderH + viewportH + kPopupPad;
     const float popupW = std::max(weaponButton.width, kPopupMinW);
     return {weaponButton.x + (weaponButton.width - popupW) * 0.5f,
-            weaponButton.y - popupH - 8.0f, popupW, popupH};
+            weaponButton.y - popupH, popupW, popupH};
 }
 
 Rectangle ComputeWeaponPopupViewport(Rectangle popup) {
@@ -220,12 +223,14 @@ Rectangle ComputeWeaponPopupViewport(Rectangle popup) {
 
 Rectangle WeaponPopupCell(Rectangle popup, int index, float scroll) {
     const Rectangle vp = ComputeWeaponPopupViewport(popup);
-    const float cellW = (vp.width - static_cast<float>(kPopupColumns - 1) * kPopupColGap) / static_cast<float>(kPopupColumns);
+    const float innerW = std::max(1.0f, vp.width - 2.0f * kPopupViewportPad);
+    const float cellW = (innerW - static_cast<float>(kPopupColumns - 1) * kPopupColGap) /
+                        static_cast<float>(kPopupColumns);
     const int row = index / kPopupColumns;
     const int col = index % kPopupColumns;
-    return {vp.x + static_cast<float>(col) * (cellW + kPopupColGap),
-            vp.y + static_cast<float>(row) * (kPopupCellH + kPopupRowGap) - scroll, cellW,
-            kPopupCellH};
+    return {vp.x + kPopupViewportPad + static_cast<float>(col) * (cellW + kPopupColGap),
+            vp.y + kPopupViewportPad + static_cast<float>(row) * (kPopupCellH + kPopupRowGap) - scroll,
+            cellW, kPopupCellH};
 }
 
 WeaponPopupUpdate UpdateWeaponPopup(CustomizeUiState& state, Rectangle popup, int weaponCount,

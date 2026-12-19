@@ -1153,6 +1153,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                             }
                         }
 
+                        const bool playerDead = world.actors[0].active != 0 && world.actors[0].dead != 0;
                         if (phase == ReleasePhase::Playing && aliveCount <= 1) {
                             roundWinner = -1;
                             for (int i = 0; i < MAX_ACTORS; ++i) {
@@ -1167,6 +1168,12 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                             } else if (roundWinner > 0) {
                                 ++stats.botWins;
                             }
+                            roundOverTicks = kRoundOverTicks;
+                            phase = ReleasePhase::RoundOver;
+                        } else if (phase == ReleasePhase::Playing && playerDead) {
+                            // 人机模式：玩家阵亡立即进入本局结算，不再等待剩余机器人互相清场。
+                            roundWinner = -1;
+                            ++stats.botWins;
                             roundOverTicks = kRoundOverTicks;
                             phase = ReleasePhase::RoundOver;
                         }

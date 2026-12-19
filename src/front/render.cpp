@@ -427,7 +427,7 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
     }
 
     // D9 技能实体绘制在人物之上、头顶状态条之下。
-    DrawSkillEntities(world, a, cam);
+    DrawSkillEntities(world, a, cam, style);
 
     // 头顶状态条在人物之后绘制：血条只在最近 1 秒内受过伤时显示；
     // 与起跳蓄力条上下错开（血条贴近头顶，蓄力条在血条上方）。

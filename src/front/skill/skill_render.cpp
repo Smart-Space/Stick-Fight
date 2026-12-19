@@ -3,6 +3,7 @@
 
 #include <raylib.h>
 
+#include "front/render.h"
 #include "front/shapes.h"
 #include "front/skill/skill_render.h"
 #include "front/stickman/stickman_render.h"
@@ -23,15 +24,19 @@ constexpr int kCrescentArcSegments = 10;          // 新月弧线分段数
 constexpr int kCrescentPointCount = (kCrescentArcSegments + 1) * 2; // 三角带顶点数量
 constexpr float kWeaponRenderMinLength = 4.0f;    // 投掷武器渲染长度下限（世界单位）
 
-Color ActorBaseColor(const World& world, int actorIndex) {
+Color ActorBaseColor(const World& world, int actorIndex, const WorldRenderStyle* style) {
     if (actorIndex >= 0 && actorIndex < MAX_ACTORS) {
+        if (actorIndex == 0 && style != nullptr && style->overrideActor0Color) {
+            return style->actor0Color;
+        }
         return MatchStickmanLook(world, actorIndex).body;
     }
     return Color{255, 255, 255, 255};
 }
 
-void DrawOrb(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam) {
-    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+void DrawOrb(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam,
+             const WorldRenderStyle* style) {
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
     const float radius = std::max(0.5f, entity.radius * cam.zoom);
     if (static_cast<WeaponKind>(entity.weaponKind) == WeaponKind::RuyiStaff) {
         DrawFilledCircle(cam.ToScreen(pos), radius, Color{255, 188, 35, 185});
@@ -44,10 +49,10 @@ void DrawOrb(const World& world, const SkillEntity& entity, Vec2 pos, const Came
 }
 
 void DrawThrownWeapon(const World& world, const SkillEntity& entity, Vec2 pos, float alpha,
-                      const Camera& cam) {
+                      const Camera& cam, const WorldRenderStyle* style) {
     const float a = Clamp(alpha, 0.0f, 1.0f);
     const float angle = WrapAngle(entity.prevAngle + WrapAngle(entity.angle - entity.prevAngle) * a);
-    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
     const float length = std::max(kWeaponRenderMinLength, entity.length);
 
     WeaponRenderContext ctx{};
@@ -89,10 +94,10 @@ void DrawThrownWeapon(const World& world, const SkillEntity& entity, Vec2 pos, f
 
 // 抛掷中的盾牌/锤子：圆形武器中心与实体位置重合；锤子按长条武器绕自身中点滚动。
 void DrawThrownShield(const World& world, const SkillEntity& entity, Vec2 pos, float alpha,
-                      const Camera& cam) {
+                      const Camera& cam, const WorldRenderStyle* style) {
     const float a = Clamp(alpha, 0.0f, 1.0f);
     const float angle = WrapAngle(entity.prevAngle + WrapAngle(entity.angle - entity.prevAngle) * a);
-    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
 
     WeaponRenderContext ctx{};
     ctx.world = &world;
@@ -115,8 +120,9 @@ void DrawThrownShield(const World& world, const SkillEntity& entity, Vec2 pos, f
 }
 
 // 盾牌大招隔离光圈：从小到大扩张的亮色光圈，外/内叠加持有者颜色。
-void DrawShieldRing(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam) {
-    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+void DrawShieldRing(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam,
+                    const WorldRenderStyle* style) {
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
     const Color bright = LerpColor(base, Color{255, 255, 255, 255}, 0.55f);
     const Color core = LerpColor(base, Color{255, 255, 255, 255}, 0.82f);
     const float zoom = cam.zoom;
@@ -144,14 +150,15 @@ void DrawShieldRing(const World& world, const SkillEntity& entity, Vec2 pos, con
     }
 }
 
-void DrawCrescentWave(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam) {
+void DrawCrescentWave(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam,
+                      const WorldRenderStyle* style) {
     const Vec2 dir = Normalize(entity.dir);
     if (LengthSq(dir) < 1e-6f) {
         return;
     }
     const Vec2 forward = dir;
     const Vec2 side = {-dir.y, dir.x};
-    const Color color = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+    const Color color = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
 
     Vector2 strip[kCrescentPointCount];
     for (int i = 0; i <= kCrescentArcSegments; ++i) {
@@ -238,8 +245,8 @@ void DrawPistolProjectile(const SkillEntity& entity, Vec2 pos, const Camera& cam
 
 // AK47 大招：黄铜色圆形子弹 + 短彗星拖尾（拖尾为持有者颜色）。
 void DrawAk47Ultimate(const World& world, const SkillEntity& entity, Vec2 pos,
-                      const Camera& cam) {
-    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+                      const Camera& cam, const WorldRenderStyle* style) {
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
     const Vec2 dir = (LengthSq(entity.vel) > 1e-6f) ? Normalize(entity.vel) : Vec2{1.0f, 0.0f};
     constexpr int kTrailSegments = 6;      // 拖尾分段数
     constexpr float kTrailLength = 30.0f;  // 短彗星拖尾长度（世界单位）
@@ -263,8 +270,9 @@ void DrawAk47Ultimate(const World& world, const SkillEntity& entity, Vec2 pos,
 }
 
 // 飞刀大招：单色飞刀（使用者颜色提亮），刀身多边形 + 短柄，不复制手持飞刀的细节。
-void DrawKnifeFan(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam) {
-    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+void DrawKnifeFan(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam,
+                  const WorldRenderStyle* style) {
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
     const Color color = LerpColor(base, Color{255, 255, 255, 255}, 0.45f); // 偏亮的单色
     const Vec2 dir = (LengthSq(entity.dir) > 1e-6f) ? Normalize(entity.dir) : Vec2{1.0f, 0.0f};
     const Vec2 side{-dir.y, dir.x};
@@ -286,10 +294,10 @@ void DrawKnifeFan(const World& world, const SkillEntity& entity, Vec2 pos, const
 
 // 抛掷中的回旋镖：与手持外观一致，绕自身中点滚动旋转。
 void DrawThrownBoomerang(const World& world, const SkillEntity& entity, Vec2 pos, float alpha,
-                         const Camera& cam) {
+                         const Camera& cam, const WorldRenderStyle* style) {
     const float a = Clamp(alpha, 0.0f, 1.0f);
     const float angle = WrapAngle(entity.prevAngle + WrapAngle(entity.angle - entity.prevAngle) * a);
-    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
     const float length = std::max(kWeaponRenderMinLength, entity.length);
 
     WeaponRenderContext ctx{};
@@ -308,8 +316,8 @@ void DrawThrownBoomerang(const World& world, const SkillEntity& entity, Vec2 pos
 
 // 回旋镖小技能 2 的双轮光波：持有者颜色偏白，两道反向旋转的弧轮，整体比回旋镖大一圈。
 void DrawBoomerangLightWave(const World& world, const SkillEntity& entity, Vec2 pos,
-                            const Camera& cam) {
-    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+                            const Camera& cam, const WorldRenderStyle* style) {
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
     const Color color = LerpColor(base, Color{255, 255, 255, 255}, 0.35f); // 持有者颜色偏白
     const float zoom = cam.zoom;
     const float outer = std::max(6.0f, (entity.radius + 14.0f) * zoom); // 大一圈的光波外半径
@@ -326,8 +334,9 @@ void DrawBoomerangLightWave(const World& world, const SkillEntity& entity, Vec2 
 }
 
 // 回旋镖大招飞镖：拟色（持有者颜色偏白）的迷你 V 形回旋镖。
-void DrawBoomerangFan(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam) {
-    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+void DrawBoomerangFan(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam,
+                      const WorldRenderStyle* style) {
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
     const Color color = LerpColor(base, Color{255, 255, 255, 255}, 0.45f); // 拟色飞镖
     const Vec2 dir = (LengthSq(entity.dir) > 1e-6f) ? Normalize(entity.dir) : Vec2{1.0f, 0.0f};
     const Vec2 side{-dir.y, dir.x};
@@ -343,8 +352,8 @@ void DrawBoomerangFan(const World& world, const SkillEntity& entity, Vec2 pos, c
 
 // 激光枪技能统一配色：持有者颜色叠加白色（whiteMix）并带半透明 alpha。
 Color LaserEffectColor(const World& world, const SkillEntity& entity, float whiteMix,
-                       unsigned char alpha) {
-    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+                       unsigned char alpha, const WorldRenderStyle* style) {
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
     Color color = LerpColor(base, Color{255, 255, 255, 255}, whiteMix);
     color.a = alpha;
     return color;
@@ -371,7 +380,8 @@ void DrawScreenPolyline(const Vector2* pts, int count, float thickness, Color co
 }
 
 // 闪电：短距离锯齿电弧 + 分叉 + 白色芯线，随存活时间淡出；位置和分叉由实体种子确定。
-void DrawLaserLightning(const World& world, const SkillEntity& entity, const Camera& cam) {
+void DrawLaserLightning(const World& world, const SkillEntity& entity, const Camera& cam,
+                        const WorldRenderStyle* style) {
     const int life = std::max(1, entity.lifeTicks);
     const float t = Clamp(static_cast<float>(entity.ageTicks) / static_cast<float>(life), 0.0f, 1.0f);
     const float fade = 1.0f - t;
@@ -418,9 +428,9 @@ void DrawLaserLightning(const World& world, const SkillEntity& entity, const Cam
     }
     const float zoom = cam.zoom;
     const Color glow = LaserEffectColor(
-        world, entity, 0.15f, static_cast<unsigned char>(Clamp(85.0f * fade, 0.0f, 255.0f)));
+        world, entity, 0.15f, static_cast<unsigned char>(Clamp(85.0f * fade, 0.0f, 255.0f)), style);
     const Color main = LaserEffectColor(
-        world, entity, 0.58f, static_cast<unsigned char>(Clamp(230.0f * fade, 0.0f, 255.0f)));
+        world, entity, 0.58f, static_cast<unsigned char>(Clamp(230.0f * fade, 0.0f, 255.0f)), style);
     const Color core{255, 255, 255, static_cast<unsigned char>(Clamp(215.0f * fade, 0.0f, 255.0f))};
 
     // 两段分叉电弧（先画光晕再画主线）。
@@ -453,7 +463,8 @@ void DrawLaserLightning(const World& world, const SkillEntity& entity, const Cam
 }
 
 // 细小激光：持续激光线，沿反射折线路径绘制持有者颜色叠加白色半透明的光束，随持续时间淡出。
-void DrawLaserThin(const World& world, const SkillEntity& entity, const Camera& cam) {
+void DrawLaserThin(const World& world, const SkillEntity& entity, const Camera& cam,
+                   const WorldRenderStyle* style) {
     const int count =
         ClampInt(static_cast<int>(entity.pathPointCount), 0, MAX_SKILL_ENTITY_PATH_POINTS);
     if (count < 2) {
@@ -472,11 +483,11 @@ void DrawLaserThin(const World& world, const SkillEntity& entity, const Camera& 
     }
 
     const Color glow = LaserEffectColor(
-        world, entity, 0.12f, static_cast<unsigned char>(Clamp(72.0f * fade, 0.0f, 255.0f)));
+        world, entity, 0.12f, static_cast<unsigned char>(Clamp(72.0f * fade, 0.0f, 255.0f)), style);
     const Color outer = LaserEffectColor(
-        world, entity, 0.42f, static_cast<unsigned char>(Clamp(205.0f * fade, 0.0f, 255.0f)));
+        world, entity, 0.42f, static_cast<unsigned char>(Clamp(205.0f * fade, 0.0f, 255.0f)), style);
     const Color inner = LaserEffectColor(
-        world, entity, 0.78f, static_cast<unsigned char>(Clamp(240.0f * fade, 0.0f, 255.0f)));
+        world, entity, 0.78f, static_cast<unsigned char>(Clamp(240.0f * fade, 0.0f, 255.0f)), style);
     const Color core{255, 255, 255,
                      static_cast<unsigned char>(Clamp(235.0f * fade, 0.0f, 255.0f))};
 
@@ -499,7 +510,8 @@ void DrawLaserThin(const World& world, const SkillEntity& entity, const Camera& 
 
 // 大招三箭头 >>> 预警：沿 dir 从 origin 前方依次排开，随预警进度出现并滑动。
 // 激光枪与锤子大招共用（颜色取持有者颜色）。
-void DrawUltimateWarningArrows(const World& world, const SkillEntity& entity, const Camera& cam) {
+void DrawUltimateWarningArrows(const World& world, const SkillEntity& entity, const Camera& cam,
+                               const WorldRenderStyle* style) {
     const Vec2 dir = LaserNormalizeOr(entity.dir, {1.0f, 0.0f});
     const Vec2 side{-dir.y, dir.x};
     const float zoom = cam.zoom;
@@ -531,10 +543,10 @@ void DrawUltimateWarningArrows(const World& world, const SkillEntity& entity, co
 
     const Color glow = LaserEffectColor(
         world, entity, 0.12f,
-        static_cast<unsigned char>(Clamp(80.0f * alphaMul, 0.0f, 255.0f)));
+        static_cast<unsigned char>(Clamp(80.0f * alphaMul, 0.0f, 255.0f)), style);
     const Color main = LaserEffectColor(
         world, entity, 0.55f,
-        static_cast<unsigned char>(Clamp(230.0f * alphaMul, 0.0f, 255.0f)));
+        static_cast<unsigned char>(Clamp(230.0f * alphaMul, 0.0f, 255.0f)), style);
     const Color core{255, 255, 255,
                      static_cast<unsigned char>(Clamp(190.0f * alphaMul, 0.0f, 255.0f))};
     const float glowW = std::max(2.4f, 5.2f * zoom);
@@ -548,12 +560,13 @@ void DrawUltimateWarningArrows(const World& world, const SkillEntity& entity, co
 }
 
 // 激光枪大招：预警阶段画标准三箭头 >>>；发射阶段画贯穿性粗光束（持有者色叠加白半透明）。
-void DrawLaserUltimate(const World& world, const SkillEntity& entity, const Camera& cam) {
+void DrawLaserUltimate(const World& world, const SkillEntity& entity, const Camera& cam,
+                       const WorldRenderStyle* style) {
     const Vec2 dir = LaserNormalizeOr(entity.dir, {1.0f, 0.0f});
     const float zoom = cam.zoom;
 
     if (entity.phase == 0) {
-        DrawUltimateWarningArrows(world, entity, cam);
+        DrawUltimateWarningArrows(world, entity, cam, style);
         return;
     }
 
@@ -570,11 +583,11 @@ void DrawLaserUltimate(const World& world, const SkillEntity& entity, const Came
     const float widthFactor = 0.80f + 0.20f * (1.0f - t);
 
     const Color glow = LaserEffectColor(
-        world, entity, 0.10f, static_cast<unsigned char>(Clamp(65.0f * fade, 0.0f, 255.0f)));
+        world, entity, 0.10f, static_cast<unsigned char>(Clamp(65.0f * fade, 0.0f, 255.0f)), style);
     const Color outer = LaserEffectColor(
-        world, entity, 0.35f, static_cast<unsigned char>(Clamp(175.0f * fade, 0.0f, 255.0f)));
+        world, entity, 0.35f, static_cast<unsigned char>(Clamp(175.0f * fade, 0.0f, 255.0f)), style);
     const Color inner = LaserEffectColor(
-        world, entity, 0.74f, static_cast<unsigned char>(Clamp(228.0f * fade, 0.0f, 255.0f)));
+        world, entity, 0.74f, static_cast<unsigned char>(Clamp(228.0f * fade, 0.0f, 255.0f)), style);
     const Color coreColor{255, 255, 255,
                           static_cast<unsigned char>(Clamp(232.0f * fade, 0.0f, 255.0f))};
 
@@ -599,9 +612,10 @@ void DrawLaserUltimate(const World& world, const SkillEntity& entity, const Came
 }
 
 // 锤子大招：预警阶段与激光枪一致的三箭头 >>>；发射阶段画持有者颜色的大激光闪电流。
-void DrawHammerUltimate(const World& world, const SkillEntity& entity, const Camera& cam) {
+void DrawHammerUltimate(const World& world, const SkillEntity& entity, const Camera& cam,
+                        const WorldRenderStyle* style) {
     if (entity.phase == 0) {
-        DrawUltimateWarningArrows(world, entity, cam);
+        DrawUltimateWarningArrows(world, entity, cam, style);
         return;
     }
 
@@ -621,7 +635,7 @@ void DrawHammerUltimate(const World& world, const SkillEntity& entity, const Cam
     const Vec2 dir = delta / beamLen;
     const Vec2 side{-dir.y, dir.x};
     const float zoom = cam.zoom;
-    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
     const Color glow{base.r, base.g, base.b,
                      static_cast<unsigned char>(Clamp(85.0f * fade, 0.0f, 255.0f))};
     const Color main{base.r, base.g, base.b,
@@ -669,7 +683,8 @@ void DrawHammerUltimate(const World& world, const SkillEntity& entity, const Cam
 
 } // namespace
 
-void DrawSkillEntities(const World& world, float alpha, const Camera& cam) {
+void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
+                       const WorldRenderStyle* style) {
     const float a = Clamp(alpha, 0.0f, 1.0f);
     for (int i = 0; i < MAX_SKILL_ENTITIES; ++i) {
         const SkillEntity& entity = world.skillEntities[i];
@@ -679,13 +694,13 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam) {
         const Vec2 pos = Lerp(entity.prevPos, entity.pos, a);
         switch (entity.kind) {
         case SKILL_ENTITY_LIGHTSABER_ORB:
-            DrawOrb(world, entity, pos, cam);
+            DrawOrb(world, entity, pos, cam, style);
             break;
         case SKILL_ENTITY_THROWN_WEAPON:
-            DrawThrownWeapon(world, entity, pos, a, cam);
+            DrawThrownWeapon(world, entity, pos, a, cam, style);
             break;
         case SKILL_ENTITY_CRESCENT_WAVE:
-            DrawCrescentWave(world, entity, pos, cam);
+            DrawCrescentWave(world, entity, pos, cam, style);
             break;
         case SKILL_ENTITY_PISTOL_BULLET:
         case SKILL_ENTITY_PISTOL_RAY:
@@ -695,38 +710,38 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam) {
             DrawPistolProjectile(entity, pos, cam);
             break;
         case SKILL_ENTITY_AK47_ULT_BULLET:
-            DrawAk47Ultimate(world, entity, pos, cam);
+            DrawAk47Ultimate(world, entity, pos, cam, style);
             break;
         case SKILL_ENTITY_KNIFE_FAN:
-            DrawKnifeFan(world, entity, pos, cam);
+            DrawKnifeFan(world, entity, pos, cam, style);
             break;
         case SKILL_ENTITY_BOOMERANG_THROWN:
-            DrawThrownBoomerang(world, entity, pos, a, cam);
+            DrawThrownBoomerang(world, entity, pos, a, cam, style);
             break;
         case SKILL_ENTITY_BOOMERANG_WAVE:
-            DrawBoomerangLightWave(world, entity, pos, cam); // 光波在后，镖身在前
-            DrawThrownBoomerang(world, entity, pos, a, cam);
+            DrawBoomerangLightWave(world, entity, pos, cam, style); // 光波在后，镖身在前
+            DrawThrownBoomerang(world, entity, pos, a, cam, style);
             break;
         case SKILL_ENTITY_BOOMERANG_FAN:
-            DrawBoomerangFan(world, entity, pos, cam);
+            DrawBoomerangFan(world, entity, pos, cam, style);
             break;
         case SKILL_ENTITY_SHIELD_THROWN:
-            DrawThrownShield(world, entity, pos, a, cam);
+            DrawThrownShield(world, entity, pos, a, cam, style);
             break;
         case SKILL_ENTITY_SHIELD_RING:
-            DrawShieldRing(world, entity, pos, cam);
+            DrawShieldRing(world, entity, pos, cam, style);
             break;
         case SKILL_ENTITY_LASER_LIGHTNING:
-            DrawLaserLightning(world, entity, cam);
+            DrawLaserLightning(world, entity, cam, style);
             break;
         case SKILL_ENTITY_LASER_THIN:
-            DrawLaserThin(world, entity, cam);
+            DrawLaserThin(world, entity, cam, style);
             break;
         case SKILL_ENTITY_LASER_ULT:
-            DrawLaserUltimate(world, entity, cam);
+            DrawLaserUltimate(world, entity, cam, style);
             break;
         case SKILL_ENTITY_HAMMER_ULT:
-            DrawHammerUltimate(world, entity, cam);
+            DrawHammerUltimate(world, entity, cam, style);
             break;
         case SKILL_ENTITY_NONE:
         default:
