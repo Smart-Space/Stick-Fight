@@ -100,6 +100,10 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
     const Tuning& t = world.tune;
     a.landingImpact = 0.0f;
 
+    // worldSpeed 只缩放人物动作（速度、跳跃、落地）的时间积分，模拟本身仍固定 60Hz：
+    // 技能冷却、武器摆动等其它系统不随它变慢。mdt 即动作系统的“本地时间步长”。
+    const float mdt = DT * MotionScale(t);
+
     const bool left = Held(cmd.buttons, BTN_LEFT);
     const bool right = Held(cmd.buttons, BTN_RIGHT);
     const bool up = Held(cmd.buttons, BTN_UP);
@@ -125,9 +129,9 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
         if (axis != 0) {
             const float target = static_cast<float>(axis) * t.moveSpeed;
             const float accel = grounded ? t.groundAccel : t.airAccel;
-            a.vel.x = MoveToward(a.vel.x, target, accel * DT);
+            a.vel.x = MoveToward(a.vel.x, target, accel * mdt);
         } else if (grounded) {
-            a.vel.x = MoveToward(a.vel.x, 0.0f, t.groundFriction * DT);
+            a.vel.x = MoveToward(a.vel.x, 0.0f, t.groundFriction * mdt);
         }
     }
 
@@ -169,9 +173,9 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
 
         // Gravity. Holding W while rising lowers gravity -> variable jump height.
         const float gMul = (up && a.vel.y > 0.0f) ? t.jumpHoldGravityMul : 1.0f;
-        a.vel.y -= t.gravity * gMul * DT;
+        a.vel.y -= t.gravity * gMul * mdt;
         if (down && a.vel.y <= 0.0f) {
-            a.vel.y -= kFastFallAccel * DT; // S：空中加速下坠，可与 A/D 同时使用
+            a.vel.y -= kFastFallAccel * mdt; // S：空中加速下坠，可与 A/D 同时使用
         }
         if (a.vel.y < -t.maxFallSpeed) {
             a.vel.y = -t.maxFallSpeed;
@@ -186,9 +190,9 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
     // 切向速度保留，因此人物会沿墙面滑动而不是嵌入或穿透。
     constexpr float kMaxMoveStep = 4.0f;
     a.onGround = 0;
-    const float maxDisp = std::max(std::fabs(a.vel.x * DT), std::fabs(a.vel.y * DT));
+    const float maxDisp = std::max(std::fabs(a.vel.x * mdt), std::fabs(a.vel.y * mdt));
     const int moveSteps = std::max(1, static_cast<int>(std::ceil(maxDisp / kMaxMoveStep)));
-    const float subDt = DT / static_cast<float>(moveSteps);
+    const float subDt = mdt / static_cast<float>(moveSteps);
     bool groundedAny = false;
     float landImpact = 0.0f;
     for (int step = 0; step < moveSteps; ++step) {

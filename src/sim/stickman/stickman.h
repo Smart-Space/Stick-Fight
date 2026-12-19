@@ -30,7 +30,8 @@ struct StickPose {
     // Procedural gait: only one foot swings at a time.
     uint8_t stepActive = 0;
     uint8_t stepFoot = 0; // 0 = left, 1 = right
-    int stepElapsed = 0;
+    // 程序化行走：迈步进度按人物动作时间推进（worldSpeed 变慢时迈步也更慢）。
+    float stepElapsed = 0.0f; // 动作时间下的 tick 数（0..stepDuration）
     int stepDuration = 0;
     Vec2 stepFrom{};
     Vec2 stepTarget{};

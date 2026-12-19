@@ -109,6 +109,8 @@ float ElbowSignForAim(Vec2 aimDir, int side) {
 // - WASD 指向：单手武器只有持握手上臂+小臂被 IK 弹簧驱动，另一只手保持双摆物理（自然向后飘）；
 //   双手武器两只手分别握在平行于指向的握点上，保持固定的上臂夹角且手连线平行于指向。
 void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p) {
+    // 手臂双摆/指向弹簧/颤抖都按人物动作时间积分：worldSpeed 变慢时手臂动画同步变慢。
+    const float dt = DT * MotionScale(t);
     const bool left = Held(actor.prevButtons, BTN_LEFT);
     const bool right = Held(actor.prevButtons, BTN_RIGHT);
     const bool up = Held(actor.prevButtons, BTN_UP);
@@ -119,15 +121,15 @@ void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p) {
 
     if (aiming) {
         p.armAimAngle = std::atan2(static_cast<float>(aimY), static_cast<float>(aimX));
-        p.armHold = MoveToward(p.armHold, 1.0f, DT / 0.08f); // ~80ms 上升
+        p.armHold = MoveToward(p.armHold, 1.0f, dt / 0.08f); // ~80ms 上升
     } else {
-        p.armHold = MoveToward(p.armHold, 0.0f, DT / 0.20f); // ~200ms 衰减
+        p.armHold = MoveToward(p.armHold, 0.0f, dt / 0.20f); // ~200ms 衰减
     }
     // 非持武器手臂只跟水平方向(A/D)联动，不响应 W/S 的上下指向。
     if (aimX != 0) {
-        p.armOffhandHold = MoveToward(p.armOffhandHold, 1.0f, DT / 0.10f);
+        p.armOffhandHold = MoveToward(p.armOffhandHold, 1.0f, dt / 0.10f);
     } else {
-        p.armOffhandHold = MoveToward(p.armOffhandHold, 0.0f, DT / 0.20f);
+        p.armOffhandHold = MoveToward(p.armOffhandHold, 0.0f, dt / 0.20f);
     }
 
     const float armLen = std::max(4.0f, t.armLen);
@@ -142,7 +144,7 @@ void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p) {
     const float kRest = std::max(0.0f, t.armRestStiffness);   // 上臂回静止张开角的姿态刚度
 
     // 肩部加速度：由角色速度变化估计；限幅避免落地/起跳瞬间把手臂甩飞。
-    Vec2 shoulderAccel = (actor.vel - p.lastActorVel) / DT;
+    Vec2 shoulderAccel = (actor.vel - p.lastActorVel) / dt;
     p.lastActorVel = actor.vel;
     const float accelLen = Length(shoulderAccel);
     constexpr float kMaxShoulderAccel = 3000.0f;
@@ -223,15 +225,15 @@ void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p) {
         const int hand = (actor.weaponHand != 0) ? 1 : 0;
         const float hz = Clamp(t.armAimTremorHz, 1.0f, 20.0f);
         const float omega = 2.0f * kPi * hz;
-        p.aimTremorPhase = WrapAngle(p.aimTremorPhase + omega * DT);
+        p.aimTremorPhase = WrapAngle(p.aimTremorPhase + omega * dt);
 
         // 身体物理激励量（肩部加速度已在上面按限幅算出）。
         const float bodyDrive = shoulderAccel.x * 0.0006f + p.hipVel.x * 0.0015f + p.torsoLeanVel * 0.05f;
         const float drive = omega * omega * (0.7f * tremorAmp * std::sin(p.aimTremorPhase) + bodyDrive * 0.02f);
         // ζ = 0.5 的轻阻尼振荡器：共振稳态幅度约等于 tremorAmp。
         const float acc = drive - omega * omega * p.aimTremor - omega * p.aimTremorVel;
-        p.aimTremorVel += acc * DT;
-        p.aimTremor += p.aimTremorVel * DT;
+        p.aimTremorVel += acc * dt;
+        p.aimTremor += p.aimTremorVel * dt;
         const float limit = 2.0f * tremorAmp;
         p.aimTremor = Clamp(p.aimTremor, -limit, limit);
 
@@ -244,7 +246,7 @@ void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p) {
     }
 
     const int kSubSteps = 16;
-    const float subDt = DT / static_cast<float>(kSubSteps);
+    const float subDt = dt / static_cast<float>(kSubSteps);
     const float mA = m1 + m2;
     const float A = mA * segLen * segLen;
     const float C = m2 * segLen * segLen;
@@ -332,6 +334,10 @@ void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p) {
 // 落地后本帧只贴地，不做闲立归位迈步。
 void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor, StickPose& p,
                         float groundY, bool justLanded, bool holdStand) {
+    // 动作时间步长：脚部摩擦/滑步与迈步进度都随 worldSpeed 变慢；
+    // 步幅/步时推算仍在“动作时间”下进行，因此继续使用 DT。
+    const float motionSpeed = MotionScale(t);
+    const float dt = DT * motionSpeed;
     const float spread = std::max(0.0f, t.footSpread);
     const float legLen = std::max(4.0f, t.legLen);
     const float standRatio = Clamp(t.hipHeightRatio, 0.2f, 0.96f);
@@ -355,7 +361,7 @@ void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor,
         return std::min(configured, std::max(2, maxTicks));
     };
 
-    auto ComputeLandingTargetX = [&](bool movingNow, int side, int remaining) {
+    auto ComputeLandingTargetX = [&](bool movingNow, int side, float remaining) {
         float targetX = actor.pos.x + static_cast<float>(side) * spread;
         if (movingNow) {
             const float predictedLandingX = actor.pos.x + actor.vel.x * static_cast<float>(remaining) * DT;
@@ -382,17 +388,17 @@ void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor,
     // 落地脚也能受到外力：把碰撞给脚的水平速度积分进脚位置并受地面摩擦衰减，
     // 之后由正常站立/迈步逻辑把脚拉回站姿（外力可压弯双腿，最终站立收敛）。
     const float footFriction = std::max(0.0f, t.groundFriction * 0.25f);
-    p.footVelL.x = MoveToward(p.footVelL.x, 0.0f, footFriction * DT);
-    p.footVelR.x = MoveToward(p.footVelR.x, 0.0f, footFriction * DT);
-    p.footL.x = Clamp(p.footL.x + p.footVelL.x * DT, 1.0f, worldW - 1.0f);
-    p.footR.x = Clamp(p.footR.x + p.footVelR.x * DT, 1.0f, worldW - 1.0f);
+    p.footVelL.x = MoveToward(p.footVelL.x, 0.0f, footFriction * dt);
+    p.footVelR.x = MoveToward(p.footVelR.x, 0.0f, footFriction * dt);
+    p.footL.x = Clamp(p.footL.x + p.footVelL.x * dt, 1.0f, worldW - 1.0f);
+    p.footR.x = Clamp(p.footR.x + p.footVelR.x * dt, 1.0f, worldW - 1.0f);
     p.footVelL.y = 0.0f;
     p.footVelR.y = 0.0f;
 
     if (p.stepActive != 0) {
-        ++p.stepElapsed;
+        p.stepElapsed += motionSpeed;
         const bool movingNow = !holdStand && std::fabs(actor.vel.x) > 8.0f;
-        if (movingNow && p.stepElapsed < p.stepDuration) {
+        if (movingNow && p.stepElapsed < static_cast<float>(p.stepDuration)) {
             // 迈步途中加速时同步压缩步时，避免落脚前来不及换脚。
             const int allowed = PickStepDuration(true);
             if (allowed < p.stepDuration) {
@@ -400,13 +406,14 @@ void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor,
             }
         }
         const int side = (p.stepFoot == 0) ? -1 : 1;
-        const int remaining = std::max(0, p.stepDuration - p.stepElapsed);
+        const float remaining =
+            std::max(0.0f, static_cast<float>(p.stepDuration) - p.stepElapsed);
         // 摆腿过程中持续按当前速度修正落点，加速时也不会踩到身体后面。
         p.stepTarget.x = ComputeLandingTargetX(movingNow, side, remaining);
         p.stepTarget.y = groundY;
 
         const float duration = static_cast<float>(std::max(1, p.stepDuration));
-        const float u = Clamp(static_cast<float>(p.stepElapsed) / duration, 0.0f, 1.0f);
+        const float u = Clamp(p.stepElapsed / duration, 0.0f, 1.0f);
         // 水平方向用 smoothstep：抬脚/落脚时水平速度归零，脚掌不会以全速贴地滑过；
         // 竖直抬脚仍用抛物线，保持原有的迈步弧线。
         const float smooth = u * u * (3.0f - 2.0f * u);
@@ -419,7 +426,7 @@ void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor,
             p.footR = pos;
             p.footL.y = groundY;
         }
-        if (p.stepElapsed >= p.stepDuration) {
+        if (p.stepElapsed >= static_cast<float>(p.stepDuration)) {
             if (p.stepFoot == 0) {
                 p.footL = p.stepTarget;
             } else {
@@ -476,17 +483,18 @@ void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor,
     }
 
     const int side = useLeft ? -1 : 1;
-    const float targetX = ComputeLandingTargetX(moving, side, duration);
+    const float targetX = ComputeLandingTargetX(moving, side, static_cast<float>(duration));
 
     p.stepActive = 1;
     p.stepFoot = useLeft ? 0 : 1;
-    p.stepElapsed = 0;
+    p.stepElapsed = 0.0f;
     p.stepDuration = duration;
     p.stepFrom = useLeft ? p.footL : p.footR;
     p.stepTarget = {targetX, groundY};
 }
 
 void UpdateAirFeet(const Tuning& t, const Actor& actor, StickPose& p, float legLen, Vec2 rootDelta) {
+    const float dt = DT * MotionScale(t);
     p.stepActive = 0;
 
     // 空中脚在角色局部坐标系内做弹簧模拟：跟随根位移，避免下落时世界惯性把脚甩到髋部上方。
@@ -517,8 +525,8 @@ void UpdateAirFeet(const Tuning& t, const Actor& actor, StickPose& p, float legL
 
     auto stepFoot = [&](Vec2& foot, Vec2& vel, Vec2 target) {
         const Vec2 acc = (target - foot) * k - vel * c;
-        vel += acc * DT;
-        foot += vel * DT;
+        vel += acc * dt;
+        foot += vel * dt;
 
         const Vec2 delta = foot - p.hip;
         const float dist = Length(delta);
@@ -696,6 +704,8 @@ void StepStickPose(World& world, int actorIndex) {
     }
 
     const Tuning& t = world.tune;
+    // 姿态各弹簧（髋部、躯干、全身翻滚、手臂）统一按动作时间积分。
+    const float dt = DT * MotionScale(t);
     StickPose& p = actor.pose;
 
     // 保存上一帧姿态用于渲染插值。
@@ -791,10 +801,10 @@ void StepStickPose(World& world, int actorIndex) {
         const float inertiaK2 = std::max(64.0f, height * height * 0.32f);
         const float gain = std::max(0.0f, t.bodyTippingStrength);
         const float alpha = gain * t.gravity * overhang / inertiaK2;
-        p.bodyAngVel = Clamp(p.bodyAngVel + static_cast<float>(dir) * alpha * DT, -10.0f, 10.0f);
-        p.bodyAngle = WrapAngle(p.bodyAngle + p.bodyAngVel * DT);
+        p.bodyAngVel = Clamp(p.bodyAngVel + static_cast<float>(dir) * alpha * dt, -10.0f, 10.0f);
+        p.bodyAngle = WrapAngle(p.bodyAngle + p.bodyAngVel * dt);
         const float push = static_cast<float>(dir) * gain * t.gravity * overhang / std::max(8.0f, height * 0.65f);
-        actor.vel.x += push * DT;
+        actor.vel.x += push * dt;
         actor.onGround = 0;
         grounded = false;
     } else if (rawGrounded) {
@@ -802,14 +812,14 @@ void StepStickPose(World& world, int actorIndex) {
         const float recK = std::max(0.0f, t.bodyRecoverStiffness);
         const float recC = std::max(0.0f, t.bodyRecoverDamping);
         const float err = WrapAngle(p.bodyAngle);
-        p.bodyAngVel = Clamp(p.bodyAngVel + (-recK * err - recC * p.bodyAngVel) * DT, -12.0f, 12.0f);
-        p.bodyAngle = WrapAngle(p.bodyAngle + p.bodyAngVel * DT);
+        p.bodyAngVel = Clamp(p.bodyAngVel + (-recK * err - recC * p.bodyAngVel) * dt, -12.0f, 12.0f);
+        p.bodyAngle = WrapAngle(p.bodyAngle + p.bodyAngVel * dt);
         recovering = (std::fabs(err) > 0.12f || std::fabs(p.bodyAngVel) > 0.8f);
     } else {
         // 空中翻滚：保持角速度（轻微空气阻尼），落地后由上面的回正弹簧接管。
         const float damp = Clamp(t.bodyAirDamping, 0.0f, 20.0f);
-        p.bodyAngVel = Clamp(p.bodyAngVel * std::max(0.0f, 1.0f - damp * DT), -10.0f, 10.0f);
-        p.bodyAngle = WrapAngle(p.bodyAngle + p.bodyAngVel * DT);
+        p.bodyAngVel = Clamp(p.bodyAngVel * std::max(0.0f, 1.0f - damp * dt), -10.0f, 10.0f);
+        p.bodyAngle = WrapAngle(p.bodyAngle + p.bodyAngVel * dt);
     }
 
     const float groundY = actor.pos.y - ACTOR_HALF_H;
@@ -836,8 +846,8 @@ void StepStickPose(World& world, int actorIndex) {
     const float k = std::max(0.0f, t.hipSpringK);
     const float c = std::max(0.0f, t.hipSpringDamping);
     const Vec2 acc = (hipTarget - p.hip) * k - p.hipVel * c;
-    p.hipVel += acc * DT;
-    p.hip += p.hipVel * DT;
+    p.hipVel += acc * dt;
+    p.hip += p.hipVel * dt;
 
     // 限制水平滞后，保证双腿始终在可达范围内。
     const float maxLag = legLen * kMaxHorizontalLagRatio;
@@ -894,8 +904,8 @@ void StepStickPose(World& world, int actorIndex) {
     const float targetLean = Clamp(actor.vel.x * t.torsoLeanGain, -maxLean, maxLean);
     const float leanK = std::max(0.0f, t.torsoLeanStiffness);
     const float leanC = std::max(0.0f, t.torsoLeanDamping);
-    p.torsoLeanVel += (leanK * (targetLean - p.torsoLean) - leanC * p.torsoLeanVel) * DT;
-    p.torsoLean += p.torsoLeanVel * DT;
+    p.torsoLeanVel += (leanK * (targetLean - p.torsoLean) - leanC * p.torsoLeanVel) * dt;
+    p.torsoLean += p.torsoLeanVel * dt;
     p.torsoLean = Clamp(p.torsoLean, -1.2f, 1.2f);
     if (p.torsoLean >= 1.2f && p.torsoLeanVel > 0.0f) p.torsoLeanVel = 0.0f;
     if (p.torsoLean <= -1.2f && p.torsoLeanVel < 0.0f) p.torsoLeanVel = 0.0f;

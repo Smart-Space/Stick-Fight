@@ -665,7 +665,7 @@ static BodyTileResult ResolveAliveBodyTilesInternal(World& world, Actor& actor, 
                     const float dLeft = std::max(0.0f, bestCenter.x - bestMinX);
                     const float dRight = std::max(0.0f, bestMaxX - bestCenter.x);
                     const float slideDir = (dLeft <= dRight) ? -1.0f : 1.0f;
-                    actor.pos.x += slideDir * 45.0f * DT;
+                    actor.pos.x += slideDir * 45.0f * DT * MotionScale(t);
                 }
                 if (corrected) {
                     // 手臂角度修正已负责消除穿透，根节点保持自由下落/滑动。

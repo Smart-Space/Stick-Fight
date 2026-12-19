@@ -111,7 +111,8 @@ static_assert(sizeof(InputCmd) == 1, "InputCmd must stay a single byte");
 // Tunable movement parameters. Kept in the World so snapshots include them;
 // edited live by the debug ImGui panel.
 struct Tuning {
-    // 世界整体节奏倍率（仅前端按此倍率推进固定 60Hz 模拟；1 = 正常，越低越慢）。
+    // 人物动作时间倍率：只缩放角色速度/跳跃/落地等运动积分（见 controller.cpp），
+    // 技能冷却、武器摆动等其它系统仍按固定 60Hz 推进。1 = 正常，越低人物动作越慢。
     float worldSpeed = 0.7f;
     float moveSpeed = 150.0f;
     float groundAccel = 2600.0f;
@@ -181,6 +182,12 @@ struct Tuning {
     float bodyCollisionSpin = 0.5f;    // 空中身体撞击转化为翻滚角速度的比例
 };
 static_assert(std::is_trivially_copyable_v<Tuning>, "Tuning must be POD-like");
+
+// 人物动作时间倍率：worldSpeed 只缩放角色动作/姿态的时间积分（controller.cpp 的位移、
+// stickman.cpp 的姿态与手臂物理），技能冷却、武器摆动等其它系统仍按固定 60Hz 推进。
+inline float MotionScale(const Tuning& t) {
+    return Clamp(t.worldSpeed, 0.1f, 3.0f);
+}
 
 // D10 地图交互实体：Tiled 对象层加载，所有状态保持 POD，随 World 快照复制。
 constexpr int MAX_MAP_ENTITIES = 32;
