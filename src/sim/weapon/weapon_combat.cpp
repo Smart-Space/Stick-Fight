@@ -26,6 +26,8 @@ WeaponStrikeProfile ResolveWeaponStrike(WeaponKind kind, const WeaponTuning& tun
         return weapon_combat::RuyiStaffStrike(tuning);
     case WeaponKind::ThrowingKnife:
         return weapon_combat::ThrowingKnifeStrike(tuning);
+    case WeaponKind::Boomerang:
+        return weapon_combat::BoomerangStrike(tuning);
     case WeaponKind::Shield:
         return weapon_combat::ShieldStrike(tuning);
     case WeaponKind::Pistol:

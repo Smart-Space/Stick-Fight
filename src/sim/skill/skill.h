@@ -44,10 +44,6 @@ bool SpawnCrescentUltimate(World& world, int actorIndex, Vec2 origin, Vec2 baseD
 void RecordKatanaRushContact(World& world, int attackerIndex, int targetIndex, Vec2 point,
                              Vec2 normal);
 
-// 当前武器是否实现了对应技能（供技能输入门控与右下角技能 HUD 使用）。
-bool HasSmallSkill(WeaponKind kind);
-bool HasUltimate(WeaponKind kind);
-
 // 各武器专属技能实现（位于 sim/skill/<武器类型>/<武器名>.cpp）。
 // 返回是否成功施放；成功才由 StepSkillInput 写入冷却。
 bool ActivateKatanaSmall(World& world, int actorIndex, const StickSkeleton& skeleton,
@@ -68,8 +64,13 @@ bool ActivateAk47Small(World& world, int actorIndex, const StickSkeleton& skelet
 bool ActivateAk47Ultimate(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivateThrowingKnifeSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivateThrowingKnifeUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivateBoomerangSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivateBoomerangUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivateShieldSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivateShieldUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
+
+// 回旋镖抛掷实体逐 tick 推进与碰撞结算（实现位于 sim/skill/飞刀/boomerang.cpp）。
+void UpdateBoomerangThrown(World& world, int entityIndex);
 
 // 盾牌技能实体逐 tick 推进与碰撞结算（实现位于 sim/skill/飞刀/shield.cpp）。
 void UpdateShieldThrown(World& world, int entityIndex);

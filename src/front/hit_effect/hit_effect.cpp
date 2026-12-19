@@ -63,6 +63,9 @@ void SpawnHitEffect(const HitEvent& event) {
     case WeaponKind::ThrowingKnife:
         hit_effect::SpawnThrowingKnife(event);
         break;
+    case WeaponKind::Boomerang:
+        hit_effect::SpawnBoomerang(event);
+        break;
     case WeaponKind::Pistol:
         hit_effect::SpawnPistol(event);
         break;

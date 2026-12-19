@@ -44,6 +44,7 @@ WeaponStrikeProfile KatanaStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile LightsaberStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile RuyiStaffStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile ThrowingKnifeStrike(const WeaponTuning& tuning);
+WeaponStrikeProfile BoomerangStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile ShieldStrike(const WeaponTuning& tuning);
 
 } // namespace weapon_combat

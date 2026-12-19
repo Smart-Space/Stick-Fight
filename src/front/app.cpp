@@ -458,17 +458,12 @@ int RunApp() {
             // D9 技能 HUD 只读取玩家角色（Actor 0）的技能状态，不反向影响模拟。
             const Actor& player = world.actors[0];
             const bool playerAlive = (player.active != 0 && player.dead == 0);
-            const bool smallSupported = skill::HasSmallSkill(player.weaponKind);
-            const bool ultSupported = skill::HasUltimate(player.weaponKind);
             const bool smallBusy = player.weaponThrown != 0 ||
                                    (player.weaponKind == WeaponKind::Katana &&
                                     player.katanaRushTicks > 0);
             hud.playerAlive = playerAlive;
-            hud.smallSkillSupported = smallSupported;
-            hud.ultimateSupported = ultSupported;
-            hud.smallSkillReady = playerAlive && smallSupported &&
-                                  player.skillCooldown == 0 && !smallBusy;
-            hud.ultimateReady = playerAlive && ultSupported && player.ultimateCooldown == 0;
+            hud.smallSkillReady = playerAlive && player.skillCooldown == 0 && !smallBusy;
+            hud.ultimateReady = playerAlive && player.ultimateCooldown == 0;
             hud.smallCooldown = std::max(0, player.skillCooldown);
             hud.smallCooldownTotal = std::max(1, player.weaponSkills.skillCooldownTicks);
             hud.ultimateCooldown = std::max(0, player.ultimateCooldown);

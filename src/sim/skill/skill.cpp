@@ -845,20 +845,6 @@ void ResetActorSkillState(Actor& actor) {
 
 namespace skill {
 
-bool HasSmallSkill(WeaponKind kind) {
-    return kind == WeaponKind::Katana || kind == WeaponKind::Lightsaber ||
-           kind == WeaponKind::RuyiStaff ||
-           kind == WeaponKind::Pistol || kind == WeaponKind::ThrowingKnife ||
-           kind == WeaponKind::Shield || kind == WeaponKind::AK47;
-}
-
-bool HasUltimate(WeaponKind kind) {
-    return kind == WeaponKind::Katana || kind == WeaponKind::Lightsaber ||
-           kind == WeaponKind::RuyiStaff ||
-           kind == WeaponKind::Pistol || kind == WeaponKind::ThrowingKnife ||
-           kind == WeaponKind::Shield || kind == WeaponKind::AK47;
-}
-
 SkillEntity* SpawnSkillEntity(World& world) {
     for (int i = 0; i < MAX_SKILL_ENTITIES; ++i) {
         if (world.skillEntities[i].active == 0) {
@@ -1068,6 +1054,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 if (skill::ActivateThrowingKnifeSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 飞刀专属小技能冷却
                 }
+            } else if (actor.weaponKind == WeaponKind::Boomerang && actor.skillCooldown == 0) {
+                if (skill::ActivateBoomerangSmall(world, i, skel)) {
+                    actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 回旋镖专属小技能冷却（4 秒）
+                }
             } else if (actor.weaponKind == WeaponKind::Shield && actor.skillCooldown == 0) {
                 if (skill::ActivateShieldSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 盾牌专属小技能冷却
@@ -1101,6 +1091,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 } else if (actor.weaponKind == WeaponKind::ThrowingKnife) {
                     if (skill::ActivateThrowingKnifeUltimate(world, i, skel)) {
                         actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 飞刀专属大招冷却
+                    }
+                } else if (actor.weaponKind == WeaponKind::Boomerang) {
+                    if (skill::ActivateBoomerangUltimate(world, i, skel)) {
+                        actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 回旋镖专属大招冷却
                     }
                 } else if (actor.weaponKind == WeaponKind::Shield) {
                     if (skill::ActivateShieldUltimate(world, i, skel)) {
@@ -1143,6 +1137,13 @@ void StepSkillEntities(World& world) {
         entity.prevAngle = entity.angle;
         ++entity.ageTicks;
 
+        // 回旋镖抛掷实体：两种小技能共用一套抛掷/反弹/飞回推进。
+        if (entity.kind == SKILL_ENTITY_BOOMERANG_THROWN ||
+            entity.kind == SKILL_ENTITY_BOOMERANG_WAVE) {
+            skill::UpdateBoomerangThrown(world, ei);
+            continue;
+        }
+
         // 盾牌专属技能实体：可弹射的盾牌本体与大招隔离光圈。
         if (entity.kind == SKILL_ENTITY_SHIELD_THROWN) {
             skill::UpdateShieldThrown(world, ei);
@@ -1160,7 +1161,8 @@ void StepSkillEntities(World& world) {
         if (entity.kind == SKILL_ENTITY_PISTOL_BULLET ||
             entity.kind == SKILL_ENTITY_PISTOL_RAY ||
             entity.kind == SKILL_ENTITY_PISTOL_GRENADE ||
-            entity.kind == SKILL_ENTITY_KNIFE_FAN || akSmall || akUlt) {
+            entity.kind == SKILL_ENTITY_KNIFE_FAN ||
+            entity.kind == SKILL_ENTITY_BOOMERANG_FAN || akSmall || akUlt) {
             if ((entity.kind == SKILL_ENTITY_PISTOL_RAY || akBurst) &&
                 entity.ageTicks <= static_cast<int>(entity.phase)) {
                 continue; // 三连射/三连发按间隔依次出膛
@@ -1176,7 +1178,9 @@ void StepSkillEntities(World& world) {
             const bool grenade = entity.kind == SKILL_ENTITY_PISTOL_GRENADE;
             const bool ray = entity.kind == SKILL_ENTITY_PISTOL_RAY;
             const bool bullet = entity.kind == SKILL_ENTITY_PISTOL_BULLET;
-            const bool fan = entity.kind == SKILL_ENTITY_KNIFE_FAN; // 飞刀大招的扇形飞刀
+            // 扇形飞刀/回旋镖大招飞镖：无视地形，飞满距离即消散。
+            const bool fan = entity.kind == SKILL_ENTITY_KNIFE_FAN ||
+                             entity.kind == SKILL_ENTITY_BOOMERANG_FAN;
             const bool bounced = ray || bullet; // 手枪小技能子弹撞地形反弹
             // 扇形飞刀与 AK 小技能子弹无视地形；AK 大招会在地形上反弹。
             const bool checkTerrain = !fan && (grenade || bounced || akUlt);

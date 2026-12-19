@@ -54,6 +54,7 @@ void DrawKatana(const WeaponRenderContext& ctx);
 void DrawLightsaber(const WeaponRenderContext& ctx);
 void DrawRuyiStaff(const WeaponRenderContext& ctx);
 void DrawThrowingKnife(const WeaponRenderContext& ctx);
+void DrawBoomerang(const WeaponRenderContext& ctx);
 void DrawPistol(const WeaponRenderContext& ctx);
 void DrawShield(const WeaponRenderContext& ctx);
 void DrawAk47(const WeaponRenderContext& ctx);

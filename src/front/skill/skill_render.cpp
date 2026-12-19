@@ -77,6 +77,9 @@ void DrawThrownWeapon(const World& world, const SkillEntity& entity, Vec2 pos, f
     case WeaponKind::ThrowingKnife:
         weapon::DrawThrowingKnife(ctx);
         break;
+    case WeaponKind::Boomerang:
+        weapon::DrawBoomerang(ctx);
+        break;
     case WeaponKind::Pistol:
         weapon::DrawPistol(ctx);
         break;
@@ -278,6 +281,63 @@ void DrawKnifeFan(const World& world, const SkillEntity& entity, Vec2 pos, const
     DrawFilledCircle(cam.ToScreen(pos - dir * 6.5f), std::max(0.8f, cam.zoom * 1.2f), color);
 }
 
+// 抛掷中的回旋镖：与手持外观一致，绕自身中点滚动旋转。
+void DrawThrownBoomerang(const World& world, const SkillEntity& entity, Vec2 pos, float alpha,
+                         const Camera& cam) {
+    const float a = Clamp(alpha, 0.0f, 1.0f);
+    const float angle = WrapAngle(entity.prevAngle + WrapAngle(entity.angle - entity.prevAngle) * a);
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+    const float length = std::max(kWeaponRenderMinLength, entity.length);
+
+    WeaponRenderContext ctx{};
+    ctx.world = &world;
+    ctx.actor = (entity.ownerIndex < MAX_ACTORS) ? &world.actors[entity.ownerIndex] : nullptr;
+    ctx.cam = &cam;
+    ctx.angle = angle;
+    ctx.dir = {std::cos(angle), std::sin(angle)};
+    ctx.perp = {-ctx.dir.y, ctx.dir.x};
+    ctx.length = length;
+    ctx.grip = pos - ctx.dir * (length * 0.5f); // 绕自身中点滚动
+    ctx.alpha = a;
+    ctx.actorColor = base;
+    weapon::DrawBoomerang(ctx);
+}
+
+// 回旋镖小技能 2 的双轮光波：持有者颜色偏白，两道反向旋转的弧轮，整体比回旋镖大一圈。
+void DrawBoomerangLightWave(const World& world, const SkillEntity& entity, Vec2 pos,
+                            const Camera& cam) {
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+    const Color color = LerpColor(base, Color{255, 255, 255, 255}, 0.35f); // 持有者颜色偏白
+    const float zoom = cam.zoom;
+    const float outer = std::max(6.0f, (entity.radius + 14.0f) * zoom); // 大一圈的光波外半径
+    const float band = std::max(1.6f, 3.0f * zoom);                     // 光波环带厚度
+    const float spin =
+        entity.angle * (180.0f / kPi) + static_cast<float>(entity.ageTicks) * 9.0f; // 持续旋转
+    const Vector2 center = cam.ToScreen(pos);
+    const Color ring{color.r, color.g, color.b, 210};
+
+    // 两道反向旋转的 150° 弧轮错开 180°，构成“双轮光波”。
+    DrawRing(center, std::max(0.0f, outer - band), outer, spin, spin + 150.0f, 24, ring);
+    DrawRing(center, std::max(0.0f, outer - band * 1.7f), outer - band * 0.4f,
+             -spin + 30.0f, -spin + 180.0f, 24, ring);
+}
+
+// 回旋镖大招飞镖：拟色（持有者颜色偏白）的迷你 V 形回旋镖。
+void DrawBoomerangFan(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam) {
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+    const Color color = LerpColor(base, Color{255, 255, 255, 255}, 0.45f); // 拟色飞镖
+    const Vec2 dir = (LengthSq(entity.dir) > 1e-6f) ? Normalize(entity.dir) : Vec2{1.0f, 0.0f};
+    const Vec2 side{-dir.y, dir.x};
+    const float thick = std::max(1.4f, 2.6f * cam.zoom);
+
+    DrawLineEx(cam.ToScreen(pos + dir * 8.0f), cam.ToScreen(pos - dir * 3.0f + side * 5.0f), thick,
+               color);
+    DrawLineEx(cam.ToScreen(pos + dir * 8.0f), cam.ToScreen(pos - dir * 3.0f - side * 5.0f), thick,
+               color);
+    // 中心持有者色小圆点，呼应手持回旋镖的圆形。
+    DrawFilledCircle(cam.ToScreen(pos + dir * 2.0f), std::max(1.0f, 1.8f * cam.zoom), color);
+}
+
 } // namespace
 
 void DrawSkillEntities(const World& world, float alpha, const Camera& cam) {
@@ -310,6 +370,16 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam) {
             break;
         case SKILL_ENTITY_KNIFE_FAN:
             DrawKnifeFan(world, entity, pos, cam);
+            break;
+        case SKILL_ENTITY_BOOMERANG_THROWN:
+            DrawThrownBoomerang(world, entity, pos, a, cam);
+            break;
+        case SKILL_ENTITY_BOOMERANG_WAVE:
+            DrawBoomerangLightWave(world, entity, pos, cam); // 光波在后，镖身在前
+            DrawThrownBoomerang(world, entity, pos, a, cam);
+            break;
+        case SKILL_ENTITY_BOOMERANG_FAN:
+            DrawBoomerangFan(world, entity, pos, cam);
             break;
         case SKILL_ENTITY_SHIELD_THROWN:
             DrawThrownShield(world, entity, pos, a, cam);

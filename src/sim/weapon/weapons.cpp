@@ -192,6 +192,9 @@ WeaponKind WeaponKindFromId(std::string_view id) {
     if (id == "throwing_knife") {
         return WeaponKind::ThrowingKnife;
     }
+    if (id == "boomerang") {
+        return WeaponKind::Boomerang;
+    }
     if (id == "pistol") {
         return WeaponKind::Pistol;
     }

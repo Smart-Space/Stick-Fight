@@ -126,9 +126,9 @@ void DrawUltimateSkillIcon(Vector2 center, float radius, Color color) {
 }
 
 // 绘制一个圆形技能徽章：外环 + 深色圆盘 + 统一风格图标 + 灰色半透明扇形冷却面板。
-void DrawSkillBadge(Vector2 center, float radius, bool supported, bool alive, bool ready,
+void DrawSkillBadge(Vector2 center, float radius, bool alive, bool ready,
                     float cooldownRatio, bool ultimate, float scale) {
-    const bool enabled = supported && alive;
+    const bool enabled = alive;
     const bool cooling = enabled && cooldownRatio > 0.001f;
     const Color rimColor =
         !enabled ? kSkillRimDisabled : (ready ? kSkillRimReady : kSkillRimCooling);
@@ -213,10 +213,10 @@ void DrawSkillHud(const HudInfo& hud, const Camera& cam, float scale) {
                     0.0f, 1.0f)
             : 0.0f;
 
-    DrawSkillBadge(smallCenter, radiusSmall, hud.smallSkillSupported, hud.playerAlive,
-                   hud.smallSkillReady, smallRatio, false, scale);
-    DrawSkillBadge(ultCenter, radiusUlt, hud.ultimateSupported, hud.playerAlive,
-                   hud.ultimateReady, ultRatio, true, scale);
+    DrawSkillBadge(smallCenter, radiusSmall, hud.playerAlive, hud.smallSkillReady, smallRatio,
+                   false, scale);
+    DrawSkillBadge(ultCenter, radiusUlt, hud.playerAlive, hud.ultimateReady, ultRatio, true,
+                   scale);
 
     const float pillCenterY = screenH - margin - pillHeight * 0.5f;
     DrawSkillKeyPill(smallCenterX, pillCenterY, "E", hud.smallSkillReady, scale);

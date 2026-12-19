@@ -32,6 +32,8 @@ WeaponPhysicsProfile ResolveWeaponPhysics(WeaponKind kind, const WeaponTuning& t
         return weapon_physics::RuyiStaffPhysics(tuning);
     case WeaponKind::ThrowingKnife:
         return weapon_physics::ThrowingKnifePhysics(tuning);
+    case WeaponKind::Boomerang:
+        return weapon_physics::BoomerangPhysics(tuning);
     case WeaponKind::Pistol:
         return weapon_physics::PistolPhysics(tuning);
     case WeaponKind::Shield:

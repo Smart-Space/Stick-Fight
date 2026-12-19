@@ -29,6 +29,7 @@ WeaponPhysicsProfile KatanaPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile LightsaberPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile RuyiStaffPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile ThrowingKnifePhysics(const WeaponTuning& tuning);
+WeaponPhysicsProfile BoomerangPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile PistolPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile ShieldPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile Ak47Physics(const WeaponTuning& tuning);

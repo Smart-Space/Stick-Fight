@@ -67,6 +67,7 @@ void SpawnLightsaber(const HitEvent& event);
 void SpawnRuyiStaff(const HitEvent& event);
 void SpawnPistol(const HitEvent& event);
 void SpawnThrowingKnife(const HitEvent& event);
+void SpawnBoomerang(const HitEvent& event);
 void SpawnShield(const HitEvent& event);
 void SpawnGenericSmoke(const HitEvent& event);
 

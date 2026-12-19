@@ -310,8 +310,8 @@ struct Actor {
     uint8_t ruyiStaffExtendHitMask = 0; // 本次伸长技能已命中的角色位掩码
 
     // D9 技能冷却剩余 tick（0 = 可用；技能成功施放时写入完整冷却，每 tick 递减）。
-    int skillCooldown = 0;    // E 小技能剩余冷却（当前武器支持时；开局即可用）
-    int ultimateCooldown = 0; // Space 大招剩余冷却（当前武器支持时；开局即开始冷却）
+    int skillCooldown = 0;    // E 小技能剩余冷却（开局即可用）
+    int ultimateCooldown = 0; // Space 大招剩余冷却（开局即开始冷却）
 
     // 武器接触状态（每 tick 由 StepWeapon 写入，由 StepCombat 结算并维护命中去重）。
     uint8_t weaponContactMask = 0; // 本 tick 刃部接触到的其他角色位掩码

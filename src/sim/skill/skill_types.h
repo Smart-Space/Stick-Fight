@@ -25,6 +25,9 @@ enum SkillEntityKind : uint8_t {
     SKILL_ENTITY_AK47_BURST = 10,       // AK47 小技能：三连发直线子弹
     SKILL_ENTITY_AK47_BULLET = 11,      // AK47 小技能：单发黄铜色直线子弹
     SKILL_ENTITY_AK47_ULT_BULLET = 12,  // AK47 大招：可反弹的圆形子弹
+    SKILL_ENTITY_BOOMERANG_THROWN = 13, // 回旋镖小技能1：抛掷（无视地形，撞角色/武器反弹后飞回）
+    SKILL_ENTITY_BOOMERANG_WAVE = 14,   // 回旋镖小技能2：双轮光波抛掷（含地形在内全部反弹）
+    SKILL_ENTITY_BOOMERANG_FAN = 15,    // 回旋镖大招：五枚拟色飞镖扇形展开
 };
 
 struct SkillEntity {

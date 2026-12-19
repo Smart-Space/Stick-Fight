@@ -14,8 +14,6 @@ struct HudInfo {
 
     // D9 右下角技能 HUD：玩家（Actor 0）的武器技能只读状态（由 app.cpp 从 World 填充）。
     bool playerAlive = true;         // 玩家存活且槽位激活
-    bool smallSkillSupported = false; // 当前武器已实现 E 小技能
-    bool ultimateSupported = false;   // 当前武器已实现 Space 大招
     bool smallSkillReady = false;    // 当前可立即施放（存活、冷却为 0、不在施放占用中）
     bool ultimateReady = false;      // 当前可立即施放（存活且冷却为 0）
     int smallCooldown = 0;           // E 剩余冷却 tick
