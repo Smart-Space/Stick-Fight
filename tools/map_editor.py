@@ -8,7 +8,7 @@
   - 绘制实心块（solid）/单向平台（one_way）瓦片，支持拖动连续绘制与橡皮擦。
   - 放置/选择/拖动/删除 spawn1..4、弹簧板（spring）、尖刺（spike）、
     加速通道（accel）、虫洞对（wormhole）、移动平台（moving_platform），并编辑其属性。
-  - 特殊地形支持上/下/左/右四向摆放（兼容旧 horizontal/vertical 地图）；
+  - 特殊地形与移动平台支持上/下/左/右四向摆放（兼容旧 horizontal/vertical 地图）；
     虫洞自动成对（两端同 pair id，删除时成对删除）。
   - 对象可复制（选中后点“复制”或 Ctrl+D）：特殊地形与移动平台均可复制，保留自身属性；
     虫洞按对复制并换新 pair id。**不复制对象绑定**：特殊地形副本放到就近的未绑定位置，
@@ -313,8 +313,18 @@ def object_direction_tiled(obj: dict, kind: str) -> tuple[float, float]:
     return dx, dy
 
 
+def moving_platform_facing(obj: dict) -> str:
+    """移动平台朝向：dx/dy 是移动偏移，不参与朝向判断。"""
+    explicit = normalize_facing(property_string(obj, "orientation", ""))
+    if explicit is not None:
+        return explicit
+    return default_facing_for_axis("moving_platform", legacy_orientation_axis(obj))
+
+
 def object_facing(obj: dict, kind: str) -> str:
     """返回对象的四向朝向（优先 direction / dx / dy，再退回 orientation / 几何）。"""
+    if kind == "moving_platform":
+        return moving_platform_facing(obj)
     dx, dy_tiled = object_direction_tiled(obj, kind)
     if abs(dx) < 1e-6 and abs(dy_tiled) < 1e-6:
         explicit = normalize_facing(property_string(obj, "orientation", ""))
@@ -1122,16 +1132,23 @@ class MapDocument:
         second = self.add_wormhole(col2, trow2, facing, pair_id)
         return first, second
 
-    def add_moving_platform(self, col: int, trow: int) -> dict:
+    def add_moving_platform(self, col: int, trow: int, orientation: str = "up") -> dict:
         if col < 0 or col >= self.width or trow < 0 or trow >= self.height:
             raise ValueError("移动平台格子超出地图范围")
-        x = min(col * TILE_SIZE, self.pixel_width - DEFAULT_PLATFORM_W)
-        x = max(0.0, x)
-        y = min((trow + 1) * TILE_SIZE, self.pixel_height - DEFAULT_PLATFORM_H)
-        y = max(0.0, y)
-        obj = self._new_rect_object(
-            "moving_platform", x, y, DEFAULT_PLATFORM_W, DEFAULT_PLATFORM_H
-        )
+        facing = coerce_facing("moving_platform", orientation)
+        if facing in ("up", "down"):
+            w, h = DEFAULT_PLATFORM_W, DEFAULT_PLATFORM_H
+            x = col * TILE_SIZE
+            # 正面（up=顶边 / down=底边）对齐所点格子的对应边，平台主体在背面。
+            y = (trow + 1) * TILE_SIZE if facing == "up" else trow * TILE_SIZE - h
+        else:
+            w, h = DEFAULT_PLATFORM_H, DEFAULT_PLATFORM_W
+            # 正面（left=左边 / right=右边）对齐所点格子的对应边，平台主体在背面。
+            x = (col + 1) * TILE_SIZE if facing == "left" else col * TILE_SIZE - w
+            y = trow * TILE_SIZE
+        x, y = self._clamp_object_pos(x, y, w, h)
+        obj = self._new_rect_object("moving_platform", x, y, w, h)
+        set_property(obj, "orientation", "string", facing)
         set_property(obj, "dx", "float", 0.0)
         set_property(obj, "dy", "float", 0.0)
         set_property(obj, "speed", "float", DEFAULT_PLATFORM_SPEED)
@@ -1377,7 +1394,7 @@ class MapEditorApp:
         ):
             self._add_tool_button(tools_box, text, value)
 
-        orient_box = ttk.LabelFrame(left, text="特殊地形朝向", padding=round(self._px(4)))
+        orient_box = ttk.LabelFrame(left, text="特殊地形/平台朝向", padding=round(self._px(4)))
         orient_box.pack(side=tk.TOP, fill=tk.X, pady=(0, round(self._px(8))))
         orient_row = ttk.Frame(orient_box)
         orient_row.pack(fill=tk.X)
@@ -1777,7 +1794,7 @@ class MapEditorApp:
         facing = normalize_facing(self.orientation_var.get()) or "up"
         label = FACING_LABELS[facing]
         self._set_status(
-            f"特殊地形朝向：{label} ({facing})（弹簧/尖刺/加速通道/虫洞对）"
+            f"特殊地形/移动平台朝向：{label} ({facing})（弹簧/尖刺/加速通道/虫洞对/移动平台）"
         )
 
     def _on_mode_changed(self) -> None:
@@ -1796,7 +1813,7 @@ class MapEditorApp:
             "place_spring": "放置弹簧板（按所选上/下/左/右朝向贴格边摆放，可贴在移动平台任意边）",
             "place_spike": "放置尖刺（按所选上/下/左/右朝向贴格边摆放，可贴在移动平台任意边）",
             "place_accel": "放置加速通道（长条渐变，按所选上/下/左/右朝向摆放）",
-            "place_platform": "放置移动平台（顶边贴格底，默认 96×14）",
+            "place_platform": "放置移动平台（按所选上/下/左/右朝向贴格边摆放，横 96×14 / 竖 14×96）",
             "place_wormhole": "放置虫洞对：依次点击两个格子，自动配对为一对（上/下为横放，左/右为竖放）",
         }
         self._set_status(descriptions.get(mode, ""))
@@ -1891,7 +1908,11 @@ class MapEditorApp:
         kind = classify_object(obj)
         x = _finite(obj.get("x", 0.0))
         y = _finite(obj.get("y", 0.0))
-        orient = FACING_LABELS[object_facing(obj, kind)] if kind in SPECIAL_KINDS else ""
+        orient = (
+            FACING_LABELS[object_facing(obj, kind)]
+            if kind in SPECIAL_KINDS or kind == "moving_platform"
+            else ""
+        )
         if kind == "spawn":
             index = parse_spawn_index(obj)
             return f"spawn{index + 1 if index >= 0 else '?'}  ({format_number(x)}, {format_number(y)})"
@@ -1925,7 +1946,7 @@ class MapEditorApp:
             bound_count = len(self._bound_specials(obj))
             bound_text = f" [绑定地形 {bound_count}]" if bound_count else ""
             return (
-                f"移动平台#{obj.get('id', '?')} ({format_number(x)}, {format_number(y)}) "
+                f"移动平台#{obj.get('id', '?')}[{orient}] ({format_number(x)}, {format_number(y)}) "
                 f"d=({format_number(dx)}, {format_number(dy)}){bound_text}"
             )
         name = obj.get("name", "") or "(未命名)"
@@ -2042,6 +2063,7 @@ class MapEditorApp:
                 ("y", "Y (px)"),
                 ("width", "宽 (px)"),
                 ("height", "高 (px)"),
+                ("orientation", "朝向 orientation (up/down/left/right)"),
                 ("dx", "水平偏移 dx (px)"),
                 ("dy", "垂直偏移 dy (px, 下为正)"),
                 ("speed", "速度 speed (px/s)"),
@@ -2118,10 +2140,15 @@ class MapEditorApp:
         self.prop_vars["y"].set(format_number(obj.get("y", 0.0)))
         if kind in ("spring", "spike", "moving_platform", "accel_lane", "wormhole"):
             vertical_axis = (
-                object_vertical_axis(obj, kind) if kind in SPECIAL_KINDS else False
+                object_vertical_axis(obj, kind)
+                if kind in SPECIAL_KINDS or kind == "moving_platform"
+                else False
             )
             if kind == "moving_platform":
-                default_w, default_h = DEFAULT_PLATFORM_W, DEFAULT_PLATFORM_H
+                if vertical_axis:
+                    default_w, default_h = DEFAULT_PLATFORM_H, DEFAULT_PLATFORM_W
+                else:
+                    default_w, default_h = DEFAULT_PLATFORM_W, DEFAULT_PLATFORM_H
             elif kind == "accel_lane":
                 default_w = (
                     DEFAULT_ACCEL_LANE_THICKNESS
@@ -2144,7 +2171,7 @@ class MapEditorApp:
                 default_h = float(TILE_SIZE) if vertical_axis else DEFAULT_SPIKE_H
             self.prop_vars["width"].set(format_number(obj.get("width", default_w), default_w))
             self.prop_vars["height"].set(format_number(obj.get("height", default_h), default_h))
-        if kind in SPECIAL_KINDS:
+        if kind in SPECIAL_KINDS or kind == "moving_platform":
             self.prop_vars["orientation"].set(object_facing(obj, kind))
         if kind in ("spring", "spike", "accel_lane"):
             dx, dy = object_direction_tiled(obj, kind)
@@ -2874,11 +2901,22 @@ class MapEditorApp:
                     font=self._canvas_font(8, "bold"),
                 )
         elif kind == "moving_platform":
-            top_h = max(self._px(2.0), min(self._px(6.0), h_px * 0.32))
             canvas.create_rectangle(
                 x0, y0, x1, y1, fill=COLOR_PLATFORM, outline=COLOR_PLATFORM_PATH
             )
-            canvas.create_rectangle(x0, y0, x1, y0 + top_h, fill=COLOR_PLATFORM_TOP, outline="")
+            facing = moving_platform_facing(obj)
+            if facing in ("left", "right"):
+                edge_w = max(self._px(2.0), min(self._px(6.0), w_px * 0.32))
+                ex0 = x0 if facing == "left" else x1 - edge_w
+                canvas.create_rectangle(
+                    ex0, y0, ex0 + edge_w, y1, fill=COLOR_PLATFORM_TOP, outline=""
+                )
+            else:
+                edge_h = max(self._px(2.0), min(self._px(6.0), h_px * 0.32))
+                ey0 = y0 if facing == "up" else y1 - edge_h
+                canvas.create_rectangle(
+                    x0, ey0, x1, ey0 + edge_h, fill=COLOR_PLATFORM_TOP, outline=""
+                )
             if w_px > self._px(42.0) and h_px > self._px(10.0):
                 canvas.create_text(
                     (x0 + x1) * 0.5,
@@ -3105,7 +3143,7 @@ class MapEditorApp:
                 messagebox.showwarning("对象过多", f"地图实体数量已达上限 {MAX_MAP_ENTITIES} 个。")
                 return
             self._push_undo()
-            obj = self.mapdoc.add_moving_platform(col, trow)
+            obj = self.mapdoc.add_moving_platform(col, trow, orientation)
         else:
             return
         self._set_dirty(True)

@@ -580,8 +580,13 @@ void ParseObjectLayer(const Json& layer, TileMap& map) {
         if (nameKey == "movingplatform" || nameKey == "movingplatforms" ||
             nameKey == "platformmoving" || nameKey == "moveplatform") {
             MapEntity& entity = AllocateEntity(map, MAP_ENTITY_MOVING_PLATFORM);
-            ObjectToSimRect(object, mapPixelH, 3.0f * static_cast<float>(TILE_SIZE), 14.0f,
-                            entity.min, entity.max);
+            Vec2 facing{};
+            const bool hasFacing = TryParseFourWayFacing(PropertyString(object, "orientation", ""), facing);
+            const bool vertical = hasFacing ? (facing.x != 0.0f) : IsVerticalObject(object);
+            const float defaultW = vertical ? 14.0f : 3.0f * static_cast<float>(TILE_SIZE);
+            const float defaultH = vertical ? 3.0f * static_cast<float>(TILE_SIZE) : 14.0f;
+            ObjectToSimRect(object, mapPixelH, defaultW, defaultH, entity.min, entity.max);
+            entity.platformDir = hasFacing ? facing : (vertical ? Vec2{-1.0f, 0.0f} : Vec2{0.0f, 1.0f});
             entity.baseMin = entity.min;
             entity.baseMax = entity.max;
             float dx = PropertyNumberOr(object, "dx", 0.0f);

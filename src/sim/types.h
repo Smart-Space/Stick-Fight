@@ -176,6 +176,8 @@ struct MapEntity {
     Vec2 baseMax{};
 
     // 移动平台：base -> base + move 的往返位移；moveDist 为当前行程距离。
+    // platformDir 为平台正面朝向（up/down/left/right，旧地图横向默认向上、竖向默认向左）。
+    Vec2 platformDir{0.0f, 1.0f};
     Vec2 move{};
     float moveDist = 0.0f;
     float moveSpeed = 0.0f;

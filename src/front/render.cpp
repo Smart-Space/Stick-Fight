@@ -286,8 +286,22 @@ void DrawWorld(const World& world, float alpha, const Camera& cam) {
         const Rectangle r = WorldRectToScreen(cam, center, w, h);
         if (entity.type == MAP_ENTITY_MOVING_PLATFORM) {
             DrawRectangleRec(r, kMovingPlatform);
-            const float topH = std::max(1.0f, 3.0f * cam.zoom);
-            DrawRectangleRec({r.x, r.y, r.width, topH}, kMovingPlatformTop);
+            const float surfaceW = std::max(1.0f, 3.0f * cam.zoom);
+            sf::Vec2 dir = sf::Normalize(entity.platformDir);
+            if (sf::LengthSq(dir) <= 0.5f) {
+                dir = {0.0f, 1.0f};
+            }
+            if (std::fabs(dir.x) > std::fabs(dir.y)) {
+                const bool faceLeft = dir.x < 0.0f;
+                DrawRectangleRec(
+                    {faceLeft ? r.x : r.x + r.width - surfaceW, r.y, surfaceW, r.height},
+                    kMovingPlatformTop);
+            } else {
+                const bool faceUp = dir.y > 0.0f;
+                DrawRectangleRec(
+                    {r.x, faceUp ? r.y : r.y + r.height - surfaceW, r.width, surfaceW},
+                    kMovingPlatformTop);
+            }
         } else if (entity.type == MAP_ENTITY_SPRING) {
             DrawRectangleRec(r, kSpringBody);
             const float capSize = std::max(1.0f, 3.0f * cam.zoom);
