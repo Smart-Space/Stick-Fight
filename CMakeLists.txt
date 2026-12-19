@@ -121,6 +121,17 @@ target_compile_definitions(StickFight PRIVATE
   $<$<CONFIG:Debug>:SF_DEBUG_UI=1>
 )
 
+if(WIN32)
+  if(MSVC)
+    target_link_options(StickFight PRIVATE
+      "$<$<CONFIG:Release>:/SUBSYSTEM:WINDOWS>"
+      "$<$<CONFIG:Release>:/ENTRY:mainCRTStartup>"
+    )
+  else()
+    target_link_options(StickFight PRIVATE "$<$<CONFIG:Release>:-mwindows>")
+  endif()
+endif()
+
 # Windows: embed assets/icon.ico as the executable icon (Explorer / taskbar / Alt-Tab).
 # rc.exe resolves relative paths against the build directory, so bake in an absolute path.
 if(WIN32)

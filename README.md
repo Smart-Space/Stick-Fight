@@ -46,3 +46,15 @@ cmake --build --preset debug
   /default  # tuning.json 角色/姿态调参默认值（Debug 面板保存到这里）
   /user     # 预留给未来用户自身持久化信息（不参与调参）
 ```
+
+## 发行打包
+
+```powershell
+python tools/package_release.py
+```
+
+脚本会在 `dist/` 生成 `StickFight-v<版本>-win64.zip`（含 exe、`bots/`、`assets/`、`config/default/`、空 `config/user/`、`LICENSE`、第三方声明与 README），并检查 Release exe 为无控制台黑框的 GUI 子系统。
+
+## 许可证
+
+本项目自有代码、文档、工具以及 `assets/`、`config/` 中的游戏素材采用 **GNU General Public License v3.0**（`GPL-3.0-only`）授权，完整条款见根目录 [`LICENSE`](LICENSE)。
