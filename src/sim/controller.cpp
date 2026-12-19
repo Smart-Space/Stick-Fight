@@ -142,8 +142,10 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
 
         // 蓄力起跳：只要持续按住 W 且满足接触条件（或处于 coyote time 内），就开始蓄力。
         // 一旦开始蓄力，即使离开地面也继续累计，满 40 帧后起跳。
-        const bool canStartCharge = (a.coyoteTicks > 0) || TouchingSolidEntity(world, actorIndex) ||
-                                    InAccelLane(world, actorIndex);
+        bool canStartCharge = (a.coyoteTicks > 0);
+        if (!canStartCharge && up && a.jumpCharge == 0) {
+            canStartCharge = TouchingSolidEntity(world, actorIndex) || InAccelLane(world, actorIndex);
+        }
         if (up && a.jumpCharge == 0 && canStartCharge) {
             a.jumpCharge = 1; // 第一帧
             a.jumpBufferTicks = 0;

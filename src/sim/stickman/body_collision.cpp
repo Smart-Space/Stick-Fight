@@ -270,6 +270,58 @@ void BuildStickBody(const World& world, const Actor& actor, Vec2 offset, StickBo
     AddNode(out, ankleR, limbR, BODY_LEG, LIMB_LEG_SHIN, 1, 1.0f);
 }
 
+namespace {
+
+void RebuildBodyBounds(StickBodyCache& cache) {
+    if (cache.body.count <= 0) {
+        cache.minX = cache.maxX = cache.minY = cache.maxY = 0.0f;
+        return;
+    }
+    const BodyNode& first = cache.body.nodes[0];
+    cache.minX = first.center.x - first.radius;
+    cache.maxX = first.center.x + first.radius;
+    cache.minY = first.center.y - first.radius;
+    cache.maxY = first.center.y + first.radius;
+    for (int i = 1; i < cache.body.count; ++i) {
+        const BodyNode& n = cache.body.nodes[i];
+        cache.minX = std::min(cache.minX, n.center.x - n.radius);
+        cache.maxX = std::max(cache.maxX, n.center.x + n.radius);
+        cache.minY = std::min(cache.minY, n.center.y - n.radius);
+        cache.maxY = std::max(cache.maxY, n.center.y + n.radius);
+    }
+}
+
+} // namespace
+
+void RefreshStickBodyCache(const World& world, const Actor& actor, StickBodyCache& cache) {
+    if (cache.valid) {
+        if (actor.dead != 0) {
+            // 布娃娃节点位置与 actor.pos 同步移动；位置没变则缓存仍有效。
+            if (cache.builtPos.x == actor.pos.x && cache.builtPos.y == actor.pos.y) {
+                return;
+            }
+            cache.valid = false;
+        } else {
+            const Vec2 delta = actor.pos - cache.builtPos;
+            if (delta.x != 0.0f || delta.y != 0.0f) {
+                for (int i = 0; i < cache.body.count; ++i) {
+                    cache.body.nodes[i].center += delta;
+                }
+                cache.minX += delta.x;
+                cache.maxX += delta.x;
+                cache.minY += delta.y;
+                cache.maxY += delta.y;
+                cache.builtPos = actor.pos;
+            }
+            return;
+        }
+    }
+    BuildStickBody(world, actor, actor.pos - actor.prevPos, cache.body);
+    RebuildBodyBounds(cache);
+    cache.builtPos = actor.pos;
+    cache.valid = true;
+}
+
 bool BodyTouchingSolidTiles(const World& world, const StickBody& body, float pad) {
     for (int i = 0; i < body.count; ++i) {
         const BodyNode& n = body.nodes[i];
@@ -465,9 +517,10 @@ BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
         return result;
     }
 
+    StickBodyCache cache;
     for (int iter = 0; iter < 8; ++iter) {
-        StickBody body;
-        BuildStickBody(world, actor, actor.pos - actor.prevPos, body);
+        RefreshStickBodyCache(world, actor, cache);
+        const StickBody& body = cache.body;
 
         bool found = false;
         float bestDepth = 0.0f;
@@ -554,6 +607,7 @@ BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
             if (info.effInv > 1e-6f) {
                 const float correction = topSupport ? bestDepth : (bestDepth * 0.5f);
                 CorrectArmAngle(actor.pose, bestSide, info, correction);
+                cache.valid = false;
                 if (info.rotNormal < 0.0f) {
                     const float restitution = Clamp(t.limbRestitution, 0.0f, 1.0f);
                     const float impulse = -(1.0f + restitution) * info.rotNormal / info.effInv;
@@ -585,6 +639,7 @@ BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
             Vec2& foot = (bestSide == 0) ? actor.pose.footL : actor.pose.footR;
             Vec2& footVel = (bestSide == 0) ? actor.pose.footVelL : actor.pose.footVelR;
             foot += bestNormal * (bestDepth * 0.35f);
+            cache.valid = false;
             const float vn = Dot(footVel, bestNormal);
             if (vn < 0.0f) {
                 footVel -= bestNormal * ((1.0f + restitution) * vn);
@@ -649,6 +704,7 @@ BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
 
 void ResolveActorBodyCollisions(World& world) {
     constexpr int kIterations = 6;
+    StickBodyCache bodyCache[MAX_ACTORS] = {};
     for (int iter = 0; iter < kIterations; ++iter) {
         bool anyContact = false;
         for (int i = 0; i < MAX_ACTORS; ++i) {
@@ -662,10 +718,16 @@ void ResolveActorBodyCollisions(World& world) {
                     continue;
                 }
 
-                StickBody bodyA;
-                StickBody bodyB;
-                BuildStickBody(world, a, a.pos - a.prevPos, bodyA);
-                BuildStickBody(world, b, b.pos - b.prevPos, bodyB);
+                RefreshStickBodyCache(world, a, bodyCache[i]);
+                RefreshStickBodyCache(world, b, bodyCache[j]);
+                const StickBody& bodyA = bodyCache[i].body;
+                const StickBody& bodyB = bodyCache[j].body;
+                const StickBodyCache& ca = bodyCache[i];
+                const StickBodyCache& cb = bodyCache[j];
+                if (ca.maxX < cb.minX || cb.maxX < ca.minX || ca.maxY < cb.minY ||
+                    cb.maxY < ca.minY) {
+                    continue;
+                }
 
                 bool found = false;
                 float bestDepth = 0.0f;
@@ -778,6 +840,7 @@ void ResolveActorBodyCollisions(World& world) {
                             fv -= bestNormal * (impulseMag * (0.5f + 0.5f * alongA));
                             Vec2& foot = (sideA == 0) ? a.pose.footL : a.pose.footR;
                             foot -= bestNormal * (half * 0.35f);
+                            bodyCache[i].valid = false;
                         }
                     }
                     if (b.dead != 0) {
@@ -792,6 +855,7 @@ void ResolveActorBodyCollisions(World& world) {
                             fv += bestNormal * (impulseMag * (0.5f + 0.5f * alongB));
                             Vec2& foot = (sideB == 0) ? b.pose.footL : b.pose.footR;
                             foot += bestNormal * (half * 0.35f);
+                            bodyCache[j].valid = false;
                         }
                     }
                 }

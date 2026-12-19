@@ -1,5 +1,6 @@
 #include <algorithm>
 
+#include "front/shapes.h"
 #include "front/weapon/weapon_render.h"
 
 namespace sf::front::weapon {
@@ -26,7 +27,7 @@ void DrawThrowingKnife(const WeaponRenderContext& ctx) {
 
     // 尾部投掷环。
     const Vec2 ringCenter = WeaponLocalToWorld(ctx, -hiltLen - 1.2f, 0.0f);
-    DrawCircleV(ctx.cam->ToScreen(ringCenter), std::max(1.2f, 1.6f * zoom), kHiltColor);
+    DrawFilledCircle(ctx.cam->ToScreen(ringCenter), std::max(1.2f, 1.6f * zoom), kHiltColor);
 }
 
 } // namespace sf::front::weapon

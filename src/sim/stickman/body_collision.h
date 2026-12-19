@@ -52,6 +52,20 @@ struct BodyTileResult {
 // (typically actor.pos - actor.prevPos during movement/collision resolution).
 void BuildStickBody(const World& world, const Actor& actor, Vec2 offset, StickBody& out);
 
+// 缓存的 StickBody：活人姿态在一个 tick 内未变化时，位置变化只需整体平移节点，
+// 省去反复 SolveStickSkeleton 的三角函数；死人布娃娃被整体平移时同理，位置变化则重建。
+// 调用方若修改了 pose 的几何（角度/脚位置等），必须把 valid 置 false 或重新缓存。
+struct StickBodyCache {
+    StickBody body{};
+    Vec2 builtPos{};
+    float minX = 0.0f;
+    float maxX = 0.0f;
+    float minY = 0.0f;
+    float maxY = 0.0f;
+    bool valid = false;
+};
+void RefreshStickBodyCache(const World& world, const Actor& actor, StickBodyCache& cache);
+
 bool BodyTouchingSolidTiles(const World& world, const StickBody& body, float pad);
 bool BodyTouchingBody(const StickBody& a, const StickBody& b, float pad);
 

@@ -3,6 +3,7 @@
 
 #include <raylib.h>
 
+#include "front/shapes.h"
 #include "front/skill/skill_render.h"
 #include "front/stickman/stickman_render.h"
 #include "front/weapon/weapon_render.h"
@@ -36,13 +37,13 @@ void DrawOrb(const World& world, const SkillEntity& entity, Vec2 pos, const Came
     const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
     const float radius = std::max(0.5f, entity.radius * cam.zoom);
     if (static_cast<WeaponKind>(entity.weaponKind) == WeaponKind::RuyiStaff) {
-        DrawCircleV(cam.ToScreen(pos), radius, Color{255, 188, 35, 185});
-        DrawCircleV(cam.ToScreen(pos - entity.dir * (entity.radius * 0.22f)),
+        DrawFilledCircle(cam.ToScreen(pos), radius, Color{255, 188, 35, 185});
+        DrawFilledCircle(cam.ToScreen(pos - entity.dir * (entity.radius * 0.22f)),
                     std::max(0.8f, radius * 0.38f), Color{255, 244, 176, 230});
         return;
     }
     const Color color{base.r, base.g, base.b, static_cast<unsigned char>(kOrbAlpha)};
-    DrawCircleV(cam.ToScreen(pos), radius, color);
+    DrawFilledCircle(cam.ToScreen(pos), radius, color);
 }
 
 void DrawThrownWeapon(const World& world, const SkillEntity& entity, Vec2 pos, float alpha,
@@ -164,8 +165,8 @@ void DrawCrescentWave(const World& world, const SkillEntity& entity, Vec2 pos, c
 }
 
 void DrawOutlinedDot(Vector2 center, float radius, Color fill) {
-    DrawCircleV(center, radius + std::max(1.0f, radius * 0.55f), Color{18, 20, 24, 235});
-    DrawCircleV(center, radius, fill);
+    DrawFilledCircle(center, radius + std::max(1.0f, radius * 0.55f), Color{18, 20, 24, 235});
+    DrawFilledCircle(center, radius, fill);
 }
 
 // AK47 黄铜弹头：沿飞行方向的尖头弹形，比其它小技能子弹大一圈，带深色描边。
@@ -204,13 +205,13 @@ void DrawPistolProjectile(const SkillEntity& entity, Vec2 pos, const Camera& cam
         const float coreWidth = std::max(2.0f, 2.0f * entity.radius * cam.zoom);
         const float coreRadius = std::max(1.5f, entity.radius * cam.zoom);
         DrawLineEx(from, to, coreWidth + outlineWidth * 2.0f, BLACK);
-        DrawCircleV(to, coreRadius + outlineWidth, BLACK);
+        DrawFilledCircle(to, coreRadius + outlineWidth, BLACK);
         DrawLineEx(from, to, coreWidth, Color{255, 255, 255, 255});
-        DrawCircleV(to, coreRadius, Color{255, 255, 255, 255});
+        DrawFilledCircle(to, coreRadius, Color{255, 255, 255, 255});
     } else if (entity.kind == SKILL_ENTITY_PISTOL_GRENADE) {
-        DrawCircleV(cam.ToScreen(pos), std::max(2.0f, entity.radius * cam.zoom),
+        DrawFilledCircle(cam.ToScreen(pos), std::max(2.0f, entity.radius * cam.zoom),
                     Color{67, 73, 78, 255});
-        DrawCircleV(cam.ToScreen(pos), std::max(1.0f, entity.radius * 0.45f * cam.zoom),
+        DrawFilledCircle(cam.ToScreen(pos), std::max(1.0f, entity.radius * 0.45f * cam.zoom),
                     Color{147, 153, 157, 255});
     } else if (entity.kind == SKILL_ENTITY_AK47_BURST) {
         // AK47 三连发：暖白色短弹道 + 弹头，深色描边提高对比度。
@@ -224,7 +225,7 @@ void DrawPistolProjectile(const SkillEntity& entity, Vec2 pos, const Camera& cam
         // AK47 单发黄铜弹头。
         DrawAk47BrassBullet(entity, pos, cam);
     } else {
-        DrawCircleV(cam.ToScreen(pos), std::max(1.0f, entity.radius * cam.zoom),
+        DrawFilledCircle(cam.ToScreen(pos), std::max(1.0f, entity.radius * cam.zoom),
                     Color{224, 194, 139, 255});
     }
 }
@@ -247,11 +248,11 @@ void DrawAk47Ultimate(const World& world, const SkillEntity& entity, Vec2 pos,
                    cam.ToScreen(pos - dir * (kTrailLength * u1)),
                    std::max(1.0f, (3.5f - 2.2f * u0) * zoom), color);
     }
-    DrawCircleV(cam.ToScreen(pos), std::max(1.5f, entity.radius * zoom) + std::max(0.8f, zoom),
+    DrawFilledCircle(cam.ToScreen(pos), std::max(1.5f, entity.radius * zoom) + std::max(0.8f, zoom),
                 Color{18, 20, 24, 220}); // 深色描边
-    DrawCircleV(cam.ToScreen(pos), std::max(1.5f, entity.radius * zoom),
+    DrawFilledCircle(cam.ToScreen(pos), std::max(1.5f, entity.radius * zoom),
                 Color{212, 175, 55, 255}); // 黄铜色弹头
-    DrawCircleV(cam.ToScreen(pos), std::max(0.8f, entity.radius * 0.45f * zoom),
+    DrawFilledCircle(cam.ToScreen(pos), std::max(0.8f, entity.radius * 0.45f * zoom),
                 Color{255, 226, 150, 255});
 }
 
@@ -274,7 +275,7 @@ void DrawKnifeFan(const World& world, const SkillEntity& entity, Vec2 pos, const
     const Vector2 hiltFrom = cam.ToScreen(pos - dir * 1.0f);
     const Vector2 hiltTo = cam.ToScreen(pos - dir * 6.0f);
     DrawLineEx(hiltFrom, hiltTo, std::max(1.0f, cam.zoom * 2.0f), color);
-    DrawCircleV(cam.ToScreen(pos - dir * 6.5f), std::max(0.8f, cam.zoom * 1.2f), color);
+    DrawFilledCircle(cam.ToScreen(pos - dir * 6.5f), std::max(0.8f, cam.zoom * 1.2f), color);
 }
 
 } // namespace

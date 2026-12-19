@@ -81,7 +81,7 @@ float WeaponTargetAngle(const Actor& actor) {
 // - 与其他角色的武器碰撞（双方各用自己的 pendulum 参数）
 // 只在步进子步内调用，避免高速扫掠穿透到错误一侧。
 void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACTORS],
-                           int iterations) {
+                           int iterations, StickBodyCache (&bodyCache)[MAX_ACTORS]) {
     const Tuning& t = world.tune;
     Actor& owner = world.actors[ownerIndex];
     WeaponPose& wp = owner.weaponPose;
@@ -110,8 +110,9 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
             }
 
             const Vec2 dir = {std::cos(wp.angle), std::sin(wp.angle)};
-            StickBody body{};
-            BuildStickBody(world, other, other.pos - other.prevPos, body);
+            RefreshStickBodyCache(world, other, bodyCache[otherIndex]);
+            const StickBodyCache& bodyEntry = bodyCache[otherIndex];
+            const StickBody& body = bodyEntry.body;
             if (body.count <= 0) {
                 continue;
             }
@@ -132,6 +133,13 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
                                      sampleAlong);
             for (int si = 0; si < sampleCount; ++si) {
                 const Vec2 point = samplePoints[si];
+                const float sampleRadius = sampleRadii[si];
+                if (point.x + sampleRadius < bodyEntry.minX ||
+                    point.x - sampleRadius > bodyEntry.maxX ||
+                    point.y + sampleRadius < bodyEntry.minY ||
+                    point.y - sampleRadius > bodyEntry.maxY) {
+                    continue;
+                }
                 for (int ni = 0; ni < body.count; ++ni) {
                     const BodyNode& node = body.nodes[ni];
                     const Vec2 delta = node.center - point;
@@ -248,6 +256,30 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
             const int countB = SampleHeldWeaponBody(wtB, owp, strikeB, sampleStartB, sampleEndB,
                                                    kWeaponCollisionSamples, pointsB, radiiB,
                                                    alongB);
+
+            float minAx = pointsA[0].x - radiiA[0];
+            float maxAx = pointsA[0].x + radiiA[0];
+            float minAy = pointsA[0].y - radiiA[0];
+            float maxAy = pointsA[0].y + radiiA[0];
+            for (int si = 1; si < countA; ++si) {
+                minAx = std::min(minAx, pointsA[si].x - radiiA[si]);
+                maxAx = std::max(maxAx, pointsA[si].x + radiiA[si]);
+                minAy = std::min(minAy, pointsA[si].y - radiiA[si]);
+                maxAy = std::max(maxAy, pointsA[si].y + radiiA[si]);
+            }
+            float minBx = pointsB[0].x - radiiB[0];
+            float maxBx = pointsB[0].x + radiiB[0];
+            float minBy = pointsB[0].y - radiiB[0];
+            float maxBy = pointsB[0].y + radiiB[0];
+            for (int si = 1; si < countB; ++si) {
+                minBx = std::min(minBx, pointsB[si].x - radiiB[si]);
+                maxBx = std::max(maxBx, pointsB[si].x + radiiB[si]);
+                minBy = std::min(minBy, pointsB[si].y - radiiB[si]);
+                maxBy = std::max(maxBy, pointsB[si].y + radiiB[si]);
+            }
+            if (maxAx < minBx || maxBx < minAx || maxAy < minBy || maxBy < minAy) {
+                continue;
+            }
 
             bool found = false;
             float bestDepth = 0.0f;
@@ -474,6 +506,7 @@ void StepWeapon(World& world, int actorIndex) {
     const float target = WeaponTargetAngle(actor);
 
     bool touched[MAX_ACTORS] = {};
+    StickBodyCache otherBodyCache[MAX_ACTORS] = {};
     const float subDt = DT / static_cast<float>(kWeaponSubSteps);
     float phi = wp.angle;
     float omega = wp.angularVel;
@@ -491,7 +524,8 @@ void StepWeapon(World& world, int actorIndex) {
         wp.angle = phi;
         wp.angularVel = omega;
         if (world.freezeTicks == 0) {
-            ResolveWeaponContacts(world, actorIndex, touched, kCollisionIterationsPerSubStep);
+            ResolveWeaponContacts(world, actorIndex, touched, kCollisionIterationsPerSubStep,
+                                  otherBodyCache);
         }
         phi = wp.angle;
         omega = wp.angularVel;

@@ -2,6 +2,7 @@
 #include <cmath>
 
 #include "front/hit_effect/hit_effect.h"
+#include "front/shapes.h"
 
 namespace sf::front {
 
@@ -141,7 +142,7 @@ void DrawHitEffects(const Camera& cam) {
             const Vec2 tailPoint = p.pos - dir * tail;
             DrawLineEx(cam.ToScreen(p.pos), cam.ToScreen(tailPoint), lineW, color);
             const float headR = std::max(0.8f, lineW * 0.45f);
-            DrawCircleV(cam.ToScreen(p.pos), headR, color);
+            DrawFilledCircle(cam.ToScreen(p.pos), headR, color);
         } else if (p.style == HIT_FX_THREAD) {
             // 红色血丝：沿速度方向拖出一条略带弯曲的细线。
             const Vec2 side = {-dir.y, dir.x};
@@ -158,7 +159,7 @@ void DrawHitEffects(const Camera& cam) {
             }
         } else if (p.style == HIT_FX_SMOKE) {
             const float radius = std::max(1.0f, (p.width + t * p.tail) * cam.zoom);
-            DrawCircleV(cam.ToScreen(p.pos), radius, color);
+            DrawFilledCircle(cam.ToScreen(p.pos), radius, color);
         }
     }
 }

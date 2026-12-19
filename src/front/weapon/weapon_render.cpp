@@ -3,6 +3,7 @@
 
 #include <raylib.h>
 
+#include "front/shapes.h"
 #include "front/weapon/weapon_render.h"
 #include "sim/math.h"
 
@@ -15,8 +16,8 @@ void DrawBone(const Camera& cam, Vec2 a, Vec2 b, float thickness, Color color) {
     const Vector2 sb = cam.ToScreen(b);
     DrawLineEx(sa, sb, thickness, color);
     const float r = thickness * 0.5f;
-    DrawCircleV(sa, r, color);
-    DrawCircleV(sb, r, color);
+    DrawFilledCircle(sa, r, color);
+    DrawFilledCircle(sb, r, color);
 }
 
 void DrawPolygon(const Camera& cam, const Vec2* worldPoints, int count, Color color) {
@@ -55,9 +56,9 @@ void DrawPolyline(const Camera& cam, const Vec2* worldPoints, int count, float t
         const Vector2 a = cam.ToScreen(worldPoints[i]);
         const Vector2 b = cam.ToScreen(worldPoints[i + 1]);
         DrawLineEx(a, b, thickness, color);
-        DrawCircleV(a, half, color);
+        DrawFilledCircle(a, half, color);
     }
-    DrawCircleV(cam.ToScreen(worldPoints[count - 1]), half, color);
+    DrawFilledCircle(cam.ToScreen(worldPoints[count - 1]), half, color);
 }
 
 void DrawLocalBone(const WeaponRenderContext& ctx, float x0, float y0, float x1, float y1,

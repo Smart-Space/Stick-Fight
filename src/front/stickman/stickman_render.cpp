@@ -3,6 +3,7 @@
 
 #include <raylib.h>
 
+#include "front/shapes.h"
 #include "front/stickman/stickman_render.h"
 #include "front/weapon/weapon_render.h"
 #include "sim/math.h"
@@ -30,8 +31,8 @@ void DrawBone(const Camera& cam, Vec2 a, Vec2 b, float thickness, Color color) {
     const Vector2 sb = cam.ToScreen(b);
     DrawLineEx(sa, sb, thickness, color);
     const float r = thickness * 0.5f;
-    DrawCircleV(sa, r, color);
-    DrawCircleV(sb, r, color);
+    DrawFilledCircle(sa, r, color);
+    DrawFilledCircle(sb, r, color);
 }
 
 // Reserved headgear hook: add new cases here without touching the simulation.
@@ -158,7 +159,7 @@ void DrawStickman(const World& world, const Actor& actor, int actorIndex, float 
         const Color outline{112, 132, 158,
                             static_cast<unsigned char>(Clamp(160.0f * deathFade, 0.0f, 255.0f))};
         DrawBodyBones(bodyW + 2.2f * cam.zoom, armW + 1.8f * cam.zoom, outline);
-        DrawCircleV(cam.ToScreen(skel.head), headScreenR + 1.1f * cam.zoom, outline);
+        DrawFilledCircle(cam.ToScreen(skel.head), headScreenR + 1.1f * cam.zoom, outline);
     }
 
     DrawBodyBones(bodyW, armW, look.body);
@@ -167,7 +168,7 @@ void DrawStickman(const World& world, const Actor& actor, int actorIndex, float 
     DrawWeapon(world, actor, skel, a, cam, look.body);
 
     // Head (no eyes).
-    DrawCircleV(cam.ToScreen(skel.head), headScreenR, look.body);
+    DrawFilledCircle(cam.ToScreen(skel.head), headScreenR, look.body);
 
     DrawHeadgear(cam, look, skel.head, t.headRadius, facing);
 }

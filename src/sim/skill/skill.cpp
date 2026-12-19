@@ -415,30 +415,35 @@ bool FindPistolTerrainHit(const World& world, const SkillEntity& entity, Vec2 st
 
 bool FindPistolWeaponHit(const World& world, const SkillEntity& entity, Vec2 start, Vec2 end,
                          PistolCollision& result) {
+    // 武器采样只依赖持有者当前姿态，与扫掠步无关：每 tick 每个持有者只采样一次。
+    Vec2 heldPoints[MAX_ACTORS][kWeaponClashSamples];
+    float heldRadii[MAX_ACTORS][kWeaponClashSamples];
+    int heldCounts[MAX_ACTORS] = {};
+    for (int ownerIndex = 0; ownerIndex < MAX_ACTORS; ++ownerIndex) {
+        if (ownerIndex == entity.ownerIndex) {
+            continue;
+        }
+        const Actor& owner = world.actors[ownerIndex];
+        if (owner.active == 0 || owner.dead != 0 || owner.weaponThrown != 0) {
+            continue;
+        }
+        const WeaponPose& pose = owner.weaponPose;
+        const WeaponTuning heldTuning = EffectiveWeaponTuning(owner);
+        const WeaponStrikeProfile heldStrike = ResolveWeaponStrike(owner.weaponKind, heldTuning);
+        heldCounts[ownerIndex] =
+            SampleHeldWeaponBody(heldTuning, pose, heldStrike, 0.25f, 1.0f, kWeaponClashSamples,
+                                 heldPoints[ownerIndex], heldRadii[ownerIndex], nullptr);
+    }
+
     const float distance = Length(end - start);
     const int steps = std::max(1, static_cast<int>(std::ceil(distance / kPistolSweepStep)));
     for (int step = 1; step <= steps; ++step) {
         const float fraction = static_cast<float>(step) / static_cast<float>(steps);
         const Vec2 projectilePos = start + (end - start) * fraction;
         for (int ownerIndex = 0; ownerIndex < MAX_ACTORS; ++ownerIndex) {
-            if (ownerIndex == entity.ownerIndex) {
-                continue;
-            }
-            const Actor& owner = world.actors[ownerIndex];
-            if (owner.active == 0 || owner.dead != 0 || owner.weaponThrown != 0) {
-                continue;
-            }
-            const WeaponPose& pose = owner.weaponPose;
-            const WeaponTuning heldTuning = EffectiveWeaponTuning(owner);
-            const WeaponStrikeProfile heldStrike = ResolveWeaponStrike(owner.weaponKind, heldTuning);
-            Vec2 heldPoints[kWeaponClashSamples];
-            float heldRadii[kWeaponClashSamples];
-            const int heldSamples =
-                SampleHeldWeaponBody(heldTuning, pose, heldStrike, 0.25f, 1.0f,
-                                     kWeaponClashSamples, heldPoints, heldRadii, nullptr);
-            for (int sample = 0; sample < heldSamples; ++sample) {
-                const float sumRadius = entity.radius + heldRadii[sample];
-                const Vec2 delta = projectilePos - heldPoints[sample];
+            for (int sample = 0; sample < heldCounts[ownerIndex]; ++sample) {
+                const float sumRadius = entity.radius + heldRadii[ownerIndex][sample];
+                const Vec2 delta = projectilePos - heldPoints[ownerIndex][sample];
                 const float distSq = LengthSq(delta);
                 if (distSq < sumRadius * sumRadius) {
                     result.kind = PISTOL_COLLISION_WEAPON;

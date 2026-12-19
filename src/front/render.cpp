@@ -5,6 +5,7 @@
 #include <raylib.h>
 
 #include "front/render.h"
+#include "front/shapes.h"
 #include "front/skill/skill_render.h"
 #include "front/stickman/stickman_render.h"
 #include "sim/math.h"
@@ -137,14 +138,14 @@ void DrawSkillBadge(Vector2 center, float radius, bool supported, bool alive, bo
 
     // 可用时加一圈淡淡的冰蓝光晕，便于一眼分辨技能已就绪。
     if (ready) {
-        DrawCircleV(center, radius + 3.5f * scale, Color{78, 205, 255, 48});
+        DrawFilledCircle(center, radius + 3.5f * scale, Color{78, 205, 255, 48});
     }
     // 轻微投影与圆形边框/底盘。
-    DrawCircleV({center.x, center.y + 3.0f * scale}, radius + 1.0f * scale,
+    DrawFilledCircle({center.x, center.y + 3.0f * scale}, radius + 1.0f * scale,
                 Color{18, 28, 44, 60});
-    DrawCircleV(center, radius, rimColor);
+    DrawFilledCircle(center, radius, rimColor);
     const float plateRadius = radius - 3.5f * scale;
-    DrawCircleV(center, plateRadius, plateColor);
+    DrawFilledCircle(center, plateRadius, plateColor);
     // 左上角细高光弧，增加徽章层次。
     DrawRing(center, plateRadius * 0.74f, plateRadius * 0.79f, 205.0f, 252.0f, 12,
              Color{255, 255, 255, static_cast<unsigned char>(enabled ? 26 : 14)});
@@ -159,7 +160,7 @@ void DrawSkillBadge(Vector2 center, float radius, bool supported, bool alive, bo
     if (cooling) {
         const float frac = Clamp(cooldownRatio, 0.0f, 1.0f);
         if (frac >= 0.9995f) {
-            DrawCircleV(center, plateRadius, kSkillCooldownGray);
+            DrawFilledCircle(center, plateRadius, kSkillCooldownGray);
         } else if (frac > 0.0005f) {
             DrawCircleSector(center, plateRadius, -90.0f, -90.0f + 360.0f * frac, 56,
                              kSkillCooldownGray);
@@ -231,24 +232,38 @@ void DrawWorld(const World& world, float alpha, const Camera& cam) {
     DrawRectangleRec({0.0f, 0.0f, screenW, screenH}, kBackdrop);
 
     // 实心块与平台都画成完整、无描边的方块；只绘制当前地图宽高内的格子。
+    // 同一行内相同类型的连续格子合并成一个矩形，避免每格一次 raylib 绘制调用。
     const int mapW = std::min(std::max(world.map.width, 0), MAP_MAX_W);
     const int mapH = std::min(std::max(world.map.height, 0), MAP_MAX_H);
     for (int ty = 0; ty < mapH; ++ty) {
-        for (int tx = 0; tx < mapW; ++tx) {
-            const sf::Vec2 center = {
-                (static_cast<float>(tx) + 0.5f) * static_cast<float>(TILE_SIZE),
-                (static_cast<float>(ty) + 0.5f) * static_cast<float>(TILE_SIZE),
-            };
-
+        int tx = 0;
+        while (tx < mapW) {
             const bool solid = world.map.solid[ty][tx] != 0;
-            const bool platform = world.map.oneWay[ty][tx] != 0;
+            const bool platform = !solid && world.map.oneWay[ty][tx] != 0;
             if (!solid && !platform) {
+                ++tx;
                 continue;
             }
-
-            const Rectangle r = WorldRectToScreen(cam, center, static_cast<float>(TILE_SIZE),
-                                                  static_cast<float>(TILE_SIZE));
+            int runEnd = tx + 1;
+            while (runEnd < mapW) {
+                const bool nextSolid = world.map.solid[ty][runEnd] != 0;
+                const bool nextPlatform = !nextSolid && world.map.oneWay[ty][runEnd] != 0;
+                if (nextSolid != solid || nextPlatform != platform) {
+                    break;
+                }
+                ++runEnd;
+            }
+            const int runLen = runEnd - tx;
+            const sf::Vec2 center = {
+                (static_cast<float>(tx) + static_cast<float>(runLen) * 0.5f) *
+                    static_cast<float>(TILE_SIZE),
+                (static_cast<float>(ty) + 0.5f) * static_cast<float>(TILE_SIZE),
+            };
+            const Rectangle r =
+                WorldRectToScreen(cam, center, static_cast<float>(runLen * TILE_SIZE),
+                                  static_cast<float>(TILE_SIZE));
             DrawRectangleRec(r, solid ? kSolidTile : kPlatformTile);
+            tx = runEnd;
         }
     }
 
