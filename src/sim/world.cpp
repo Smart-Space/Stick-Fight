@@ -1,16 +1,90 @@
+#include <algorithm>
+
 #include "sim/sim.h"
 #include "sim/skill/skill.h"
 #include "sim/world.h"
 
 namespace sf {
 
-void WorldInit(World& world, uint32_t seed, const Tuning& tune, const char* mapPath) {
+namespace {
+
+// 解析 D11 对局出生点：正常多人按人数预留出生点并随机打乱顺序。
+MatchInfo ResolveMatchInfo(uint32_t seed, const MatchSetup* setup) {
+    MatchInfo info{};
+    const MatchSetup req = setup != nullptr ? *setup : MatchSetup{};
+    info.mode = (req.mode == MATCH_MULTIPLAYER) ? MATCH_MULTIPLAYER : MATCH_BOT_1V3;
+    const uint32_t rollSeed = (req.shuffleSeed != 0u) ? req.shuffleSeed : ((seed != 0u) ? seed : 1u);
+    info.rollSeed = rollSeed;
+    uint32_t rng = rollSeed;
+    auto Next = [&rng]() { return NextRandom(rng); };
+
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        info.actorActive[i] = 0;
+        info.actorTeam[i] = 0;
+        info.actorSpawn[i] = 0;
+        info.spawnSlotsUsed[i] = 0;
+    }
+
+    if (info.mode == MATCH_MULTIPLAYER) {
+        const int players = std::clamp(static_cast<int>(req.playerCount), 2, MAX_ACTORS);
+        info.playerCount = static_cast<uint8_t>(players);
+        info.actorCount = static_cast<uint8_t>(players);
+
+        // 预留规则：2 人 → 出生点 2、4；3 人 → 1、4 加随机 2 或 3；4 人 → 四个全用。
+        int slots[MAX_ACTORS] = {0, 1, 2, 3};
+        int slotCount = 0;
+        if (players == 2) {
+            slots[slotCount++] = 1; // spawn 2
+            slots[slotCount++] = 3; // spawn 4
+        } else if (players == 3) {
+            slots[slotCount++] = 0; // spawn 1
+            slots[slotCount++] = 3; // spawn 4
+            slots[slotCount++] = (Next() & 1u) != 0u ? 1 : 2; // spawn 2 or 3
+        } else {
+            slotCount = 4;
+            slots[0] = 0;
+            slots[1] = 1;
+            slots[2] = 2;
+            slots[3] = 3;
+        }
+
+        // Fisher-Yates 打乱出生点，使参与者与出生点的对应顺序随机。
+        for (int i = slotCount - 1; i > 0; --i) {
+            const int j = static_cast<int>(Next() % static_cast<uint32_t>(i + 1));
+            std::swap(slots[i], slots[j]);
+        }
+
+        for (int i = 0; i < players; ++i) {
+            info.actorActive[i] = 1;
+            info.actorTeam[i] = static_cast<uint8_t>(i); // 正常多人各自独立阵营
+            info.actorSpawn[i] = static_cast<uint8_t>(slots[i]);
+            info.spawnSlotsUsed[slots[i]] = 1;
+        }
+    } else {
+        // 人机 1v3：玩家占出生点 1，三个敌人分别占 2/3/4；玩家蓝队，敌人红队。
+        info.playerCount = MAX_ACTORS;
+        info.actorCount = MAX_ACTORS;
+        for (int i = 0; i < MAX_ACTORS; ++i) {
+            info.actorActive[i] = 1;
+            info.actorTeam[i] = (i == 0) ? 0 : 1;
+            info.actorSpawn[i] = static_cast<uint8_t>(i);
+            info.spawnSlotsUsed[i] = 1;
+        }
+    }
+    return info;
+}
+
+} // namespace
+
+void WorldInit(World& world, uint32_t seed, const Tuning& tune, const char* mapPath,
+               const MatchSetup* setup) {
     world = World{};
     world.seed = seed;
     world.rngState = (seed != 0u) ? seed : 0x9E3779B9u; // xorshift32 must not be zero
     world.tune = tune;
     world.tick = 0;
     world.freezeTicks = 0;
+    world.match = ResolveMatchInfo(seed, setup);
 
     if (!(mapPath != nullptr && mapPath[0] != '\0' && LoadMap(world.map, mapPath))) {
         world.map = TileMap{};
@@ -20,16 +94,22 @@ void WorldInit(World& world, uint32_t seed, const Tuning& tune, const char* mapP
     for (int i = 0; i < MAX_ACTORS; ++i) {
         Actor& a = world.actors[i];
         a = Actor{};
+        if (world.match.actorActive[i] == 0) {
+            a.active = 0;
+            continue;
+        }
         a.active = 1;
-        if (world.map.spawnValid[i] != 0) {
-            a.pos = world.map.spawns[i];
+        const int spawnSlot = std::clamp(static_cast<int>(world.match.actorSpawn[i]), 0,
+                                         MAX_ACTORS - 1);
+        if (world.map.spawnValid[spawnSlot] != 0) {
+            a.pos = world.map.spawns[spawnSlot];
         } else {
             const float maxX = std::max(ACTOR_HALF_W,
                                        static_cast<float>(world.map.width * TILE_SIZE) - ACTOR_HALF_W);
             const float maxY = std::max(ACTOR_HALF_H,
                                        static_cast<float>(world.map.height * TILE_SIZE) - ACTOR_HALF_H);
             a.pos.x = Clamp(4.0f * static_cast<float>(TILE_SIZE) +
-                                static_cast<float>(i) * 3.0f * static_cast<float>(TILE_SIZE),
+                                static_cast<float>(spawnSlot) * 3.0f * static_cast<float>(TILE_SIZE),
                             ACTOR_HALF_W, maxX);
             a.pos.y = Clamp(5.0f * static_cast<float>(TILE_SIZE) + ACTOR_HALF_H, ACTOR_HALF_H, maxY);
         }

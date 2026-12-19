@@ -24,7 +24,8 @@ inline uint32_t NextRandom(uint32_t& state) {
 // `tune` is copied into the world; the map is loaded from `mapPath`
 // (.tmj Tiled map or .txt ASCII map) when available, otherwise a built-in
 // fallback map is used.
-void WorldInit(World& world, uint32_t seed, const Tuning& tune, const char* mapPath);
+void WorldInit(World& world, uint32_t seed, const Tuning& tune, const char* mapPath,
+               const MatchSetup* setup = nullptr);
 
 // Advance the simulation by exactly one fixed tick.
 void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS]);

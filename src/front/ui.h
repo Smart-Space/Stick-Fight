@@ -32,6 +32,18 @@ struct UiState {
     int selectedMap = 0;        // 当前下拉选中的地图索引（对应 maps）
     std::string currentMapName; // 当前已加载地图的显示名
 
+    // D11 对局设置（待应用；Apply 时通过 WorldInit 按规则解析出生点随机顺序）。
+    int matchMode = MATCH_BOT_1V3;     // MATCH_BOT_1V3 / MATCH_MULTIPLAYER
+    int multiPlayerCount = 2;          // 正常多人 2..4
+    int actorControl[MAX_ACTORS] = {ACTOR_CONTROL_HUMAN, ACTOR_CONTROL_BOT, ACTOR_CONTROL_BOT,
+                                    ACTOR_CONTROL_BOT};
+    std::vector<std::string> botModules; // 已加载的 Bot 动态模块显示名
+    int selectedBotModule = 0;           // 0 = Idle（不动）；1..N = botModules[index-1]
+    int botReactionTicks = 10;           // 决策反应延迟 tick
+    float botAimNoiseRad = 0.18f;        // 瞄准噪声（弧度）
+    int botDecisionTicks = 6;            // 决策间隔 tick（6 = 10Hz）
+    bool botUseSkills = true;            // Bot 是否使用 E / Space 技能
+
     std::string statusMessage;
 };
 
@@ -41,6 +53,8 @@ struct UiActions {
     std::string mapPath; // loadMap 时要用 WorldInit 加载的地图路径（空 = 内置回退）
     bool saveTuning = false;
     bool reloadTuning = false;
+    bool applyMatch = false;  // D11：按面板设置重新开局
+    bool reloadBots = false;  // D11：重新扫描 bots/ 动态模块
 };
 
 // Draws the ImGui debug/tuning panel. Must be called between rlImGuiBegin/rlImGuiEnd.

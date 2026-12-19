@@ -81,12 +81,35 @@ StickmanLook DefaultStickmanLook(int actorIndex) {
     return look;
 }
 
+// D11 阵营/玩家配色：
+// - 人机 1v3：用户固定蓝色，敌人固定红色；
+// - 正常多人：按角色槽位使用蓝/橙/绿/紫区分（占位，后续由选人/用户配置接管）。
+StickmanLook MatchStickmanLook(const World& world, int actorIndex) {
+    StickmanLook look = DefaultStickmanLook(actorIndex);
+    if (world.match.mode == MATCH_BOT_1V3) {
+        if (world.match.actorTeam[actorIndex] == 0) {
+            look.body = {64, 132, 240, 255}; // user blue
+        } else {
+            look.body = {228, 72, 86, 255}; // enemy red
+        }
+    } else {
+        constexpr Color kPlayerPalette[MAX_ACTORS] = {
+            {64, 132, 240, 255},  // P1 blue
+            {255, 150, 60, 255},  // P2 orange
+            {86, 196, 112, 255},  // P3 green
+            {174, 112, 232, 255}, // P4 purple
+        };
+        look.body = kPlayerPalette[actorIndex & (MAX_ACTORS - 1)];
+    }
+    return look;
+}
+
 void DrawStickman(const World& world, const Actor& actor, int actorIndex, float alpha, const Camera& cam) {
     if (actor.active == 0) {
         return;
     }
 
-    StickmanLook look = DefaultStickmanLook(actorIndex);
+    StickmanLook look = MatchStickmanLook(world, actorIndex);
     const Tuning& t = world.tune;
     const StickPose& pose = actor.pose;
 

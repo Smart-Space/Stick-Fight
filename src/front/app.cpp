@@ -12,6 +12,7 @@
 
 #include "front/app.h"
 #include "front/audio.h"
+#include "front/bot_host.h"
 #include "front/camera.h"
 #include "front/hit_effect/hit_effect.h"
 #include "front/input.h"
@@ -248,6 +249,7 @@ int RunApp() {
     World world{};
 
     const uint32_t liveSeed = kDefaultSeed;
+    uint32_t matchRoll = 0;
     double acc = 0.0;
     double prevTime = GetTime();
 
@@ -277,7 +279,75 @@ int RunApp() {
         }
     }
 
-    auto applyPreviewWeapon = [&]() {
+    // D11 Bot 动态模块：扫描 exe 旁 / 项目根 / cwd 下的 bots/ 目录。
+    front::BotHost botHost;
+    std::vector<std::string> botDirs;
+    {
+        const char* appDir = GetApplicationDirectory();
+        if (appDir != nullptr) {
+            botDirs.push_back(EnsureTrailingSlash(appDir) + "bots");
+        }
+        if (!root.empty()) {
+            botDirs.push_back(EnsureTrailingSlash(root) + "bots");
+        }
+        botDirs.push_back("bots");
+    }
+    auto refreshBotModules = [&](bool initial, std::string* outErr) {
+        std::string botErr;
+        const int loaded = botHost.Discover(botDirs, &botErr);
+        uiState.botModules.clear();
+        for (int i = 0; i < loaded; ++i) {
+            uiState.botModules.push_back(botHost.ModuleName(i));
+        }
+        const int previous = uiState.selectedBotModule;
+        int selected = 0;
+        if (!initial) {
+            selected = (previous > 0 && previous <= loaded) ? previous : 0;
+        } else if (loaded > 0) {
+            selected = 1;
+            for (int i = 0; i < loaded; ++i) {
+                if (uiState.botModules[static_cast<size_t>(i)] == "default_bot") {
+                    selected = i + 1;
+                    break;
+                }
+            }
+        }
+        uiState.selectedBotModule = selected;
+        if (outErr != nullptr) {
+            *outErr = botErr;
+        }
+        return loaded;
+    };
+    {
+        std::string botErr;
+        refreshBotModules(true, &botErr);
+        if (!botErr.empty()) {
+            TraceLog(LOG_WARNING, "bot modules: %s", botErr.c_str());
+        }
+        TraceLog(LOG_INFO, "Loaded %d bot module(s)", botHost.ModuleCount());
+    }
+
+    auto assignWeaponDef = [&](Actor& actor, const WeaponDef& def, bool forceReset) {
+        const bool weaponChanged = (actor.weaponKind != def.kind);
+        if (weaponChanged) {
+            actor.weaponContactMask = 0;
+            actor.weaponHitMask = 0;
+            for (int i = 0; i < MAX_ACTORS; ++i) {
+                actor.weaponContacts[i] = WeaponContact{};
+            }
+        }
+        actor.weaponKind = def.kind;
+        actor.weaponTuning = def.pendulum;
+        actor.weaponDmg = def.dmg;
+        actor.weaponSkills = def.weaponSkills;
+        if (weaponChanged || forceReset) {
+            // 先复制新武器的技能冷却配置，再重置技能运行状态与开局冷却。
+            ResetActorSkillState(actor);
+        }
+    };
+
+    // 开局分配武器：人机 1v3 玩家使用预览武器（蓝），红色敌人随机武器；多人统一预览武器。
+    auto applyMatchWeapons = [&]() {
         if (weapons.weapons.empty()) {
             return;
         }
@@ -287,34 +357,148 @@ int RunApp() {
         } else if (uiState.selectedWeapon >= count) {
             uiState.selectedWeapon = count - 1;
         }
-        const WeaponDef& def = weapons.weapons[static_cast<size_t>(uiState.selectedWeapon)];
-        const WeaponTuning& wt = def.pendulum;
-        for (Actor& actor : world.actors) {
-            if (actor.active != 0) {
-                const bool weaponChanged = (actor.weaponKind != def.kind);
-                if (weaponChanged) {
-                    actor.weaponContactMask = 0;
-                    actor.weaponHitMask = 0;
-                    for (int i = 0; i < MAX_ACTORS; ++i) {
-                        actor.weaponContacts[i] = WeaponContact{};
+        const int selectedIndex = uiState.selectedWeapon;
+        uint32_t rng = (world.match.rollSeed != 0u) ? world.match.rollSeed : 1u;
+        rng ^= 0xB5297A4Du;
+        if (rng == 0u) {
+            rng = 0x9E3779B9u;
+        }
+        for (int i = 0; i < MAX_ACTORS; ++i) {
+            Actor& actor = world.actors[i];
+            if (actor.active == 0) {
+                continue;
+            }
+            int weaponIndex = selectedIndex;
+            if (world.match.mode == MATCH_BOT_1V3 && world.match.actorTeam[i] != 0) {
+                weaponIndex = static_cast<int>(NextRandom(rng) % static_cast<uint32_t>(count));
+            }
+            assignWeaponDef(actor, weapons.weapons[static_cast<size_t>(weaponIndex)], true);
+        }
+    };
+
+    // 每帧同步武器调参预览：玩家/多人角色跟随预览武器；人机敌人保持随机到的武器，
+    // 只从数据表同步该武器最新的 pendulum / 伤害 / 技能参数。
+    auto applyWeaponsLive = [&]() {
+        if (weapons.weapons.empty()) {
+            return;
+        }
+        const int count = static_cast<int>(weapons.weapons.size());
+        if (uiState.selectedWeapon < 0) {
+            uiState.selectedWeapon = 0;
+        } else if (uiState.selectedWeapon >= count) {
+            uiState.selectedWeapon = count - 1;
+        }
+        const WeaponDef& selectedDef = weapons.weapons[static_cast<size_t>(uiState.selectedWeapon)];
+        for (int i = 0; i < MAX_ACTORS; ++i) {
+            Actor& actor = world.actors[i];
+            if (actor.active == 0) {
+                continue;
+            }
+            const bool useSelected =
+                (world.match.mode == MATCH_MULTIPLAYER) || (i == 0);
+            if (useSelected) {
+                assignWeaponDef(actor, selectedDef, false);
+            } else {
+                for (const WeaponDef& def : weapons.weapons) {
+                    if (def.kind == actor.weaponKind) {
+                        actor.weaponTuning = def.pendulum;
+                        actor.weaponDmg = def.dmg;
+                        actor.weaponSkills = def.weaponSkills;
+                        break;
                     }
-                }
-                actor.weaponKind = def.kind;
-                actor.weaponTuning = wt;
-                actor.weaponDmg = def.dmg;
-                actor.weaponSkills = def.weaponSkills;
-                if (weaponChanged) {
-                    // 先复制新武器的技能冷却配置，再重置技能运行状态与开局冷却。
-                    ResetActorSkillState(actor);
                 }
             }
         }
     };
 
-    // 用指定地图重置世界（角色重生、tick 归零、特效清空）。
+    auto buildBotParams = [&]() {
+        SfBotParams params{};
+        params.structSize = static_cast<uint32_t>(sizeof(SfBotParams));
+        params.reactionTicks = uiState.botReactionTicks;
+        params.aimNoiseRadians = uiState.botAimNoiseRad;
+        params.decisionTicks = uiState.botDecisionTicks;
+        params.useSkills = uiState.botUseSkills ? 1 : 0;
+        return params;
+    };
+
+    auto effectiveControl = [&](int actorIndex) -> int {
+        if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
+            return ACTOR_CONTROL_IDLE;
+        }
+        if (world.match.actorActive[actorIndex] == 0) {
+            return ACTOR_CONTROL_IDLE;
+        }
+        if (world.match.mode == MATCH_BOT_1V3 && actorIndex == 0) {
+            return ACTOR_CONTROL_HUMAN; // 人机模式固定用户操控蓝色角色
+        }
+        return uiState.actorControl[actorIndex];
+    };
+
+    auto rebuildBots = [&]() {
+        botHost.DestroyAll();
+        const int choice = uiState.selectedBotModule;
+        const int moduleCount = botHost.ModuleCount();
+        if (choice < 1 || choice > moduleCount) {
+            return; // Idle / 模块不可用：Bot 槽位输出空 InputCmd（不动）
+        }
+        for (int i = 0; i < MAX_ACTORS; ++i) {
+            if (effectiveControl(i) != ACTOR_CONTROL_BOT) {
+                continue;
+            }
+            uint32_t botSeed =
+                world.seed ^ world.match.rollSeed ^ (0x9E3779B9u * static_cast<uint32_t>(i + 1));
+            if (botSeed == 0u) {
+                botSeed = 0x9E3779B9u;
+            }
+            std::string botErr;
+            if (!botHost.CreateInstance(choice - 1, i, botSeed, &botErr)) {
+                statusMessage = "Bot init failed: " + botErr;
+            }
+        }
+    };
+
+    int lastControl[MAX_ACTORS] = {-1, -1, -1, -1};
+    int lastBotSelection = -1;
+    auto rememberBotConfig = [&]() {
+        for (int i = 0; i < MAX_ACTORS; ++i) {
+            lastControl[i] = effectiveControl(i);
+        }
+        lastBotSelection = uiState.selectedBotModule;
+    };
+    auto syncBotsLive = [&]() {
+        bool changed = (uiState.selectedBotModule != lastBotSelection);
+        for (int i = 0; i < MAX_ACTORS; ++i) {
+            if (effectiveControl(i) != lastControl[i]) {
+                changed = true;
+            }
+        }
+        if (changed) {
+            rebuildBots();
+            rememberBotConfig();
+        }
+    };
+
+    auto nextShuffleSeed = [&]() -> uint32_t {
+        ++matchRoll;
+        uint32_t h = liveSeed ^ (matchRoll * 0x9E3779B1u);
+        if (h == 0u) {
+            h = 0x9E3779B9u;
+        }
+        return h;
+    };
+
+    // 用指定地图重置世界（角色重生、tick 归零、特效清空），按当前面板对局设置解析出生点。
     auto loadWorld = [&](const char* path) {
-        WorldInit(world, liveSeed, liveTune, path);
-        applyPreviewWeapon();
+        MatchSetup setup{};
+        setup.mode = (uiState.matchMode == MATCH_MULTIPLAYER) ? MATCH_MULTIPLAYER : MATCH_BOT_1V3;
+        const int multiPlayers = std::clamp(uiState.multiPlayerCount, 2, MAX_ACTORS);
+        uiState.multiPlayerCount = multiPlayers;
+        setup.playerCount = static_cast<uint8_t>(multiPlayers);
+        setup.shuffleSeed = nextShuffleSeed();
+        WorldInit(world, liveSeed, liveTune, path, &setup);
+        applyMatchWeapons();
+        rebuildBots();
+        rememberBotConfig();
         acc = 0.0;
         prevTime = GetTime();
         processedHitSerial = world.hitSerial;
@@ -323,7 +507,9 @@ int RunApp() {
 
     auto resetToLive = [&]() {
         loadWorld(currentMapPath.c_str());
-        statusMessage = "Live run (seed " + std::to_string(liveSeed) + ")";
+        statusMessage = "Live run (seed " + std::to_string(liveSeed) + ", roll " +
+                        std::to_string(matchRoll) + ", mode " +
+                        ((world.match.mode == MATCH_MULTIPLAYER) ? "multiplayer" : "bot 1v3") + ")";
     };
 
     auto applyActions = [&](const front::UiActions& a) {
@@ -335,6 +521,20 @@ int RunApp() {
             loadWorld(currentMapPath.c_str());
             uiState.currentMapName = MapLabel(currentMapPath);
             statusMessage = "Loaded map: " + uiState.currentMapName;
+        }
+        if (a.applyMatch) {
+            resetToLive();
+            statusMessage = "Applied match settings (roll " + std::to_string(matchRoll) + ")";
+        }
+        if (a.reloadBots) {
+            std::string botErr;
+            const int loaded = refreshBotModules(false, &botErr);
+            rebuildBots();
+            rememberBotConfig();
+            statusMessage = "Loaded " + std::to_string(loaded) + " bot module(s)";
+            if (!botErr.empty()) {
+                statusMessage += " | " + botErr;
+            }
         }
 
         if (a.saveTuning) {
@@ -364,7 +564,7 @@ int RunApp() {
             const bool weaponsOk = LoadWeaponsDir(weaponDirPath.c_str(), reloadedWeapons, &weaponErr);
             if (tuneOk && weaponsOk) {
                 weapons = reloadedWeapons;
-                applyPreviewWeapon();
+                applyWeaponsLive();
                 statusMessage = "Reloaded tuning and weapon files";
             } else if (!tuneOk) {
                 statusMessage = "Failed to reload tuning: " + tuneErr;
@@ -403,14 +603,29 @@ int RunApp() {
 #endif
 
         const InputCmd liveCmd = front::SampleInput();
-        applyPreviewWeapon();
+        applyWeaponsLive();
+        syncBotsLive();
 
         int steps = 0;
         while (acc >= DT_D && steps < 64) {
             InputCmd cmds[MAX_ACTORS] = {};
-            cmds[0] = liveCmd;
-
             world.tune = liveTune;
+            const SfBotParams botParams = buildBotParams();
+            const int botChoice = uiState.selectedBotModule;
+            const int botModuleCount = botHost.ModuleCount();
+            for (int i = 0; i < MAX_ACTORS; ++i) {
+                const int control = effectiveControl(i);
+                if (control == ACTOR_CONTROL_HUMAN) {
+                    // 当前仅 Actor 0 接入本地键盘；正常多人其余人类槽位保留待输入映射。
+                    if (i == 0) {
+                        cmds[i] = liveCmd;
+                    }
+                } else if (control == ACTOR_CONTROL_BOT) {
+                    if (botChoice >= 1 && botChoice <= botModuleCount) {
+                        cmds[i] = botHost.Think(botChoice - 1, i, world, botParams);
+                    }
+                }
+            }
             SimStep(world, cmds);
             acc -= DT_D;
             ++steps;

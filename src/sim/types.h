@@ -27,6 +27,42 @@ constexpr int DEATH_FADE_TICKS = 12;
 // 1v3: four fixed actor slots, no ECS needed.
 constexpr int MAX_ACTORS = 4;
 
+// D11 对局模式与出生点预留。
+enum MatchMode : uint8_t {
+    MATCH_BOT_1V3 = 0,     // 人机 1v3：玩家（蓝）+ 三个 Bot 敌人（红，随机武器）
+    MATCH_MULTIPLAYER = 1, // 正常多人：2~4 人，随机出生点与随机顺序
+};
+
+// 每个角色槽位的控制来源（由前端/调试面板决定，模拟层只消费 InputCmd）。
+enum ActorControl : uint8_t {
+    ACTOR_CONTROL_HUMAN = 0,
+    ACTOR_CONTROL_BOT = 1,
+    ACTOR_CONTROL_IDLE = 2,
+};
+
+// 请求的对局设置：WorldInit 会根据它解析实际出生点与阵营并写入 World::match。
+struct MatchSetup {
+    uint8_t mode = MATCH_BOT_1V3;
+    uint8_t playerCount = 4; // 仅正常多人使用，范围 2..4
+    uint32_t shuffleSeed = 0; // 0 表示使用 WorldInit 的 seed
+};
+static_assert(std::is_trivially_copyable_v<MatchSetup>, "MatchSetup must stay trivially copyable");
+
+// 已解析的对局信息（POD，随 World 快照复制）：
+// - actorSpawn 为角色分配到的出生点槽位（0..3，对应地图 spawn1..spawn4）；
+// - actorTeam 在人机模式为 0=用户 / 1=敌人，在正常多人为各自独立阵营（等于角色下标）。
+struct MatchInfo {
+    uint8_t mode = MATCH_BOT_1V3;
+    uint8_t playerCount = 4;
+    uint8_t actorCount = MAX_ACTORS;
+    uint8_t actorActive[MAX_ACTORS] = {1, 1, 1, 1};
+    uint8_t actorTeam[MAX_ACTORS] = {0, 1, 1, 1};
+    uint8_t actorSpawn[MAX_ACTORS] = {0, 1, 2, 3};
+    uint8_t spawnSlotsUsed[MAX_ACTORS] = {1, 1, 1, 1};
+    uint32_t rollSeed = 0;
+};
+static_assert(std::is_trivially_copyable_v<MatchInfo>, "MatchInfo must stay trivially copyable");
+
 // Fixed projectile capacity (used from D8 onward).
 constexpr int MAX_PROJECTILES = 256;
 
@@ -344,6 +380,7 @@ struct World {
 
     Tuning tune = {};
     TileMap map = {};
+    MatchInfo match = {};
     Actor actors[MAX_ACTORS] = {};
     // 普通攻击命中事件：递增序号 + 固定环形缓冲，供渲染层生成各武器专属打击特效。
     uint32_t hitSerial = 0;

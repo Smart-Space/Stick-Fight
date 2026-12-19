@@ -1,0 +1,62 @@
+# Bot 动态模块接口（D11）
+
+StickFight 的 Bot 是独立动态链接库，运行时由宿主从 `bots/` 目录加载；默认模块为
+`build/bin/<Config>/bots/default_bot.dll`（CMake 目标 `stickfight_bot_default`）。
+第三方只要按同一标准导出 C ABI，即可替换默认 Bot，无需重新编译游戏主体。
+
+## 接口头文件
+
+标准接口定义在 `src/sim/bot_api.h`，包含 `sim/types.h`（只读 POD 世界状态）。
+结构体布局变化时必须递增 `SF_BOT_API_VERSION`；宿主创建实例时会同时校验
+`worldSize`、`actorSize`、`tickRate`。
+
+必须导出的函数（`extern "C"`，`__cdecl`）：
+
+```cpp
+uint32_t SfBotApiVersion(void);                  // 必须返回 SF_BOT_API_VERSION
+const char* SfBotModuleName(void);               // 可选：面板显示名，缺省用文件名
+SfBotHandle SfBotCreate(const SfBotCreateInfo*); // 每个 Bot 角色独立实例
+void SfBotDestroy(SfBotHandle);
+void SfBotReset(SfBotHandle, uint32_t seed);
+uint8_t SfBotThink(SfBotHandle, const sf::World* world, const SfBotParams* params);
+```
+
+- `SfBotThink` 每个固定模拟 tick（60Hz）调用一次，返回 1 字节按键位（`sf::BTN_*`），
+  宿主把它作为 `InputCmd.buttons` 交给 `SimStep`，与玩家输入完全同路径。
+- `world` 是只读的完整 `sf::World`（包含所有角色、地图、武器参数、tick 等）。
+- Bot 不得修改世界状态，也不得依赖外部随机源；切换角色或重置对局时使用句柄自身
+  由 `seed` 初始化的 RNG，以保证可复现。
+- `SfBotParams::reactionTicks`、`aimNoiseRadians`、`decisionTicks`、`useSkills`
+  来自调试面板，模块可自行决定如何使用。
+
+## 默认模块（default_bot）
+
+`src/bot_default/bot_default.cpp` 是默认实现和替换模板：
+
+- 选择最近的敌方阵营存活角色（同 `match.actorTeam` 视为友军，不互相攻击）；
+- 10Hz 错峰决策（默认 6 tick），决策结果按反应延迟（默认 8~14 tick，可由面板覆盖）入队；
+- WASD 八向指向 + 接近/拉扯，叠加瞄准噪声；
+- 冷却好且在范围内时按 E / Space 技能（按 2 tick 脉冲后松开，满足边沿触发）；
+- 卡墙时按住 W 蓄力跳。
+
+## 加载与替换
+
+宿主依次扫描：exe 所在目录的 `bots/`、项目根目录的 `bots/`、当前工作目录的 `bots/`，
+加载全部动态库并校验导出符号与版本；加载失败或版本不匹配的模块会被忽略并在日志提示。
+
+替换方式：把编译好的 `<name>.dll` 放进 `bots/`，在 Debug 面板 `Match / Bot setup` 的
+`Bot module` 下拉框中选择；选择 `Idle (do nothing)` 时 Bot 槽位输出空输入（不动）。
+面板的 `Reload bot DLLs` 可以重新扫描并加载，无需重启。
+
+## 对局与出生点规则（D11）
+
+- **人机 1v3**：Actor 0 固定为蓝色用户（当前用预览武器，后续接入用户配置）；
+  Actor 1~3 为红色敌人 Bot，每局从武器表随机分配武器；玩家出生点 1，敌人占 2/3/4。
+- **正常多人**：
+  - 2 人：使用出生点 2、4，随机顺序分配给两名玩家；
+  - 3 人：使用出生点 1、4，加随机出生点 2 或 3，随机顺序分配；
+  - 4 人：使用全部四个出生点，随机顺序分配。
+  当前仅 Actor 0 接入本地键盘，其余人类槽位保留待输入映射；可在面板中临时改为
+  Bot / Idle 测试。每次 Apply / Reset 会推进随机种子，重新抽取出生点顺序与敌人武器。
+- Debug 面板 `Match / Bot setup (D11)` 中可查看当前生效的出生点/颜色/武器分配，
+  设置模式、人数、每个槽位的控制器（Human / Bot / Idle）、Bot 模块与 AI 参数。

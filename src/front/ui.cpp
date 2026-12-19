@@ -25,6 +25,43 @@ const char* WeaponClassName(WeaponClass cls) {
     return "?";
 }
 
+void ResetControlsForPendingMatch(UiState& state) {
+    if (state.matchMode == MATCH_BOT_1V3) {
+        state.actorControl[0] = ACTOR_CONTROL_HUMAN;
+        for (int i = 1; i < MAX_ACTORS; ++i) {
+            state.actorControl[i] = ACTOR_CONTROL_BOT;
+        }
+        return;
+    }
+    const int players = state.multiPlayerCount < 2 ? 2 : (state.multiPlayerCount > 4 ? 4 : state.multiPlayerCount);
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        state.actorControl[i] = (i < players) ? ACTOR_CONTROL_HUMAN : ACTOR_CONTROL_IDLE;
+    }
+}
+
+const char* ControlLabel(int control) {
+    switch (control) {
+    case ACTOR_CONTROL_HUMAN:
+        return "Human";
+    case ACTOR_CONTROL_BOT:
+        return "Bot (module)";
+    case ACTOR_CONTROL_IDLE:
+        return "Idle";
+    default:
+        return "?";
+    }
+}
+
+const char* ActorWeaponLabel(const World& world, const WeaponDB& weapons, int actorIndex) {
+    const Actor& actor = world.actors[actorIndex];
+    for (const WeaponDef& w : weapons.weapons) {
+        if (w.kind == actor.weaponKind) {
+            return w.id.c_str();
+        }
+    }
+    return "?";
+}
+
 } // namespace
 
 void DrawUi(World& world, Tuning& liveTune, WeaponDB& weapons, const AbilityDB& abilities,
@@ -95,6 +132,113 @@ void DrawUi(World& world, Tuning& liveTune, WeaponDB& weapons, const AbilityDB& 
         ImGui::Text("Current: %s", state.currentMapName.empty() ? "-" : state.currentMapName.c_str());
     } else {
         ImGui::TextDisabled("No maps found in assets/maps");
+    }
+
+    ImGui::Separator();
+    ImGui::TextUnformatted("Match / Bot setup (D11)");
+    {
+        const char* modeLabels[] = {"Human vs Bots (1v3)", "Normal multiplayer"};
+        int modeIndex = (state.matchMode == MATCH_MULTIPLAYER) ? 1 : 0;
+        if (ImGui::Combo("Match mode", &modeIndex, modeLabels, 2)) {
+            state.matchMode = (modeIndex == 1) ? MATCH_MULTIPLAYER : MATCH_BOT_1V3;
+            ResetControlsForPendingMatch(state);
+        }
+        if (state.matchMode == MATCH_MULTIPLAYER) {
+            int players = state.multiPlayerCount;
+            if (ImGui::SliderInt("Players", &players, 2, 4)) {
+                state.multiPlayerCount = players;
+                ResetControlsForPendingMatch(state);
+            }
+            if (state.multiPlayerCount == 2) {
+                ImGui::TextDisabled("Spawn rule: 2 players -> spawns 2 & 4, random order");
+            } else if (state.multiPlayerCount == 3) {
+                ImGui::TextDisabled("Spawn rule: 3 players -> spawns 1 & 4 + random 2 or 3, random order");
+            } else {
+                ImGui::TextDisabled("Spawn rule: 4 players -> spawns 1, 2, 3 & 4, random order");
+            }
+        } else {
+            ImGui::TextDisabled("Spawn rule: blue user A0 at spawn 1; 3 red bots at 2-4, random weapons");
+        }
+
+        const int pendingPlayers = (state.matchMode == MATCH_MULTIPLAYER)
+                                       ? (state.multiPlayerCount < 2 ? 2
+                                          : (state.multiPlayerCount > 4 ? 4 : state.multiPlayerCount))
+                                       : MAX_ACTORS;
+        ImGui::TextDisabled("Applied: %s | active %d | roll seed %u",
+                            (world.match.mode == MATCH_MULTIPLAYER) ? "Normal multiplayer" : "Bot 1v3",
+                            static_cast<int>(world.match.actorCount),
+                            static_cast<unsigned>(world.match.rollSeed));
+
+        for (int i = 0; i < MAX_ACTORS; ++i) {
+            ImGui::PushID(i);
+            const bool pendingActive = (i < pendingPlayers);
+            const bool forcedHuman = (state.matchMode == MATCH_BOT_1V3 && i == 0);
+            ImGui::Text("Actor %d", i);
+            ImGui::SameLine();
+            if (forcedHuman) {
+                ImGui::TextDisabled("User (blue) - Human");
+            } else if (!pendingActive) {
+                ImGui::TextDisabled("inactive (reserved)");
+            } else {
+                int control = state.actorControl[i];
+                const char* labels[] = {"Human", "Bot (module)", "Idle"};
+                if (ImGui::Combo("##control", &control, labels, 3)) {
+                    state.actorControl[i] = control;
+                }
+            }
+            ImGui::SameLine();
+            if (world.match.actorActive[i] != 0) {
+                const char* colorText = "blue";
+                if (world.match.mode == MATCH_BOT_1V3) {
+                    colorText = (world.match.actorTeam[i] == 0) ? "blue" : "red";
+                } else {
+                    static const char* kPlayerColors[MAX_ACTORS] = {"blue", "orange", "green", "purple"};
+                    colorText = kPlayerColors[i & 3];
+                }
+                ImGui::TextDisabled("| spawn %d | %s | %s | ctl %s",
+                                    static_cast<int>(world.match.actorSpawn[i]) + 1, colorText,
+                                    ActorWeaponLabel(world, weapons, i),
+                                    ControlLabel(state.actorControl[i]));
+            } else {
+                ImGui::TextDisabled("| inactive");
+            }
+            ImGui::PopID();
+        }
+
+        {
+            const int moduleCount = static_cast<int>(state.botModules.size());
+            const char* preview = "Idle (do nothing)";
+            if (state.selectedBotModule > 0 && state.selectedBotModule <= moduleCount) {
+                preview = state.botModules[static_cast<size_t>(state.selectedBotModule - 1)].c_str();
+            }
+            if (ImGui::BeginCombo("Bot module", preview)) {
+                if (ImGui::Selectable("Idle (do nothing)", state.selectedBotModule == 0)) {
+                    state.selectedBotModule = 0;
+                }
+                for (int i = 0; i < moduleCount; ++i) {
+                    const bool selected = (state.selectedBotModule == i + 1);
+                    if (ImGui::Selectable(state.botModules[static_cast<size_t>(i)].c_str(), selected)) {
+                        state.selectedBotModule = i + 1;
+                    }
+                    if (selected) {
+                        ImGui::SetItemDefaultFocus();
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::TextDisabled("%d bot module(s) loaded from bots/", moduleCount);
+            ImGui::SliderInt("Bot reaction ticks", &state.botReactionTicks, 1, 24);
+            ImGui::SliderFloat("Bot aim noise (rad)", &state.botAimNoiseRad, 0.0f, 0.8f, "%.2f");
+            ImGui::SliderInt("Bot decision ticks", &state.botDecisionTicks, 2, 12);
+            ImGui::Checkbox("Bot uses E / Space skills", &state.botUseSkills);
+            if (ImGui::Button("Apply match / reset")) {
+                actions.applyMatch = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Reload bot DLLs")) {
+                actions.reloadBots = true;
+            }
+        }
     }
 
     ImGui::Separator();

@@ -86,13 +86,32 @@ target_include_directories(stickfight_sim PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/sr
 target_link_libraries(stickfight_sim PUBLIC nlohmann_json::nlohmann_json)
 sf_set_target_flags(stickfight_sim)
 
+# --- D11 default Bot dynamic module ------------------------------------------
+# Loaded at runtime from <exe dir>/bots/default_bot.dll; replaceable by any
+# module implementing the C ABI in src/sim/bot_api.h.
+add_library(stickfight_bot_default SHARED
+  src/bot_default/bot_default.cpp
+)
+target_include_directories(stickfight_bot_default PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_definitions(stickfight_bot_default PRIVATE SF_BOT_BUILD=1)
+set_target_properties(stickfight_bot_default PROPERTIES
+  PREFIX ""
+  OUTPUT_NAME "default_bot"
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>/bots"
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>/bots"
+  ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib/$<CONFIG>"
+)
+sf_set_target_flags(stickfight_bot_default)
+
 # --- Game executable ----------------------------------------------------------
 add_executable(StickFight
   src/main.cpp
   src/front/unity.cpp
+  src/front/bot_host.cpp
 )
 target_include_directories(StickFight PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(StickFight PRIVATE stickfight_sim stickfight_imgui raylib)
+target_link_libraries(StickFight PRIVATE stickfight_sim stickfight_imgui raylib ${CMAKE_DL_LIBS})
+add_dependencies(StickFight stickfight_bot_default)
 sf_set_target_flags(StickFight)
 # The F1 debug/tuning panel and ImGui integration exist only in Debug builds.
 target_compile_definitions(StickFight PRIVATE
