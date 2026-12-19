@@ -192,9 +192,11 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
             // 位置修正：对方根节点平移 + 武器绕握点旋转，按逆质量分配。
             const float actorShare = invOther / totalInv;
             if (other.dead != 0) {
-                RagdollTranslate(other, bestNormal * (bestDepth * actorShare));
+                RagdollTranslateSafely(world, other, bestNormal * (bestDepth * actorShare));
+                bodyCache[otherIndex].valid = false;
             } else {
-                other.pos += bestNormal * (bestDepth * actorShare);
+                TranslateActorWithBodyCache(world, other, bodyCache[otherIndex],
+                                            bestNormal * (bestDepth * actorShare));
             }
             const float deltaAngle = -(bestDepth / totalInv) * (j / inertiaA);
             wp.angle = WrapAngle(wp.angle + deltaAngle);
@@ -332,10 +334,27 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
                 // 两把武器几乎共线顶住时旋转无法分离：退回推持有者根节点。
                 const Vec2 pushA = bestNormal * (-bestDepth * 0.5f);
                 const Vec2 pushB = bestNormal * (bestDepth * 0.5f);
-                owner.pos += pushA;
-                other.pos += pushB;
-                wp.grip += pushA;
-                owp.grip += pushB;
+                Vec2 appliedA{};
+                Vec2 appliedB{};
+                if (owner.dead != 0) {
+                    RagdollTranslateSafely(world, owner, pushA);
+                    appliedA = pushA;
+                } else {
+                    RefreshStickBodyCache(world, owner, bodyCache[ownerIndex]);
+                    appliedA =
+                        TranslateActorWithBodyCache(world, owner, bodyCache[ownerIndex], pushA);
+                }
+                if (other.dead != 0) {
+                    RagdollTranslateSafely(world, other, pushB);
+                    bodyCache[otherIndex].valid = false;
+                    appliedB = pushB;
+                } else {
+                    RefreshStickBodyCache(world, other, bodyCache[otherIndex]);
+                    appliedB =
+                        TranslateActorWithBodyCache(world, other, bodyCache[otherIndex], pushB);
+                }
+                wp.grip += appliedA;
+                owp.grip += appliedB;
                 touched[ownerIndex] = true;
                 touched[otherIndex] = true;
 

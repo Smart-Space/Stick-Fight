@@ -474,6 +474,23 @@ void RagdollTranslate(Actor& actor, Vec2 delta) {
     actor.prevPos += delta;
 }
 
+void RagdollTranslateSafely(World& world, Actor& actor, Vec2 delta) {
+    if (actor.dead == 0 || actor.ragdoll.active == 0) {
+        return;
+    }
+    const float maxComp = std::max(std::fabs(delta.x), std::fabs(delta.y));
+    if (maxComp <= 1e-6f) {
+        return;
+    }
+    constexpr float kMaxStep = 4.0f;
+    const int steps = std::max(1, static_cast<int>(std::ceil(maxComp / kMaxStep)));
+    const Vec2 step = delta / static_cast<float>(steps);
+    for (int i = 0; i < steps; ++i) {
+        RagdollTranslate(actor, step);
+        ResolveRagdollTiles(world, actor);
+    }
+}
+
 Vec2 RagdollBodyPointVelocity(const Actor& actor, uint8_t part, uint8_t limb, int side, float along,
                               Vec2 contactPoint) {
     const PartNodeWeights w = GatherPartNodes(actor, part, limb, side, along, contactPoint);

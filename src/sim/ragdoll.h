@@ -78,6 +78,9 @@ void ResolveRagdollTiles(World& world, Actor& actor);
 // 平移整个布娃娃（位置修正用），同步当前/上一 tick 位置以不破坏渲染插值。
 void RagdollTranslate(Actor& actor, Vec2 delta);
 
+// 分段平移布娃娃并在每段后约束到地形，避免直接位置修正把节点推穿薄墙。
+void RagdollTranslateSafely(World& world, Actor& actor, Vec2 delta);
+
 // 取身体指定部位当前速度（供布娃娃参与角色/武器动量交换时估算接触点速度）。
 Vec2 RagdollBodyPointVelocity(const Actor& actor, uint8_t part, uint8_t limb, int side, float along,
                               Vec2 contactPoint);

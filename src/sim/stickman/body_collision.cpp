@@ -106,7 +106,11 @@ void CorrectArmAngle(StickPose& pose, int side, const ArmContactInfo& info, floa
 }
 
 // Circle vs tile box contact. Returns true on overlap.
-bool CircleTileContact(Vec2 center, float radius, int tx, int ty, Vec2& outNormal, float& outDepth) {
+// 当圆心已经进入格子内部时，若提供上一安全位置 prevCenter（hasPrev=true），
+// 优先从人物来向那一侧推出：强冲击把身体压过格子中线时，单纯取最近面会
+// 把人物从墙的另一侧弹出（穿墙）；按来向选面可把人物推回墙内侧。
+bool CircleTileContact(Vec2 center, float radius, int tx, int ty, Vec2& outNormal, float& outDepth,
+                       Vec2 prevCenter = {}, bool hasPrev = false) {
     const float minX = static_cast<float>(tx * TILE_SIZE);
     const float maxX = static_cast<float>((tx + 1) * TILE_SIZE);
     const float minY = static_cast<float>(ty * TILE_SIZE);
@@ -127,11 +131,49 @@ bool CircleTileContact(Vec2 center, float radius, int tx, int ty, Vec2& outNorma
         return true;
     }
 
-    // Center is inside the tile: push out through the nearest face.
     const float dl = center.x - minX;
     const float dr = maxX - center.x;
     const float db = center.y - minY;
     const float dt = maxY - center.y;
+
+    if (hasPrev) {
+        // 只能从上一位置所在的那一侧（或相邻侧面）推出，取其中最近的一面。
+        float bestDist = 1e30f;
+        Vec2 chosenNormal{};
+        float chosenDepth = 0.0f;
+        bool chosen = false;
+        if (prevCenter.x <= minX && dl < bestDist) {
+            bestDist = dl;
+            chosenNormal = {-1.0f, 0.0f};
+            chosenDepth = radius + dl;
+            chosen = true;
+        }
+        if (prevCenter.x >= maxX && dr < bestDist) {
+            bestDist = dr;
+            chosenNormal = {1.0f, 0.0f};
+            chosenDepth = radius + dr;
+            chosen = true;
+        }
+        if (prevCenter.y <= minY && db < bestDist) {
+            bestDist = db;
+            chosenNormal = {0.0f, -1.0f};
+            chosenDepth = radius + db;
+            chosen = true;
+        }
+        if (prevCenter.y >= maxY && dt < bestDist) {
+            bestDist = dt;
+            chosenNormal = {0.0f, 1.0f};
+            chosenDepth = radius + dt;
+            chosen = true;
+        }
+        if (chosen) {
+            outNormal = chosenNormal;
+            outDepth = chosenDepth;
+            return true;
+        }
+    }
+
+    // Center is inside the tile: push out through the nearest face.
     const float m = std::min(std::min(dl, dr), std::min(db, dt));
     if (m == dt) {
         outNormal = {0.0f, 1.0f};
@@ -293,7 +335,8 @@ void RebuildBodyBounds(StickBodyCache& cache) {
 
 } // namespace
 
-void RefreshStickBodyCache(const World& world, const Actor& actor, StickBodyCache& cache) {
+static void RefreshStickBodyCacheWithOffset(const World& world, const Actor& actor, Vec2 bodyOffset,
+                                            StickBodyCache& cache) {
     if (cache.valid) {
         if (actor.dead != 0) {
             // 布娃娃节点位置与 actor.pos 同步移动；位置没变则缓存仍有效。
@@ -316,10 +359,14 @@ void RefreshStickBodyCache(const World& world, const Actor& actor, StickBodyCach
             return;
         }
     }
-    BuildStickBody(world, actor, actor.pos - actor.prevPos, cache.body);
+    BuildStickBody(world, actor, bodyOffset, cache.body);
     RebuildBodyBounds(cache);
     cache.builtPos = actor.pos;
     cache.valid = true;
+}
+
+void RefreshStickBodyCache(const World& world, const Actor& actor, StickBodyCache& cache) {
+    RefreshStickBodyCacheWithOffset(world, actor, actor.pos - actor.prevPos, cache);
 }
 
 bool BodyTouchingSolidTiles(const World& world, const StickBody& body, float pad) {
@@ -506,20 +553,15 @@ bool BodyTouchingBody(const StickBody& a, const StickBody& b, float pad) {
     return false;
 }
 
-BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
+// 活人身体与地形的解算核心。poseAnchor 是当前 actor.pose 对应的根节点锚点：
+// 身体节点 = pose + (actor.pos - poseAnchor)。常规移动阶段 pose 仍在上一位置，
+// 锚点为 actor.prevPos；StepStickPose 之后的即时位置修正阶段 pose 与当前位置同步，
+// 锚点取修正开始时的 actor.pos。每次推离后 actor.pos 变化，缓存节点会整体跟随。
+static BodyTileResult ResolveAliveBodyTilesInternal(World& world, Actor& actor, Vec2 poseAnchor) {
     BodyTileResult result{};
-    if (actor.active == 0) {
-        return result;
-    }
-    if (actor.dead != 0) {
-        ResolveRagdollTiles(world, actor);
-        result.grounded = (actor.onGround != 0);
-        return result;
-    }
-
     StickBodyCache cache;
     for (int iter = 0; iter < 8; ++iter) {
-        RefreshStickBodyCache(world, actor, cache);
+        RefreshStickBodyCacheWithOffset(world, actor, actor.pos - poseAnchor, cache);
         const StickBody& body = cache.body;
 
         bool found = false;
@@ -546,7 +588,8 @@ BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
                     }
                     Vec2 normal{};
                     float depth = 0.0f;
-                    if (!CircleTileContact(n.center, r, tx, ty, normal, depth)) {
+                    const Vec2 prevCenter = n.center - (actor.pos - poseAnchor);
+                    if (!CircleTileContact(n.center, r, tx, ty, normal, depth, prevCenter, true)) {
                         continue;
                     }
                     // 平台/实体对任何身体节点都不可穿透。
@@ -702,6 +745,138 @@ BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
     return result;
 }
 
+BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
+    BodyTileResult result{};
+    if (actor.active == 0) {
+        return result;
+    }
+    if (actor.dead != 0) {
+        ResolveRagdollTiles(world, actor);
+        result.grounded = (actor.onGround != 0);
+        return result;
+    }
+    return ResolveAliveBodyTilesInternal(world, actor, actor.prevPos);
+}
+
+Vec2 TranslateActorWithBodyCache(World& world, Actor& actor, StickBodyCache& cache, Vec2 delta) {
+    if (actor.active == 0 || actor.dead != 0) {
+        return {};
+    }
+    const float maxComp = std::max(std::fabs(delta.x), std::fabs(delta.y));
+    if (maxComp <= 1e-6f) {
+        return {};
+    }
+    RefreshStickBodyCache(world, actor, cache);
+    constexpr float kMaxStep = 4.0f;
+    const int steps = std::max(1, static_cast<int>(std::ceil(maxComp / kMaxStep)));
+    const Vec2 step = delta / static_cast<float>(steps);
+    const Vec2 startPos = actor.pos;
+
+    auto shiftBody = [&](Vec2 d) {
+        for (int i = 0; i < cache.body.count; ++i) {
+            cache.body.nodes[i].center += d;
+        }
+        cache.minX += d.x;
+        cache.maxX += d.x;
+        cache.minY += d.y;
+        cache.maxY += d.y;
+        cache.builtPos += d;
+    };
+
+    for (int si = 0; si < steps; ++si) {
+        const Vec2 subStartPos = actor.pos;
+        shiftBody(step);
+        actor.pos += step;
+        for (int iter = 0; iter < 8; ++iter) {
+            bool found = false;
+            float bestDepth = 0.0f;
+            Vec2 bestNormal{};
+            for (int i = 0; i < cache.body.count; ++i) {
+                const BodyNode& n = cache.body.nodes[i];
+                const float r = n.radius;
+                const int tx0 = static_cast<int>(std::floor((n.center.x - r) / TILE_SIZE));
+                const int tx1 = static_cast<int>(std::floor((n.center.x + r) / TILE_SIZE));
+                const int ty0 = static_cast<int>(std::floor((n.center.y - r) / TILE_SIZE));
+                const int ty1 = static_cast<int>(std::floor((n.center.y + r) / TILE_SIZE));
+                for (int ty = ty0; ty <= ty1; ++ty) {
+                    for (int tx = tx0; tx <= tx1; ++tx) {
+                        if (!IsSolidTile(world, tx, ty)) {
+                            continue;
+                        }
+                        Vec2 normal{};
+                        float depth = 0.0f;
+                        const Vec2 prevCenter = n.center - (actor.pos - subStartPos);
+                        if (!CircleTileContact(n.center, r, tx, ty, normal, depth, prevCenter,
+                                               true)) {
+                            continue;
+                        }
+                        if (!found || depth > bestDepth) {
+                            found = true;
+                            bestDepth = depth;
+                            bestNormal = normal;
+                        }
+                    }
+                }
+                Vec2 platformNormal{};
+                float platformDepth = 0.0f;
+                int platformIndex = -1;
+                if (CircleMovingPlatformContact(world, n.center, r, platformNormal, platformDepth,
+                                                platformIndex) &&
+                    (!found || platformDepth > bestDepth)) {
+                    found = true;
+                    bestDepth = platformDepth;
+                    bestNormal = platformNormal;
+                }
+            }
+            if (!found) {
+                break;
+            }
+            const Vec2 push = bestNormal * bestDepth;
+            shiftBody(push);
+            actor.pos += push;
+            const float vn = Dot(actor.vel, bestNormal);
+            if (vn < 0.0f) {
+                actor.vel -= bestNormal * vn;
+            }
+        }
+    }
+    cache.builtPos = actor.pos;
+    return actor.pos - startPos;
+}
+
+// StepStickPose 之后（技能实体结算阶段）的即时位移：pose 已位于当前位置，
+// 直接平移 pose 会破坏渲染/后续 tick 的一致性。这里按小步平移根节点并同步
+// 解算身体与地形，撞墙时只保留切向滑动分量；结束后把实际生效的位移同步到
+// 当前姿态坐标，供下一 tick 的骨架与碰撞使用。
+static Vec2 TranslateAliveActorCurrentPose(World& world, Actor& actor, Vec2 delta) {
+    if (actor.dead != 0 || actor.active == 0) {
+        return {};
+    }
+    const float maxComp = std::max(std::fabs(delta.x), std::fabs(delta.y));
+    if (maxComp <= 1e-6f) {
+        return {};
+    }
+    constexpr float kMaxStep = 4.0f;
+    const int steps = std::max(1, static_cast<int>(std::ceil(maxComp / kMaxStep)));
+    const Vec2 step = delta / static_cast<float>(steps);
+    const Vec2 startPos = actor.pos;
+    const Vec2 poseAnchor = actor.pos;
+    for (int i = 0; i < steps; ++i) {
+        actor.pos += step;
+        ResolveAliveBodyTilesInternal(world, actor, poseAnchor);
+    }
+    const Vec2 applied = actor.pos - startPos;
+    if (applied.x != 0.0f || applied.y != 0.0f) {
+        actor.pose.hip += applied;
+        actor.pose.footL += applied;
+        actor.pose.footR += applied;
+        actor.pose.stepFrom += applied;
+        actor.pose.stepTarget += applied;
+        actor.weaponPose.grip += applied;
+    }
+    return applied;
+}
+
 void ResolveActorBodyCollisions(World& world) {
     constexpr int kIterations = 6;
     StickBodyCache bodyCache[MAX_ACTORS] = {};
@@ -790,14 +965,16 @@ void ResolveActorBodyCollisions(World& world) {
 
                 const float half = bestDepth * 0.5f;
                 if (a.dead != 0) {
-                    RagdollTranslate(a, -bestNormal * half);
+                    RagdollTranslateSafely(world, a, -bestNormal * half);
+                    bodyCache[i].valid = false;
                 } else {
-                    a.pos -= bestNormal * half;
+                    TranslateActorWithBodyCache(world, a, bodyCache[i], -bestNormal * half);
                 }
                 if (b.dead != 0) {
-                    RagdollTranslate(b, bestNormal * half);
+                    RagdollTranslateSafely(world, b, bestNormal * half);
+                    bodyCache[j].valid = false;
                 } else {
-                    b.pos += bestNormal * half;
+                    TranslateActorWithBodyCache(world, b, bodyCache[j], bestNormal * half);
                 }
 
                 // 用质心速度 + 肢体旋转速度做等质量弹性碰撞；冲量按质量比例分配到根节点、
@@ -962,10 +1139,13 @@ bool ResolveActorVsCircleEntity(World& world, int actorIndex, Vec2& entityPos, f
     const float totalInv = invActorMass + invEntityMass;
     const float actorShare = invActorMass / totalInv;
     const float entityShare = invEntityMass / totalInv;
+    const Vec2 actorPush = -bestNormal * (bestDepth * actorShare);
     if (actor.dead != 0) {
-        RagdollTranslate(actor, -bestNormal * (bestDepth * actorShare));
+        // 死亡布娃娃被冲击波等无限质量实体推开时同样分段推进并约束到地形，
+        // 避免瞬间位移直接穿过 1 格厚的墙。
+        RagdollTranslateSafely(world, actor, actorPush);
     } else {
-        actor.pos -= bestNormal * (bestDepth * actorShare);
+        TranslateAliveActorCurrentPose(world, actor, actorPush);
     }
     entityPos += bestNormal * (bestDepth * entityShare);
 

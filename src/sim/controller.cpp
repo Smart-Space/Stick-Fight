@@ -181,16 +181,30 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
     (void)grounded;
 
     // Move using actual body-part colliders (head/torso/limbs) against tiles.
+    // 高速冲击/强击退时单 tick 位移可能超过一格墙厚：把整段位移拆成小步逐步
+    // 解算，避免人物在一帧内直接穿过 1 格厚的墙体。撞墙时法向速度被清零、
+    // 切向速度保留，因此人物会沿墙面滑动而不是嵌入或穿透。
+    constexpr float kMaxMoveStep = 4.0f;
     a.onGround = 0;
-    a.pos.x += a.vel.x * DT;
-    const BodyTileResult resX = ResolveActorBodyTiles(world, a);
-    a.pos.y += a.vel.y * DT;
-    const BodyTileResult resY = ResolveActorBodyTiles(world, a);
+    const float maxDisp = std::max(std::fabs(a.vel.x * DT), std::fabs(a.vel.y * DT));
+    const int moveSteps = std::max(1, static_cast<int>(std::ceil(maxDisp / kMaxMoveStep)));
+    const float subDt = DT / static_cast<float>(moveSteps);
+    bool groundedAny = false;
+    float landImpact = 0.0f;
+    for (int step = 0; step < moveSteps; ++step) {
+        a.pos.x += a.vel.x * subDt;
+        BodyTileResult res = ResolveActorBodyTiles(world, a);
+        groundedAny = groundedAny || res.grounded;
+        landImpact = std::max(landImpact, res.landImpact);
+        a.pos.y += a.vel.y * subDt;
+        res = ResolveActorBodyTiles(world, a);
+        groundedAny = groundedAny || res.grounded;
+        landImpact = std::max(landImpact, res.landImpact);
+    }
 
-    if (resX.grounded || resY.grounded) {
+    if (groundedAny) {
         a.onGround = 1;
     }
-    const float landImpact = std::max(resX.landImpact, resY.landImpact);
     if (landImpact > a.landingImpact) {
         a.landingImpact = landImpact;
     }
