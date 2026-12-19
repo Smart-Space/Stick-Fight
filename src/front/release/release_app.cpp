@@ -17,6 +17,7 @@
 #include "front/hit_effect/hit_effect.h"
 #include "front/input.h"
 #include "front/release/customize_ui.h"
+#include "front/release/lan_net.h"
 #include "front/render.h"
 #include "front/shapes.h"
 #include "front/stickman/stickman_render.h"
@@ -59,6 +60,7 @@ struct ReleaseSessionStats {
 
 enum class ReleasePhase : uint8_t {
     Menu,
+    LanRoom,
     Countdown,
     Playing,
     RoundOver,
@@ -617,7 +619,8 @@ ReleasePauseLayout ComputePauseLayout(float lw, float lh, int weaponCount) {
 void DrawPauseModal(const ReleasePauseLayout& P, const release_ui::CustomizeUiState& customizeUi,
                     const World& previewWorld, const StickmanLook& previewLook,
                     const WeaponDB& weapons, int selectedWeapon, const ReleaseSettings& settings,
-                    Vector2 mouse, int screenW, int screenH, float s) {
+                    Vector2 mouse, int screenW, int screenH, float s, const char* hintText,
+                    const char* exitLabel) {
     DrawRectangle(0, 0, screenW, screenH, Color{8, 16, 30, 156});
     DrawGlassPanel(P.card, s, Color{246, 251, 255, 250}, Color{126, 174, 234, 255}, 0.08f, 2.0f);
     const float cx = P.card.x + P.card.width * 0.5f;
@@ -641,16 +644,310 @@ void DrawPauseModal(const ReleasePauseLayout& P, const release_ui::CustomizeUiSt
     release_ui::DrawWeaponSelector(P.weaponButton, weapons, selectedWeapon, actorColor,
                                    PointInRect(mouse, P.weaponButton),
                                    customizeUi.weaponPopupOpen, s);
-    DrawTextCentered("Changes apply immediately and save automatically", P.rightX + P.rightW * 0.5f,
-                     P.hintY, 10.5f, kUiTextSecondary, s);
+    DrawTextCentered(hintText != nullptr ? hintText
+                                         : "Changes apply immediately and save automatically",
+                     P.rightX + P.rightW * 0.5f, P.hintY, 10.5f, kUiTextSecondary, s);
 
     DrawButton(P.continueBtn, "CONTINUE", PointInRect(mouse, P.continueBtn), true, false, s, 17.0f);
-    DrawButton(P.exitBtn, "EXIT", PointInRect(mouse, P.exitBtn), false, false, s, 17.0f);
+    DrawButton(P.exitBtn, exitLabel != nullptr ? exitLabel : "EXIT",
+               PointInRect(mouse, P.exitBtn), false, false, s, 17.0f);
 
     if (customizeUi.weaponPopupOpen && !weapons.weapons.empty()) {
         release_ui::DrawWeaponPopup(customizeUi, P.weaponPopup, weapons, selectedWeapon, actorColor,
                                     mouse, s);
     }
+}
+
+struct LanDialogLayout {
+    Rectangle card{};
+    Rectangle portBox{};
+    Rectangle ipBox{};
+    Rectangle confirmBtn{};
+    Rectangle cancelBtn{};
+    float titleY = 0.0f;
+    float portLabelY = 0.0f;
+    float ipLabelY = 0.0f;
+    float statusY = 0.0f;
+    bool hasIp = false;
+};
+
+LanDialogLayout ComputeLanDialogLayout(bool join, float lw, float lh) {
+    LanDialogLayout L{};
+    L.hasIp = join;
+    constexpr float w = 460.0f;
+    const float h = join ? 316.0f : 232.0f;
+    L.card = {lw * 0.5f - w * 0.5f, lh * 0.5f - h * 0.5f, w, h};
+    L.titleY = L.card.y + 16.0f;
+    L.portLabelY = L.card.y + 62.0f;
+    L.portBox = {L.card.x + 34.0f, L.portLabelY + 20.0f, w - 68.0f, 40.0f};
+    if (join) {
+        L.ipLabelY = L.portBox.y + L.portBox.height + 14.0f;
+        L.ipBox = {L.card.x + 34.0f, L.ipLabelY + 20.0f, w - 68.0f, 40.0f};
+        L.statusY = L.ipBox.y + L.ipBox.height + 8.0f;
+    } else {
+        L.ipBox = {};
+        L.ipLabelY = 0.0f;
+        L.statusY = L.portBox.y + L.portBox.height + 10.0f;
+    }
+    L.confirmBtn = {L.card.x + 34.0f, L.card.y + h - 60.0f, 186.0f, 42.0f};
+    L.cancelBtn = {L.card.x + w - 34.0f - 186.0f, L.card.y + h - 60.0f, 186.0f, 42.0f};
+    return L;
+}
+
+void DrawLanInputBox(Rectangle box, const std::string& text, bool focused, const char* placeholder,
+                     float s) {
+    DrawGlassPanel(box, s, focused ? Color{238, 247, 255, 252} : Color{255, 255, 255, 235},
+                   focused ? kAccentBlue : Color{180, 206, 234, 255}, 0.18f,
+                   focused ? 2.2f : 1.4f);
+    const float textY = box.y + (box.height - 18.0f) * 0.5f;
+    if (text.empty()) {
+        DrawTextLeft(placeholder, box.x + 12.0f, textY, 18.0f, Color{150, 166, 188, 255}, s);
+    } else {
+        DrawTextLeft(text.c_str(), box.x + 12.0f, textY, 18.0f, kUiTextPrimary, s);
+    }
+    if (focused && std::fmod(static_cast<float>(GetTime()), 1.0f) < 0.5f) {
+        const int fs = std::max(1, static_cast<int>(std::lround(18.0f * s)));
+        const int tw = MeasureText(text.c_str(), fs);
+        const float caretX = (box.x + 12.0f) * s + static_cast<float>(tw) + 2.0f * s;
+        DrawRectangleRec({caretX, (box.y + 8.0f) * s, 2.0f * s, (box.height - 16.0f) * s},
+                         kUiTextPrimary);
+    }
+}
+
+void DrawLanDialog(const LanDialogLayout& D, bool join, const std::string& portText,
+                   const std::string& ipText, int focus, const std::string& status,
+                   bool connecting, Vector2 mouse, float s) {
+    DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), Color{8, 16, 30, 150});
+    DrawGlassPanel(D.card, s, Color{246, 251, 255, 252}, Color{126, 174, 234, 255}, 0.07f, 2.0f);
+    const float cx = D.card.x + D.card.width * 0.5f;
+    DrawTextCentered(join ? "JOIN LAN ROOM" : "CREATE LAN ROOM", cx, D.titleY, 26.0f,
+                     kUiTextPrimary, s);
+    DrawTextLeft("PORT", D.portBox.x, D.portLabelY, 13.0f, kUiTextSecondary, s);
+    DrawLanInputBox(D.portBox, portText, focus == 0, "27015", s);
+    if (join) {
+        DrawTextLeft("HOST IP (OPTIONAL, BLANK = LAN DISCOVERY)", D.ipBox.x, D.ipLabelY, 12.5f,
+                     kUiTextSecondary, s);
+        DrawLanInputBox(D.ipBox, ipText, focus == 1, "auto", s);
+    }
+    if (!status.empty()) {
+        const int fs = std::max(1, static_cast<int>(std::lround(13.0f * s)));
+        const int tw = MeasureText(status.c_str(), fs);
+        DrawText(status.c_str(), static_cast<int>(std::lround(cx * s)) - tw / 2,
+                 static_cast<int>(std::lround(D.statusY * s)), fs, Color{198, 58, 66, 255});
+    }
+    DrawButton(D.confirmBtn, connecting ? "CONNECTING..." : (join ? "JOIN" : "CREATE"),
+               PointInRect(mouse, D.confirmBtn) && !connecting, true, connecting, s, 17.0f);
+    DrawButton(D.cancelBtn, "CANCEL", PointInRect(mouse, D.cancelBtn), false, false, s, 17.0f);
+}
+
+struct LanRoomLayout {
+    Rectangle card{};
+    Rectangle slots[lan::kMaxPlayers]{};
+    Rectangle startBtn{};
+    Rectangle leaveBtn{};
+    float titleY = 0.0f;
+    float infoY = 0.0f;
+};
+
+LanRoomLayout ComputeLanRoomLayout(float lw, float lh, bool isHost) {
+    LanRoomLayout L{};
+    L.card.width = std::min(1040.0f, lw - 60.0f);
+    L.card.height = 480.0f;
+    L.card.x = (lw - L.card.width) * 0.5f;
+    L.card.y = std::max(150.0f, lh * 0.5f - 230.0f);
+    L.titleY = L.card.y - 74.0f;
+    L.infoY = L.card.y - 34.0f;
+    constexpr float pad = 22.0f;
+    constexpr float gap = 14.0f;
+    const float slotW = (L.card.width - 2.0f * pad - 3.0f * gap) / 4.0f;
+    const float slotY = L.card.y + 70.0f;
+    const float slotH = 286.0f;
+    for (int i = 0; i < lan::kMaxPlayers; ++i) {
+        L.slots[i] = {L.card.x + pad + static_cast<float>(i) * (slotW + gap), slotY, slotW,
+                      slotH};
+    }
+    const float btnY = L.card.y + L.card.height - 70.0f;
+    if (isHost) {
+        L.startBtn = {L.card.x + L.card.width * 0.5f - 260.0f, btnY, 240.0f, 46.0f};
+        L.leaveBtn = {L.card.x + L.card.width * 0.5f + 20.0f, btnY, 240.0f, 46.0f};
+    } else {
+        L.startBtn = {};
+        L.leaveBtn = {L.card.x + L.card.width * 0.5f - 120.0f, btnY, 240.0f, 46.0f};
+    }
+    return L;
+}
+
+int FindWeaponIndexById(const WeaponDB& weapons, const char* id) {
+    if (id == nullptr || id[0] == '\0') {
+        return -1;
+    }
+    for (size_t i = 0; i < weapons.weapons.size(); ++i) {
+        if (weapons.weapons[i].id == id) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+lan::Profile MakeLanProfile(const ReleaseSettings& settings) {
+    lan::Profile p{};
+    p.colorIndex = static_cast<uint8_t>(std::clamp(settings.colorIndex, 0, kColorCount - 1));
+    std::snprintf(p.name, sizeof(p.name), "%s", settings.name.c_str());
+    std::snprintf(p.weaponId, sizeof(p.weaponId), "%s", settings.weaponId.c_str());
+    return p;
+}
+
+void DrawLanRoomScene(const LanRoomLayout& L, const lan::Roster& roster, bool isHost,
+                      uint16_t port, const std::vector<std::string>& hostIps,
+                      const WeaponDB& weapons, uint8_t localSlot, Vector2 mouse, float s, float lw) {
+    DrawGlassPanel(L.card, s, kPanelFill, kPanelBorder, 0.05f, 2.0f);
+    DrawTextCentered("LAN ROOM", lw * 0.5f, L.titleY, 44.0f, Color{24, 58, 112, 255}, s);
+    std::string info = "PORT " + std::to_string(static_cast<unsigned>(port));
+    if (isHost) {
+        if (!hostIps.empty()) {
+            info += "   |   HOST IP " + hostIps.front();
+        }
+        info += "   |   WAITING FOR PLAYERS";
+    } else {
+        info += "   |   WAITING FOR HOST TO START";
+    }
+    DrawTextCentered(info.c_str(), lw * 0.5f, L.infoY, 14.0f, kUiTextSecondary, s);
+
+    for (int slot = 0; slot < lan::kMaxPlayers; ++slot) {
+        const Rectangle r = L.slots[slot];
+        const lan::RosterEntry& e = roster.entries[slot];
+        DrawGlassPanel(r, s,
+                       e.connected != 0 ? Color{246, 251, 255, 238} : Color{228, 238, 251, 140},
+                       e.connected != 0 ? Color{150, 190, 234, 255} : Color{186, 208, 234, 205},
+                       0.07f, e.connected != 0 ? 1.8f : 1.2f);
+        const char* label = slot == 0 ? "HOST"
+                            : slot == 1 ? "SLOT 2"
+                            : slot == 2 ? "SLOT 3"
+                                        : "SLOT 4";
+        DrawTextLeft(label, r.x + 12.0f, r.y + 10.0f, 12.0f, kUiTextSecondary, s);
+        if (e.connected == 0) {
+            DrawTextCentered("EMPTY", r.x + r.width * 0.5f, r.y + r.height * 0.40f, 20.0f,
+                             Color{140, 160, 186, 235}, s);
+            DrawTextCentered("Waiting for player...", r.x + r.width * 0.5f,
+                             r.y + r.height * 0.40f + 30.0f, 11.5f, Color{160, 178, 200, 230}, s);
+            continue;
+        }
+        const Color color = PlayerColor(e.colorIndex & 7);
+        DrawRectangleRec(Px({r.x + 10.0f, r.y + 30.0f, r.width - 20.0f, 3.0f}, s),
+                         Color{color.r, color.g, color.b, 180});
+        DrawStickmanBust({(r.x + r.width * 0.5f) * s, (r.y + 108.0f) * s}, 42.0f * s, color);
+        DrawTextCentered(e.name, r.x + r.width * 0.5f, r.y + 160.0f, 18.0f, kUiTextPrimary, s);
+        if (slot == static_cast<int>(localSlot)) {
+            DrawTextCentered("YOU", r.x + r.width * 0.5f, r.y + 185.0f, 11.0f, kAccentBlue, s);
+        }
+        const Rectangle iconBox{r.x + 16.0f, r.y + 204.0f, r.width - 32.0f, 64.0f};
+        DrawGlassPanel(iconBox, s, Color{238, 247, 255, 220}, Color{186, 212, 240, 255}, 0.16f,
+                       1.2f);
+        const int wi = FindWeaponIndexById(weapons, e.weaponId);
+        if (wi >= 0 && static_cast<size_t>(wi) < weapons.weapons.size()) {
+            const WeaponDef& def = weapons.weapons[static_cast<size_t>(wi)];
+            DrawWeaponPreview(def.kind, def.pendulum,
+                              {iconBox.x + 8.0f, iconBox.y + 6.0f, iconBox.width - 16.0f,
+                               iconBox.height - 12.0f},
+                              color, s);
+        }
+    }
+
+    if (isHost) {
+        int count = 0;
+        for (int i = 0; i < lan::kMaxPlayers; ++i) {
+            if (roster.entries[i].connected != 0) {
+                ++count;
+            }
+        }
+        const bool canStart = count >= 2;
+        DrawButton(L.startBtn, "START MATCH", PointInRect(mouse, L.startBtn) && canStart, true,
+                   !canStart, s, 17.0f);
+        DrawButton(L.leaveBtn, "CLOSE ROOM", PointInRect(mouse, L.leaveBtn), false, false, s,
+                   17.0f);
+        if (!canStart) {
+            DrawTextCentered("At least 2 players are required to start", lw * 0.5f,
+                             L.leaveBtn.y - 22.0f, 12.5f, kUiTextSecondary, s);
+        }
+    } else {
+        DrawButton(L.leaveBtn, "LEAVE ROOM", PointInRect(mouse, L.leaveBtn), false, false, s,
+                   17.0f);
+        DrawTextCentered("Waiting for host to start the match", lw * 0.5f, L.leaveBtn.y - 26.0f,
+                         13.0f, kUiTextSecondary, s);
+    }
+}
+
+void DrawLanStats(const lan::Roster& roster, const int32_t* kills, const int32_t* wins,
+                  uint8_t localSlot, float lh, float s) {
+    int count = 0;
+    for (int i = 0; i < lan::kMaxPlayers; ++i) {
+        if (roster.entries[i].connected != 0) {
+            ++count;
+        }
+    }
+    if (count <= 0) {
+        return;
+    }
+    const float entryW = 150.0f;
+    const float gap = 8.0f;
+    const float pad = 8.0f;
+    const float panelW = 2.0f * pad + static_cast<float>(count) * entryW +
+                         static_cast<float>(count - 1) * gap;
+    const float panelH = 58.0f;
+    const float panelX = 10.0f;
+    const float panelY = lh - 10.0f - panelH;
+    DrawGlassPanel({panelX, panelY, panelW, panelH}, s, Color{18, 30, 50, 196},
+                   Color{130, 176, 232, 210}, 0.16f, 1.2f);
+    int idx = 0;
+    for (int slot = 0; slot < lan::kMaxPlayers; ++slot) {
+        const lan::RosterEntry& e = roster.entries[slot];
+        if (e.connected == 0) {
+            continue;
+        }
+        const float ex = panelX + pad + static_cast<float>(idx) * (entryW + gap);
+        if (slot == static_cast<int>(localSlot)) {
+            DrawRectangleRounded(Px({ex - 3.0f, panelY + 4.0f, entryW + 6.0f, panelH - 8.0f}, s),
+                                 0.16f, 8, Color{80, 140, 240, 62});
+        }
+        const Color color = PlayerColor(e.colorIndex & 7);
+        DrawStickmanBust({(ex + 18.0f) * s, (panelY + panelH * 0.5f) * s}, 15.0f * s, color);
+        DrawTextLeft(e.name, ex + 36.0f, panelY + 5.0f, 11.0f, color, s);
+        char line[64];
+        std::snprintf(line, sizeof(line), "KILLS %d", static_cast<int>(kills[slot]));
+        DrawTextLeft(line, ex + 36.0f, panelY + 20.0f, 12.0f, kHudText, s);
+        std::snprintf(line, sizeof(line), "WINS %d", static_cast<int>(wins[slot]));
+        DrawTextLeft(line, ex + 36.0f, panelY + 36.0f, 12.0f, kGold, s);
+        ++idx;
+    }
+}
+
+void AppendDialogChar(std::string& s, int cp, bool allowDot, size_t maxLen) {
+    if (s.size() >= maxLen) {
+        return;
+    }
+    if (cp >= '0' && cp <= '9') {
+        s.push_back(static_cast<char>(cp));
+    } else if (allowDot && cp == '.') {
+        s.push_back('.');
+    }
+}
+
+bool ParsePortString(const std::string& s, uint16_t& out) {
+    if (s.empty() || s.size() > 5) {
+        return false;
+    }
+    int value = 0;
+    for (char c : s) {
+        if (c < '0' || c > '9') {
+            return false;
+        }
+        value = value * 10 + (c - '0');
+    }
+    if (value < 1 || value > 65535) {
+        return false;
+    }
+    out = static_cast<uint16_t>(value);
+    return true;
 }
 
 SfBotParams MakeReleaseBotParams() {
@@ -743,6 +1040,18 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         weapons.weapons.empty() ? nullptr : &weapons.weapons[static_cast<size_t>(selectedWeapon)];
     InitPreviewWorld(previewWorld, tune, initialDef);
 
+    enum class SessionMode : uint8_t {
+        None,
+        Bot,
+        LanHost,
+        LanClient,
+    };
+    enum class MenuModal : uint8_t {
+        None,
+        CreateLan,
+        JoinLan,
+    };
+
     World world{};
     ReleasePhase phase = ReleasePhase::Menu;
     ReleaseSessionStats stats{};
@@ -765,10 +1074,38 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     float toastTimer = 0.0f;
     std::string toastText;
 
-    // 联机预留：LAN 对局中只有主机可以 ESC 暂停；本地单机始终允许。
-    // LAN 功能尚未接入时保持单机语义（online=false）。
-    bool sessionOnline = false;
-    bool sessionLocalIsHost = true;
+    // LAN session state.
+    SessionMode sessionMode = SessionMode::None;
+    lan::LanNet lan;
+    MenuModal menuModal = MenuModal::None;
+    std::string dialogPort = "27015";
+    std::string dialogHost;
+    int dialogFocus = 0;
+    std::string dialogStatus;
+    bool lanConnecting = false;
+    uint16_t lanPort = 0;
+    std::vector<std::string> hostIps;
+    lan::Roster lanRoster{};
+    uint8_t localLobbySlot = 0;
+    bool lanHostPaused = false;      // client mirror of host pause
+    bool clientLocalPanelOpen = false;
+    bool clientPauseDismissed = false;
+    int32_t lanKills[lan::kMaxPlayers] = {};
+    int32_t lanWins[lan::kMaxPlayers] = {};
+    uint32_t hostRoundSerial = 0;
+    lan::MatchMeta clientMeta{};
+    uint32_t clientRoundSerial = 0;
+    bool clientHasSnapshot = false;
+    double clientSnapshotTime = 0.0;
+
+    auto FillRosterEntry = [](lan::RosterEntry& e, const lan::Profile& p, uint8_t actorIndex) {
+        e = lan::RosterEntry{};
+        e.connected = 1;
+        e.actorIndex = actorIndex;
+        e.colorIndex = static_cast<uint8_t>(p.colorIndex % kColorCount);
+        std::snprintf(e.name, sizeof(e.name), "%s", p.name);
+        std::snprintf(e.weaponId, sizeof(e.weaponId), "%s", p.weaponId);
+    };
 
     auto NextShuffleSeed = [&]() -> uint32_t {
         ++shuffleCounter;
@@ -798,6 +1135,87 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             if (!botHost.CreateInstance(0, i, botSeed, &botErr)) {
                 TraceLog(LOG_WARNING, "StickFight: bot init failed: %s", botErr.c_str());
             }
+        }
+    };
+
+    auto ApplyPreviewWeapon = [&]() {
+        if (weapons.weapons.empty()) {
+            return;
+        }
+        const int count = static_cast<int>(weapons.weapons.size());
+        selectedWeapon = std::clamp(selectedWeapon, 0, count - 1);
+        ApplyWeaponDef(previewWorld, previewWorld.actors[0],
+                       weapons.weapons[static_cast<size_t>(selectedWeapon)], true);
+    };
+
+    auto ApplyColorChoice = [&](int index) {
+        index = std::clamp(index, 0, kColorCount - 1);
+        if (settings.colorIndex == index) {
+            return;
+        }
+        settings.colorIndex = index;
+        SaveSettings();
+        if (sessionMode == SessionMode::LanHost && lanRoster.entries[0].connected != 0) {
+            lanRoster.entries[0].colorIndex = static_cast<uint8_t>(index);
+            if (phase != ReleasePhase::Menu && phase != ReleasePhase::LanRoom) {
+                lan.HostSendRoster(lanRoster);
+            }
+        } else if (sessionMode == SessionMode::LanClient && lan.ClientConnected()) {
+            lan.ClientSendProfile(MakeLanProfile(settings));
+        }
+    };
+
+    auto SelectWeapon = [&](int index, bool applyToMatchActor) {
+        if (weapons.weapons.empty()) {
+            return;
+        }
+        const int count = static_cast<int>(weapons.weapons.size());
+        index = std::clamp(index, 0, count - 1);
+        selectedWeapon = index;
+        settings.weaponId = weapons.weapons[static_cast<size_t>(index)].id;
+        SaveSettings();
+        ApplyPreviewWeapon();
+        if (sessionMode == SessionMode::LanClient) {
+            if (applyToMatchActor && lan.ClientConnected()) {
+                lan.ClientSendProfile(MakeLanProfile(settings));
+            }
+            return;
+        }
+        if (!applyToMatchActor || phase == ReleasePhase::Menu || phase == ReleasePhase::LanRoom) {
+            return;
+        }
+        int targetActor = 0;
+        if (sessionMode == SessionMode::LanHost) {
+            targetActor = lanRoster.entries[0].actorIndex;
+            if (targetActor < 0 || targetActor >= MAX_ACTORS) {
+                targetActor = 0;
+            }
+        }
+        if (world.actors[targetActor].active != 0) {
+            ApplyWeaponDef(world, world.actors[targetActor],
+                           weapons.weapons[static_cast<size_t>(index)], true);
+        }
+        if (sessionMode == SessionMode::LanHost && lanRoster.entries[0].connected != 0) {
+            std::snprintf(lanRoster.entries[0].weaponId, sizeof(lanRoster.entries[0].weaponId),
+                          "%s", settings.weaponId.c_str());
+            lan.HostSendRoster(lanRoster);
+        }
+    };
+
+    auto SetLanHostPaused = [&](bool value) {
+        if (lanHostPaused == value) {
+            return;
+        }
+        lanHostPaused = value;
+        if (value) {
+            clientPauseDismissed = false;
+            clientLocalPanelOpen = false;
+            release_ui::CloseWeaponPopup(pauseCustomize);
+        } else {
+            clientPauseDismissed = false;
+            clientLocalPanelOpen = false;
+            release_ui::CloseWeaponPopup(pauseCustomize);
+            ResetInputState();
         }
     };
 
@@ -852,6 +1270,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     };
 
     auto StartSession = [&](int botCount) {
+        sessionMode = SessionMode::Bot;
         stats = ReleaseSessionStats{};
         currentBotCount = std::clamp(botCount, 1, 3);
         paused = false;
@@ -861,15 +1280,168 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         acc = 0.0;
     };
 
+    auto CountConnectedLan = [&]() {
+        int count = 0;
+        for (int i = 0; i < lan::kMaxPlayers; ++i) {
+            if (lanRoster.entries[i].connected != 0) {
+                ++count;
+            }
+        }
+        return count;
+    };
+
+    auto HostSlotForActor = [&](int actorIndex) {
+        for (int slot = 0; slot < lan::kMaxPlayers; ++slot) {
+            if (lanRoster.entries[slot].connected != 0 &&
+                lanRoster.entries[slot].actorIndex == actorIndex) {
+                return slot;
+            }
+        }
+        return -1;
+    };
+
+    auto HostActorForSlot = [&](int slot) {
+        if (slot < 0 || slot >= lan::kMaxPlayers) {
+            return -1;
+        }
+        const int actor = lanRoster.entries[slot].actorIndex;
+        return (actor >= 0 && actor < MAX_ACTORS) ? actor : -1;
+    };
+
+    auto BuildHostMeta = [&]() {
+        lan::MatchMeta m{};
+        m.roundSerial = hostRoundSerial;
+        m.phase = phase == ReleasePhase::Countdown
+                      ? 1u
+                      : (phase == ReleasePhase::Playing
+                             ? 2u
+                             : (phase == ReleasePhase::RoundOver ? 3u : 0u));
+        m.paused = paused ? 1u : 0u;
+        m.winner = static_cast<int8_t>(roundWinner);
+        m.countdown = countdownTicks;
+        m.roundOver = roundOverTicks;
+        for (int slot = 0; slot < lan::kMaxPlayers; ++slot) {
+            m.kills[slot] = lanKills[slot];
+            m.wins[slot] = lanWins[slot];
+            m.actorIndex[slot] = lanRoster.entries[slot].connected != 0
+                                     ? lanRoster.entries[slot].actorIndex
+                                     : static_cast<uint8_t>(0xFF);
+        }
+        return m;
+    };
+
+    auto StartLanRound = [&]() {
+        const int playerCount = CountConnectedLan();
+        if (playerCount < 2) {
+            return;
+        }
+        int nextActor = 0;
+        for (int slot = 0; slot < lan::kMaxPlayers; ++slot) {
+            lanRoster.entries[slot].actorIndex =
+                lanRoster.entries[slot].connected != 0
+                    ? static_cast<uint8_t>(nextActor++)
+                    : static_cast<uint8_t>(0xFF);
+        }
+        currentMapPath = mapPool.TakeNext();
+        MatchSetup setup{};
+        setup.mode = MATCH_MULTIPLAYER;
+        setup.playerCount = static_cast<uint8_t>(playerCount);
+        setup.botCount = 0;
+        setup.freeForAll = 0;
+        setup.shuffleSeed = NextShuffleSeed();
+        WorldInit(world, 1337u, tune,
+                  currentMapPath.empty() ? nullptr : currentMapPath.c_str(), &setup);
+
+        for (int slot = 0; slot < lan::kMaxPlayers; ++slot) {
+            const lan::RosterEntry& entry = lanRoster.entries[slot];
+            if (entry.connected == 0 || entry.actorIndex >= MAX_ACTORS) {
+                continue;
+            }
+            const int wi = FindWeaponIndexById(weapons, entry.weaponId);
+            if (wi >= 0 && world.actors[entry.actorIndex].active != 0) {
+                ApplyWeaponDef(world, world.actors[entry.actorIndex],
+                               weapons.weapons[static_cast<size_t>(wi)], true);
+            }
+        }
+
+        ++hostRoundSerial;
+        if (hostRoundSerial == 0u) {
+            hostRoundSerial = 1u;
+        }
+        aliveCount = 0;
+        roundWinner = -1;
+        for (int i = 0; i < MAX_ACTORS; ++i) {
+            const Actor& actor = world.actors[i];
+            prevDead[i] = (actor.dead != 0);
+            if (actor.active != 0 && actor.dead == 0) {
+                ++aliveCount;
+            }
+        }
+        countdownTicks = kCountdownTicks;
+        roundOverTicks = 0;
+        phase = ReleasePhase::Countdown;
+        processedHitSerial = world.hitSerial;
+        ClearHitEffects();
+        ResetInputState();
+        lan.HostClearInputs();
+    };
+
+    auto StartLanMatch = [&]() {
+        if (sessionMode != SessionMode::LanHost || phase != ReleasePhase::LanRoom) {
+            return;
+        }
+        const int count = CountConnectedLan();
+        if (count < 2) {
+            return;
+        }
+        for (int i = 0; i < lan::kMaxPlayers; ++i) {
+            lanKills[i] = 0;
+            lanWins[i] = 0;
+        }
+        hostRoundSerial = 0;
+        mapPool.ResetQueue();
+        paused = false;
+        pauseCustomize = release_ui::CustomizeUiState{};
+        StartLanRound();
+        lan.HostSendRoster(lanRoster);
+        lan.HostSendStartMatch(hostRoundSerial, static_cast<uint8_t>(count));
+        lan.HostSendSnapshot(world, BuildHostMeta());
+        acc = 0.0;
+        ResetInputState();
+    };
+
     auto ReturnToMenu = [&]() {
+        if (sessionMode == SessionMode::LanHost) {
+            lan.HostSendEndSession(0);
+        } else if (sessionMode == SessionMode::LanClient) {
+            lan.ClientLeave();
+        }
+        lan.Stop();
+        sessionMode = SessionMode::None;
+        lanConnecting = false;
+        menuModal = MenuModal::None;
+        dialogStatus.clear();
         botHost.DestroyAll();
         paused = false;
+        lanHostPaused = false;
+        clientLocalPanelOpen = false;
+        clientPauseDismissed = false;
         phase = ReleasePhase::Menu;
         roundWinner = -1;
         countdownTicks = 0;
         roundOverTicks = 0;
         acc = 0.0;
         nameEdit = false;
+        clientHasSnapshot = false;
+        clientRoundSerial = 0;
+        clientMeta = lan::MatchMeta{};
+        hostRoundSerial = 0;
+        lanRoster = lan::Roster{};
+        for (int i = 0; i < lan::kMaxPlayers; ++i) {
+            lanKills[i] = 0;
+            lanWins[i] = 0;
+        }
+        hostIps.clear();
         release_ui::CloseWeaponPopup(menuCustomize);
         release_ui::CloseWeaponPopup(pauseCustomize);
         ClearHitEffects();
@@ -877,41 +1449,71 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         toastTimer = 0.0f;
     };
 
-    auto ApplyPreviewWeapon = [&]() {
-        if (weapons.weapons.empty()) {
-            return;
+    auto LeaveLanToMenu = [&](const char* message) {
+        ReturnToMenu();
+        if (message != nullptr && message[0] != '\0') {
+            toastText = message;
+            toastTimer = 2.8f;
         }
-        const int count = static_cast<int>(weapons.weapons.size());
-        selectedWeapon = std::clamp(selectedWeapon, 0, count - 1);
-        ApplyWeaponDef(previewWorld, previewWorld.actors[0],
-                       weapons.weapons[static_cast<size_t>(selectedWeapon)], true);
     };
 
-    auto SelectColor = [&](int index) {
-        index = std::clamp(index, 0, kColorCount - 1);
-        if (settings.colorIndex == index) {
-            return;
+    auto CloseMenuModal = [&]() {
+        if (lanConnecting) {
+            lan.Stop();
+            lanConnecting = false;
         }
-        settings.colorIndex = index;
-        SaveSettings();
+        menuModal = MenuModal::None;
+        dialogStatus.clear();
+        dialogFocus = 0;
     };
 
-    // 菜单和暂停面板共用：更换武器时立即保存设置，并同步预览；
-    // 对局中（暂停时）同时把新武器应用到玩家角色。
-    auto SelectWeapon = [&](int index, bool applyToMatchActor) {
-        if (weapons.weapons.empty()) {
+    auto ConfirmLanDialog = [&]() {
+        uint16_t port = 0;
+        if (!ParsePortString(dialogPort, port)) {
+            dialogStatus = "Enter a port number from 1 to 65535.";
             return;
         }
-        const int count = static_cast<int>(weapons.weapons.size());
-        index = std::clamp(index, 0, count - 1);
-        selectedWeapon = index;
-        settings.weaponId = weapons.weapons[static_cast<size_t>(index)].id;
-        SaveSettings();
-        ApplyPreviewWeapon();
-        if (applyToMatchActor && phase != ReleasePhase::Menu &&
-            world.actors[0].active != 0) {
-            ApplyWeaponDef(world, world.actors[0], weapons.weapons[static_cast<size_t>(index)],
-                           true);
+        if (menuModal == MenuModal::CreateLan) {
+            if (!lan.StartHost(port)) {
+                dialogStatus = "Failed to open UDP port (already in use?).";
+                return;
+            }
+            sessionMode = SessionMode::LanHost;
+            phase = ReleasePhase::LanRoom;
+            lanPort = port;
+            hostIps = lan::LanNet::LocalIPv4Strings();
+            lanRoster = lan::Roster{};
+            FillRosterEntry(lanRoster.entries[0], MakeLanProfile(settings),
+                            static_cast<uint8_t>(0xFF));
+            localLobbySlot = 0;
+            paused = false;
+            lanHostPaused = false;
+            clientLocalPanelOpen = false;
+            clientPauseDismissed = false;
+            menuModal = MenuModal::None;
+            dialogStatus.clear();
+            nameEdit = false;
+            release_ui::CloseWeaponPopup(menuCustomize);
+            release_ui::CloseWeaponPopup(pauseCustomize);
+            ResetInputState();
+            return;
+        }
+        if (menuModal == MenuModal::JoinLan) {
+            if (lanConnecting) {
+                return;
+            }
+            lan.Stop();
+            const bool ok = lan.StartClient(
+                port, dialogHost.empty() ? nullptr : dialogHost.c_str(), MakeLanProfile(settings));
+            if (!ok) {
+                dialogStatus = dialogHost.empty()
+                                   ? "Failed to start network socket."
+                                   : "Invalid host IP address (use IPv4 like 192.168.1.20).";
+                return;
+            }
+            lanPort = port;
+            lanConnecting = true;
+            dialogStatus.clear();
         }
     };
 
@@ -933,6 +1535,261 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         SimStep(world, cmds);
     };
 
+    auto StepLanHostTick = [&]() {
+        InputCmd cmds[MAX_ACTORS] = {};
+        const int hostActor = HostActorForSlot(0);
+        if (hostActor >= 0) {
+            cmds[hostActor] = ConsumeInput();
+        }
+        for (int slot = 1; slot < lan::kMaxPlayers; ++slot) {
+            if (lanRoster.entries[slot].connected == 0) {
+                continue;
+            }
+            const int actorIndex = HostActorForSlot(slot);
+            if (actorIndex < 0 || world.actors[actorIndex].active == 0) {
+                continue;
+            }
+            InputCmd cmd{};
+            cmd.buttons = lan.HostInput(static_cast<uint8_t>(slot));
+            cmds[actorIndex] = cmd;
+        }
+        world.tune = tune;
+        SimStep(world, cmds);
+    };
+
+    auto ProcessLanDeaths = [&]() {
+        for (int i = 0; i < MAX_ACTORS; ++i) {
+            const Actor& actor = world.actors[i];
+            if (actor.active == 0 || prevDead[i] || actor.dead == 0) {
+                continue;
+            }
+            prevDead[i] = true;
+            if (aliveCount > 0) {
+                --aliveCount;
+            }
+            const int killer = static_cast<int>(actor.lastAttacker);
+            if (killer >= 0 && killer < MAX_ACTORS && killer != i &&
+                world.actors[killer].active != 0) {
+                const int killerSlot = HostSlotForActor(killer);
+                if (killerSlot >= 0 && killerSlot < lan::kMaxPlayers) {
+                    ++lanKills[killerSlot];
+                }
+            }
+        }
+    };
+
+    auto ProcessWorldHitEvents = [&]() {
+        if (world.hitSerial <= processedHitSerial) {
+            return;
+        }
+        uint32_t startSerial = processedHitSerial + 1u;
+        if (world.hitSerial - processedHitSerial > static_cast<uint32_t>(MAX_HIT_EVENTS)) {
+            startSerial = world.hitSerial - static_cast<uint32_t>(MAX_HIT_EVENTS) + 1u;
+        }
+        for (uint32_t serial = startSerial; serial <= world.hitSerial; ++serial) {
+            const HitEvent& event =
+                world.hitEvents[(serial - 1u) % static_cast<uint32_t>(MAX_HIT_EVENTS)];
+            if (event.valid != 0 && event.serial == serial) {
+                SpawnHitEffect(event);
+            }
+        }
+        processedHitSerial = world.hitSerial;
+    };
+
+    auto DrainHostEvents = [&]() {
+        lan::HostEvent he;
+        while (lan.NextHostEvent(he)) {
+            if (sessionMode != SessionMode::LanHost) {
+                continue;
+            }
+            if (he.type == lan::HostEventType::JoinRequest) {
+                if (phase != ReleasePhase::LanRoom) {
+                    lan.HostReject(he.addr, lan::REJECT_IN_MATCH);
+                    continue;
+                }
+                int freeSlot = -1;
+                for (int slot = 1; slot < lan::kMaxPlayers; ++slot) {
+                    if (lanRoster.entries[slot].connected == 0) {
+                        freeSlot = slot;
+                        break;
+                    }
+                }
+                if (freeSlot < 0) {
+                    lan.HostReject(he.addr, lan::REJECT_FULL);
+                    continue;
+                }
+                std::string name = SanitizeName(std::string(he.profile.name));
+                std::string weaponId(he.profile.weaponId);
+                if (FindWeaponIndexById(weapons, weaponId.c_str()) < 0) {
+                    weaponId = weapons.weapons.empty() ? std::string("katana")
+                                                       : weapons.weapons.front().id;
+                }
+                lan::Profile accepted = he.profile;
+                accepted.colorIndex = static_cast<uint8_t>(he.profile.colorIndex % kColorCount);
+                std::snprintf(accepted.name, sizeof(accepted.name), "%s", name.c_str());
+                std::snprintf(accepted.weaponId, sizeof(accepted.weaponId), "%s",
+                              weaponId.c_str());
+                FillRosterEntry(lanRoster.entries[freeSlot], accepted,
+                                static_cast<uint8_t>(0xFF));
+                lan.HostAccept(he.addr, static_cast<uint8_t>(freeSlot), accepted);
+                lan.HostSendRoster(lanRoster);
+            } else if (he.type == lan::HostEventType::ClientLeft) {
+                if (he.slot == 0 || he.slot >= lan::kMaxPlayers ||
+                    lanRoster.entries[he.slot].connected == 0) {
+                    continue;
+                }
+                const int oldActor = lanRoster.entries[he.slot].actorIndex;
+                lanRoster.entries[he.slot] = lan::RosterEntry{};
+                const int remaining = CountConnectedLan();
+                if (phase == ReleasePhase::LanRoom) {
+                    lan.HostSendRoster(lanRoster);
+                } else if (remaining < 2) {
+                    phase = ReleasePhase::LanRoom;
+                    paused = false;
+                    roundWinner = -1;
+                    countdownTicks = 0;
+                    roundOverTicks = 0;
+                    aliveCount = 0;
+                    acc = 0.0;
+                    release_ui::CloseWeaponPopup(pauseCustomize);
+                    ClearHitEffects();
+                    ResetInputState();
+                    lan.HostSendRoster(lanRoster);
+                    toastText = "Not enough players; returned to LAN room.";
+                    toastTimer = 2.8f;
+                } else if (phase == ReleasePhase::Countdown) {
+                    StartLanRound();
+                    lan.HostSendRoster(lanRoster);
+                    lan.HostSendSnapshot(world, BuildHostMeta());
+                } else {
+                    if (oldActor >= 0 && oldActor < MAX_ACTORS) {
+                        Actor& actor = world.actors[oldActor];
+                        if (actor.active != 0 && actor.dead == 0) {
+                            actor.hp = 0;
+                            actor.lastAttacker = 0xFF;
+                            InitRagdoll(world, oldActor, Vec2{0.0f, 0.0f});
+                        }
+                    }
+                    lan.HostSendRoster(lanRoster);
+                }
+            } else if (he.type == lan::HostEventType::ProfileUpdate) {
+                if (he.slot == 0 || he.slot >= lan::kMaxPlayers ||
+                    lanRoster.entries[he.slot].connected == 0) {
+                    continue;
+                }
+                lan::RosterEntry& e = lanRoster.entries[he.slot];
+                e.colorIndex = static_cast<uint8_t>(he.profile.colorIndex % kColorCount);
+                const int wi = FindWeaponIndexById(weapons, he.profile.weaponId);
+                if (wi >= 0) {
+                    std::snprintf(e.weaponId, sizeof(e.weaponId), "%s", he.profile.weaponId);
+                    if (phase != ReleasePhase::LanRoom && phase != ReleasePhase::Menu) {
+                        const int actorIndex = e.actorIndex;
+                        if (actorIndex >= 0 && actorIndex < MAX_ACTORS) {
+                            Actor& actor = world.actors[actorIndex];
+                            if (actor.active != 0 && actor.dead == 0) {
+                                ApplyWeaponDef(world, actor,
+                                               weapons.weapons[static_cast<size_t>(wi)], true);
+                            }
+                        }
+                    }
+                }
+                lan.HostSendRoster(lanRoster);
+            }
+        }
+    };
+
+    auto DrainClientEvents = [&](double now) {
+        lan::ClientEvent ce;
+        while (lan.NextClientEvent(ce)) {
+            switch (ce.type) {
+            case lan::ClientEventType::Connected:
+                if (lanConnecting && menuModal == MenuModal::JoinLan) {
+                    lanConnecting = false;
+                    sessionMode = SessionMode::LanClient;
+                    phase = ReleasePhase::LanRoom;
+                    localLobbySlot = ce.value;
+                    lanRoster = lan::Roster{};
+                    menuModal = MenuModal::None;
+                    dialogStatus.clear();
+                    paused = false;
+                    lanHostPaused = false;
+                    clientLocalPanelOpen = false;
+                    clientPauseDismissed = false;
+                    clientHasSnapshot = false;
+                    clientRoundSerial = 0;
+                    hostIps.clear();
+                    release_ui::CloseWeaponPopup(menuCustomize);
+                    release_ui::CloseWeaponPopup(pauseCustomize);
+                    ResetInputState();
+                }
+                break;
+            case lan::ClientEventType::Rejected:
+                if (lanConnecting) {
+                    lanConnecting = false;
+                    lan.Stop();
+                    if (ce.reason == lan::REJECT_FULL) {
+                        dialogStatus = "That room is full (4/4 players).";
+                    } else if (ce.reason == lan::REJECT_IN_MATCH) {
+                        dialogStatus = "That room is already in a match.";
+                    } else if (ce.reason == lan::REJECT_VERSION) {
+                        dialogStatus = "Game version mismatch.";
+                    } else if (ce.reason == lan::REJECT_BAD_ADDRESS) {
+                        dialogStatus = "Invalid host address.";
+                    } else {
+                        dialogStatus = "No host found on that port.";
+                    }
+                }
+                break;
+            case lan::ClientEventType::RosterUpdated:
+                if (sessionMode == SessionMode::LanClient || lanConnecting) {
+                    lanRoster = ce.roster;
+                }
+                break;
+            case lan::ClientEventType::MatchStarted:
+                if (sessionMode == SessionMode::LanClient) {
+                    phase = ReleasePhase::Countdown;
+                    countdownTicks = kCountdownTicks;
+                    roundOverTicks = 0;
+                    roundWinner = -1;
+                    clientMeta = lan::MatchMeta{};
+                    clientHasSnapshot = false;
+                    clientRoundSerial = 0;
+                    clientSnapshotTime = now;
+                    world = World{};
+                    processedHitSerial = 0;
+                    ClearHitEffects();
+                    ResetInputState();
+                    release_ui::CloseWeaponPopup(pauseCustomize);
+                    clientLocalPanelOpen = false;
+                    clientPauseDismissed = false;
+                    lanHostPaused = false;
+                    paused = false;
+                    acc = 0.0;
+                }
+                break;
+            case lan::ClientEventType::PauseChanged:
+                if (sessionMode == SessionMode::LanClient) {
+                    SetLanHostPaused(ce.value != 0);
+                }
+                break;
+            case lan::ClientEventType::EndSession:
+                if (sessionMode == SessionMode::LanClient) {
+                    LeaveLanToMenu("Host closed the LAN room.");
+                }
+                break;
+            case lan::ClientEventType::Disconnected:
+                if (sessionMode == SessionMode::LanClient) {
+                    LeaveLanToMenu("Connection to host lost.");
+                } else if (lanConnecting) {
+                    lanConnecting = false;
+                    lan.Stop();
+                    dialogStatus = "Connection timed out.";
+                }
+                break;
+            }
+        }
+    };
+
     SetTargetFPS(240);
     SetExitKey(KEY_NULL); // Release 用 ESC 打开暂停弹窗，避免 raylib 默认退出窗口
 
@@ -947,6 +1804,42 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             frameDt = 0.25;
         }
         PollInput();
+        lan.Poll();
+        if (sessionMode == SessionMode::LanHost) {
+            DrainHostEvents();
+        } else if (sessionMode == SessionMode::LanClient || lanConnecting) {
+            DrainClientEvents(now);
+        }
+
+        if (sessionMode == SessionMode::LanClient && phase != ReleasePhase::Menu &&
+            phase != ReleasePhase::LanRoom) {
+            lan::MatchMeta meta{};
+            if (lan.ClientTakeWorld(world, meta)) {
+                const bool newRound = (!clientHasSnapshot || meta.roundSerial != clientRoundSerial);
+                clientRoundSerial = meta.roundSerial;
+                clientMeta = meta;
+                clientHasSnapshot = true;
+                clientSnapshotTime = now;
+                if (newRound) {
+                    processedHitSerial = world.hitSerial;
+                    ClearHitEffects();
+                }
+                if (meta.phase == 1u) {
+                    phase = ReleasePhase::Countdown;
+                } else if (meta.phase == 2u) {
+                    phase = ReleasePhase::Playing;
+                } else if (meta.phase == 3u) {
+                    phase = ReleasePhase::RoundOver;
+                }
+                countdownTicks = meta.countdown;
+                roundOverTicks = meta.roundOver;
+                roundWinner = meta.winner;
+                if (meta.paused != (lanHostPaused ? 1u : 0u)) {
+                    SetLanHostPaused(meta.paused != 0);
+                }
+                ProcessWorldHitEvents();
+            }
+        }
 
         const int screenW = GetScreenWidth();
         const int screenH = GetScreenHeight();
@@ -968,95 +1861,151 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         const ReleaseMenuLayout menuLayout = ComputeMenuLayout(lw, lh, weaponCount);
 
         if (phase == ReleasePhase::Menu) {
-            if (IsKeyPressed(KEY_ESCAPE)) {
-                if (menuCustomize.weaponPopupOpen) {
-                    release_ui::CloseWeaponPopup(menuCustomize);
-                } else if (nameEdit) {
-                    nameEdit = false;
-                    settings.name = SanitizeName(settings.name);
-                    SaveSettings();
-                }
-            }
-
-            if (nameEdit) {
-                bool changed = false;
-                int cp = 0;
-                while ((cp = GetCharPressed()) > 0) {
-                    const size_t before = settings.name.size();
-                    AppendCodepoint(settings.name, cp);
-                    if (settings.name.size() != before) {
-                        changed = true;
-                    }
-                }
-                if (IsKeyPressed(KEY_BACKSPACE)) {
-                    if (!settings.name.empty()) {
-                        PopUtf8Codepoint(settings.name);
-                        changed = true;
-                    }
-                }
-                if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) {
-                    nameEdit = false;
-                    settings.name = SanitizeName(settings.name);
-                    changed = true;
-                }
-                if (changed) {
-                    SaveSettings();
-                }
-            }
-
-            if (menuCustomize.weaponPopupOpen) {
-                const release_ui::WeaponPopupUpdate ev = release_ui::UpdateWeaponPopup(
-                    menuCustomize, menuLayout.weaponPopup, weaponCount, mouse, wheelMove,
-                    leftClick, leftDown);
-                if (leftClick) {
-                    if (ev.clickedWeapon >= 0) {
-                        if (ev.clickedWeapon != selectedWeapon) {
-                            SelectWeapon(ev.clickedWeapon, false);
-                        }
-                        release_ui::CloseWeaponPopup(menuCustomize);
-                    } else if (!ev.keepOpen) {
-                        release_ui::CloseWeaponPopup(menuCustomize);
-                    }
-                }
-            } else if (leftClick) {
-                if (PointInRect(mouse, menuLayout.nameBox)) {
-                    nameEdit = true;
+            const bool dialogOpen = menuModal != MenuModal::None;
+            if (dialogOpen) {
+                if (IsKeyPressed(KEY_ESCAPE)) {
+                    CloseMenuModal();
+                    ResetInputState();
                 } else {
-                    nameEdit = false;
-                    const std::string normalized = SanitizeName(settings.name);
-                    if (normalized != settings.name) {
-                        settings.name = normalized;
+                    int cp = 0;
+                    while ((cp = GetCharPressed()) > 0) {
+                        if (dialogFocus == 0) {
+                            AppendDialogChar(dialogPort, cp, false, 5);
+                        } else if (menuModal == MenuModal::JoinLan) {
+                            AppendDialogChar(dialogHost, cp, true, 15);
+                        }
+                    }
+                    if (IsKeyPressed(KEY_BACKSPACE) && !lanConnecting) {
+                        std::string& target = (dialogFocus == 1 && menuModal == MenuModal::JoinLan)
+                                                  ? dialogHost
+                                                  : dialogPort;
+                        if (!target.empty()) {
+                            target.pop_back();
+                        }
+                    }
+                    if (menuModal == MenuModal::JoinLan && IsKeyPressed(KEY_TAB) &&
+                        !lanConnecting) {
+                        dialogFocus = dialogFocus == 0 ? 1 : 0;
+                    }
+                    if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) {
+                        ConfirmLanDialog();
+                    }
+                    if (leftClick) {
+                        const LanDialogLayout D =
+                            ComputeLanDialogLayout(menuModal == MenuModal::JoinLan, lw, lh);
+                        if (!lanConnecting && PointInRect(mouse, D.portBox)) {
+                            dialogFocus = 0;
+                        } else if (menuModal == MenuModal::JoinLan && !lanConnecting &&
+                                   PointInRect(mouse, D.ipBox)) {
+                            dialogFocus = 1;
+                        } else if (PointInRect(mouse, D.confirmBtn)) {
+                            if (!lanConnecting) {
+                                ConfirmLanDialog();
+                            }
+                        } else if (PointInRect(mouse, D.cancelBtn)) {
+                            CloseMenuModal();
+                        }
+                    }
+                }
+            } else {
+                if (IsKeyPressed(KEY_ESCAPE)) {
+                    if (menuCustomize.weaponPopupOpen) {
+                        release_ui::CloseWeaponPopup(menuCustomize);
+                    } else if (nameEdit) {
+                        nameEdit = false;
+                        settings.name = SanitizeName(settings.name);
                         SaveSettings();
                     }
+                }
 
-                    bool handled = false;
-                    const int colorHit = release_ui::HitColorSwatch(menuLayout.colors, mouse);
-                    if (colorHit >= 0) {
-                        SelectColor(colorHit);
-                        handled = true;
+                if (nameEdit) {
+                    bool changed = false;
+                    int cp = 0;
+                    while ((cp = GetCharPressed()) > 0) {
+                        const size_t before = settings.name.size();
+                        AppendCodepoint(settings.name, cp);
+                        if (settings.name.size() != before) {
+                            changed = true;
+                        }
                     }
-                    if (!handled && PointInRect(mouse, menuLayout.weaponButton)) {
-                        release_ui::OpenWeaponPopup(menuCustomize, menuLayout.weaponPopup,
-                                                    weaponCount, selectedWeapon);
-                        handled = true;
+                    if (IsKeyPressed(KEY_BACKSPACE)) {
+                        if (!settings.name.empty()) {
+                            PopUtf8Codepoint(settings.name);
+                            changed = true;
+                        }
                     }
-                    if (!handled && PointInRect(mouse, menuLayout.createLan)) {
-                        toastText = "LAN multiplayer is reserved for a future update.";
-                        toastTimer = 2.8f;
-                        handled = true;
+                    if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)) {
+                        nameEdit = false;
+                        settings.name = SanitizeName(settings.name);
+                        changed = true;
                     }
-                    if (!handled && PointInRect(mouse, menuLayout.joinLan)) {
-                        toastText = "LAN multiplayer is reserved for a future update.";
-                        toastTimer = 2.8f;
-                        handled = true;
+                    if (changed) {
+                        SaveSettings();
                     }
-                    if (!handled) {
-                        for (int i = 0; i < 3; ++i) {
-                            if (PointInRect(mouse, menuLayout.botButtons[i])) {
-                                StartSession(i + 1);
-                                nameEdit = false;
-                                release_ui::CloseWeaponPopup(menuCustomize);
-                                break;
+                }
+
+                if (menuCustomize.weaponPopupOpen) {
+                    const release_ui::WeaponPopupUpdate ev = release_ui::UpdateWeaponPopup(
+                        menuCustomize, menuLayout.weaponPopup, weaponCount, mouse, wheelMove,
+                        leftClick, leftDown);
+                    if (leftClick) {
+                        if (ev.clickedWeapon >= 0) {
+                            if (ev.clickedWeapon != selectedWeapon) {
+                                SelectWeapon(ev.clickedWeapon, false);
+                            }
+                            release_ui::CloseWeaponPopup(menuCustomize);
+                        } else if (!ev.keepOpen) {
+                            release_ui::CloseWeaponPopup(menuCustomize);
+                        }
+                    }
+                } else if (leftClick) {
+                    if (PointInRect(mouse, menuLayout.nameBox)) {
+                        nameEdit = true;
+                    } else {
+                        nameEdit = false;
+                        const std::string normalized = SanitizeName(settings.name);
+                        if (normalized != settings.name) {
+                            settings.name = normalized;
+                            SaveSettings();
+                        }
+
+                        bool handled = false;
+                        const int colorHit = release_ui::HitColorSwatch(menuLayout.colors, mouse);
+                        if (colorHit >= 0) {
+                            ApplyColorChoice(colorHit);
+                            handled = true;
+                        }
+                        if (!handled && PointInRect(mouse, menuLayout.weaponButton)) {
+                            release_ui::OpenWeaponPopup(menuCustomize, menuLayout.weaponPopup,
+                                                        weaponCount, selectedWeapon);
+                            handled = true;
+                        }
+                        if (!handled && PointInRect(mouse, menuLayout.createLan)) {
+                            dialogPort = "27015";
+                            dialogHost.clear();
+                            dialogFocus = 0;
+                            dialogStatus.clear();
+                            menuModal = MenuModal::CreateLan;
+                            release_ui::CloseWeaponPopup(menuCustomize);
+                            handled = true;
+                        }
+                        if (!handled && PointInRect(mouse, menuLayout.joinLan)) {
+                            dialogPort = "27015";
+                            dialogHost.clear();
+                            dialogFocus = 0;
+                            dialogStatus.clear();
+                            menuModal = MenuModal::JoinLan;
+                            release_ui::CloseWeaponPopup(menuCustomize);
+                            handled = true;
+                        }
+                        if (!handled) {
+                            for (int i = 0; i < 3; ++i) {
+                                if (PointInRect(mouse, menuLayout.botButtons[i])) {
+                                    StartSession(i + 1);
+                                    nameEdit = false;
+                                    release_ui::CloseWeaponPopup(menuCustomize);
+                                    break;
+                                }
                             }
                         }
                     }
@@ -1077,20 +2026,117 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                     acc = 0.0;
                 }
             }
+        } else if (phase == ReleasePhase::LanRoom) {
+            if (IsKeyPressed(KEY_ESCAPE)) {
+                LeaveLanToMenu(sessionMode == SessionMode::LanHost ? "LAN room closed."
+                                                                   : "Left LAN room.");
+            } else if (sessionMode == SessionMode::LanHost) {
+                const LanRoomLayout L = ComputeLanRoomLayout(lw, lh, true);
+                if (leftClick) {
+                    if (PointInRect(mouse, L.leaveBtn)) {
+                        LeaveLanToMenu("LAN room closed.");
+                    } else if (PointInRect(mouse, L.startBtn) && CountConnectedLan() >= 2) {
+                        StartLanMatch();
+                    }
+                }
+            } else if (sessionMode == SessionMode::LanClient) {
+                const LanRoomLayout L = ComputeLanRoomLayout(lw, lh, false);
+                if (leftClick && PointInRect(mouse, L.leaveBtn)) {
+                    LeaveLanToMenu("Left LAN room.");
+                }
+            }
+        } else if (sessionMode == SessionMode::LanClient) {
+            auto PanelVisible = [&]() {
+                return (lanHostPaused && !clientPauseDismissed) || clientLocalPanelOpen;
+            };
+            if (IsKeyPressed(KEY_ESCAPE)) {
+                if (!PanelVisible()) {
+                    clientLocalPanelOpen = true;
+                    clientPauseDismissed = false;
+                    release_ui::CloseWeaponPopup(pauseCustomize);
+                } else if (pauseCustomize.weaponPopupOpen) {
+                    release_ui::CloseWeaponPopup(pauseCustomize);
+                } else {
+                    clientLocalPanelOpen = false;
+                    clientPauseDismissed = true;
+                    release_ui::CloseWeaponPopup(pauseCustomize);
+                }
+                ResetInputState();
+            }
+
+            if (PanelVisible()) {
+                const ReleasePauseLayout pl = ComputePauseLayout(lw, lh, weaponCount);
+                if (pauseCustomize.weaponPopupOpen) {
+                    const release_ui::WeaponPopupUpdate ev = release_ui::UpdateWeaponPopup(
+                        pauseCustomize, pl.weaponPopup, weaponCount, mouse, wheelMove, leftClick,
+                        leftDown);
+                    if (leftClick) {
+                        if (ev.clickedWeapon >= 0) {
+                            if (ev.clickedWeapon != selectedWeapon) {
+                                SelectWeapon(ev.clickedWeapon, true);
+                            }
+                            release_ui::CloseWeaponPopup(pauseCustomize);
+                        } else if (!ev.keepOpen) {
+                            release_ui::CloseWeaponPopup(pauseCustomize);
+                        }
+                    }
+                } else if (leftClick) {
+                    const int colorHit = release_ui::HitColorSwatch(pl.swatches, mouse);
+                    if (colorHit >= 0) {
+                        ApplyColorChoice(colorHit);
+                    } else if (PointInRect(mouse, pl.weaponButton)) {
+                        release_ui::OpenWeaponPopup(pauseCustomize, pl.weaponPopup, weaponCount,
+                                                    selectedWeapon);
+                    } else if (PointInRect(mouse, pl.continueBtn)) {
+                        clientLocalPanelOpen = false;
+                        clientPauseDismissed = true;
+                        release_ui::CloseWeaponPopup(pauseCustomize);
+                        ResetInputState();
+                    } else if (PointInRect(mouse, pl.exitBtn)) {
+                        LeaveLanToMenu("Left LAN match.");
+                    }
+                }
+            }
+
+            acc += frameDt;
+            int steps = 0;
+            while (acc >= kTickDt && steps < 64) {
+                acc -= kTickDt;
+                ++steps;
+                const InputCmd cmd = ConsumeInput();
+                const bool panel = PanelVisible();
+                lan.ClientSendInput((panel || lanHostPaused) ? static_cast<uint8_t>(0)
+                                                             : cmd.buttons);
+            }
+            if (acc < 0.0) {
+                acc = 0.0;
+            }
+            if (!lanHostPaused) {
+                UpdateHitEffects(static_cast<float>(frameDt));
+            }
         } else {
-            const bool canPauseLocally = !sessionOnline || sessionLocalIsHost;
-            if (IsKeyPressed(KEY_ESCAPE) && canPauseLocally) {
+            // Bot match or LAN host match.
+            if (IsKeyPressed(KEY_ESCAPE)) {
                 if (paused) {
                     if (pauseCustomize.weaponPopupOpen) {
                         release_ui::CloseWeaponPopup(pauseCustomize);
                     } else {
                         paused = false;
+                        if (sessionMode == SessionMode::LanHost) {
+                            lan.HostSendPause(false);
+                            lan.HostClearInputs();
+                        }
+                        ResetInputState();
                     }
                 } else {
                     paused = true;
+                    if (sessionMode == SessionMode::LanHost) {
+                        lan.HostSendPause(true);
+                        lan.HostClearInputs();
+                    }
                     release_ui::CloseWeaponPopup(pauseCustomize);
+                    ResetInputState();
                 }
-                ResetInputState();
             }
 
             if (paused) {
@@ -1112,15 +2158,24 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 } else if (leftClick) {
                     const int colorHit = release_ui::HitColorSwatch(pl.swatches, mouse);
                     if (colorHit >= 0) {
-                        SelectColor(colorHit);
+                        ApplyColorChoice(colorHit);
                     } else if (PointInRect(mouse, pl.weaponButton)) {
                         release_ui::OpenWeaponPopup(pauseCustomize, pl.weaponPopup, weaponCount,
                                                     selectedWeapon);
                     } else if (PointInRect(mouse, pl.continueBtn)) {
                         paused = false;
+                        if (sessionMode == SessionMode::LanHost) {
+                            lan.HostSendPause(false);
+                            lan.HostClearInputs();
+                        }
+                        release_ui::CloseWeaponPopup(pauseCustomize);
                         ResetInputState();
                     } else if (PointInRect(mouse, pl.exitBtn)) {
-                        ReturnToMenu();
+                        if (sessionMode == SessionMode::LanHost) {
+                            LeaveLanToMenu("LAN match ended.");
+                        } else {
+                            ReturnToMenu();
+                        }
                     }
                 }
             }
@@ -1131,65 +2186,106 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 while (acc >= kTickDt && steps < 64) {
                     acc -= kTickDt;
                     ++steps;
-                    if (phase == ReleasePhase::Countdown) {
-                        if (--countdownTicks <= 0) {
-                            countdownTicks = 0;
-                            phase = ReleasePhase::Playing;
-                            ResetInputState();
-                        }
-                    } else if (phase == ReleasePhase::Playing) {
-                        StepWorldTick();
-
-                        for (int i = 0; i < MAX_ACTORS; ++i) {
-                            const Actor& actor = world.actors[i];
-                            if (actor.active == 0 || prevDead[i] || actor.dead == 0) {
-                                continue;
+                    if (sessionMode == SessionMode::LanHost) {
+                        if (phase == ReleasePhase::Countdown) {
+                            if (--countdownTicks <= 0) {
+                                countdownTicks = 0;
+                                phase = ReleasePhase::Playing;
+                                ResetInputState();
+                                lan.HostClearInputs();
                             }
-                            prevDead[i] = true;
-                            if (aliveCount > 0) {
-                                --aliveCount;
-                            }
-                            const int killer = static_cast<int>(actor.lastAttacker);
-                            if (killer >= 0 && killer < MAX_ACTORS && killer != i &&
-                                world.actors[killer].active != 0) {
-                                if (killer == 0) {
-                                    ++stats.playerKills;
-                                } else {
-                                    ++stats.botKills;
+                        } else if (phase == ReleasePhase::Playing) {
+                            StepLanHostTick();
+                            ProcessLanDeaths();
+                            if (aliveCount <= 1) {
+                                roundWinner = -1;
+                                for (int i = 0; i < MAX_ACTORS; ++i) {
+                                    const Actor& actor = world.actors[i];
+                                    if (actor.active != 0 && actor.dead == 0) {
+                                        roundWinner = i;
+                                        break;
+                                    }
                                 }
+                                if (roundWinner >= 0) {
+                                    const int winnerSlot = HostSlotForActor(roundWinner);
+                                    if (winnerSlot >= 0) {
+                                        ++lanWins[winnerSlot];
+                                    }
+                                }
+                                roundOverTicks = kRoundOverTicks;
+                                phase = ReleasePhase::RoundOver;
+                            }
+                        } else if (phase == ReleasePhase::RoundOver) {
+                            StepLanHostTick();
+                            if (--roundOverTicks <= 0) {
+                                roundOverTicks = 0;
+                                StartLanRound();
+                                lan.HostSendRoster(lanRoster);
                             }
                         }
+                        lan.HostSendSnapshot(world, BuildHostMeta());
+                    } else {
+                        if (phase == ReleasePhase::Countdown) {
+                            if (--countdownTicks <= 0) {
+                                countdownTicks = 0;
+                                phase = ReleasePhase::Playing;
+                                ResetInputState();
+                            }
+                        } else if (phase == ReleasePhase::Playing) {
+                            StepWorldTick();
 
-                        const bool playerDead = world.actors[0].active != 0 && world.actors[0].dead != 0;
-                        if (phase == ReleasePhase::Playing && aliveCount <= 1) {
-                            roundWinner = -1;
                             for (int i = 0; i < MAX_ACTORS; ++i) {
                                 const Actor& actor = world.actors[i];
-                                if (actor.active != 0 && actor.dead == 0) {
-                                    roundWinner = i;
-                                    break;
+                                if (actor.active == 0 || prevDead[i] || actor.dead == 0) {
+                                    continue;
+                                }
+                                prevDead[i] = true;
+                                if (aliveCount > 0) {
+                                    --aliveCount;
+                                }
+                                const int killer = static_cast<int>(actor.lastAttacker);
+                                if (killer >= 0 && killer < MAX_ACTORS && killer != i &&
+                                    world.actors[killer].active != 0) {
+                                    if (killer == 0) {
+                                        ++stats.playerKills;
+                                    } else {
+                                        ++stats.botKills;
+                                    }
                                 }
                             }
-                            if (roundWinner == 0) {
-                                ++stats.playerWins;
-                            } else if (roundWinner > 0) {
+
+                            const bool playerDead =
+                                world.actors[0].active != 0 && world.actors[0].dead != 0;
+                            if (phase == ReleasePhase::Playing && aliveCount <= 1) {
+                                roundWinner = -1;
+                                for (int i = 0; i < MAX_ACTORS; ++i) {
+                                    const Actor& actor = world.actors[i];
+                                    if (actor.active != 0 && actor.dead == 0) {
+                                        roundWinner = i;
+                                        break;
+                                    }
+                                }
+                                if (roundWinner == 0) {
+                                    ++stats.playerWins;
+                                } else if (roundWinner > 0) {
+                                    ++stats.botWins;
+                                }
+                                roundOverTicks = kRoundOverTicks;
+                                phase = ReleasePhase::RoundOver;
+                            } else if (phase == ReleasePhase::Playing && playerDead) {
+                                // 人机模式：玩家阵亡立即进入本局结算，不再等待剩余机器人互相清场。
+                                roundWinner = -1;
                                 ++stats.botWins;
+                                roundOverTicks = kRoundOverTicks;
+                                phase = ReleasePhase::RoundOver;
                             }
-                            roundOverTicks = kRoundOverTicks;
-                            phase = ReleasePhase::RoundOver;
-                        } else if (phase == ReleasePhase::Playing && playerDead) {
-                            // 人机模式：玩家阵亡立即进入本局结算，不再等待剩余机器人互相清场。
-                            roundWinner = -1;
-                            ++stats.botWins;
-                            roundOverTicks = kRoundOverTicks;
-                            phase = ReleasePhase::RoundOver;
-                        }
-                    } else if (phase == ReleasePhase::RoundOver) {
-                        // 清场后等待下一局的 3 秒内继续推进模拟（胜者可继续移动、布娃娃/特效不冻结）。
-                        StepWorldTick();
-                        if (--roundOverTicks <= 0) {
-                            roundOverTicks = 0;
-                            StartRound();
+                        } else if (phase == ReleasePhase::RoundOver) {
+                            // 清场后等待下一局的 3 秒内继续推进模拟。
+                            StepWorldTick();
+                            if (--roundOverTicks <= 0) {
+                                roundOverTicks = 0;
+                                StartRound();
+                            }
                         }
                     }
                 }
@@ -1198,22 +2294,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 }
 
                 UpdateHitEffects(static_cast<float>(frameDt));
-                if (world.hitSerial > processedHitSerial) {
-                    uint32_t startSerial = processedHitSerial + 1u;
-                    if (world.hitSerial - processedHitSerial >
-                        static_cast<uint32_t>(MAX_HIT_EVENTS)) {
-                        startSerial = world.hitSerial -
-                                      static_cast<uint32_t>(MAX_HIT_EVENTS) + 1u;
-                    }
-                    for (uint32_t serial = startSerial; serial <= world.hitSerial; ++serial) {
-                        const HitEvent& event =
-                            world.hitEvents[(serial - 1u) % static_cast<uint32_t>(MAX_HIT_EVENTS)];
-                        if (event.valid != 0 && event.serial == serial) {
-                            SpawnHitEffect(event);
-                        }
-                    }
-                    processedHitSerial = world.hitSerial;
-                }
+                ProcessWorldHitEvents();
             }
         }
 
@@ -1222,8 +2303,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
 
         if (phase == ReleasePhase::Menu) {
             DrawBlurredBackground(bgTexture, screenW, screenH);
+            const bool dialogOpen = menuModal != MenuModal::None;
 
-            // Center: icon + title stacked vertically.
             const float centerX = lw * 0.5f;
             const float iconLogical = std::min(184.0f, std::min(lw, lh) * 0.22f);
             const float iconTop = lh * 0.235f;
@@ -1296,7 +2377,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 PointInRect(mouse, menuLayout.weaponButton) || menuCustomize.weaponPopupOpen,
                 menuCustomize.weaponPopupOpen, s);
 
-            // Right panel: mode selection (vertical).
+            // Right panel: mode selection.
             DrawGlassPanel(menuLayout.rightCard, s, kPanelFill, kPanelBorder, 0.06f, 2.0f);
             DrawTextLeft("MODE", menuLayout.rightCard.x + 18.0f, menuLayout.rightCard.y + 20.0f,
                          20.0f, kUiTextPrimary, s);
@@ -1307,18 +2388,14 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 DrawButton(menuLayout.botButtons[i], botLabels[i],
                            PointInRect(mouse, menuLayout.botButtons[i]), true, false, s, 18.0f);
             }
-            DrawTextLeft("LAN MULTIPLAYER (RESERVED)", menuLayout.rightCard.x + 18.0f,
+            DrawTextLeft("LAN MULTIPLAYER", menuLayout.rightCard.x + 18.0f,
                          menuLayout.createLan.y - 28.0f, 13.0f, kUiTextSecondary, s);
             DrawButton(menuLayout.createLan, "CREATE LAN",
-                       PointInRect(mouse, menuLayout.createLan), false, true, s, 16.0f);
+                       PointInRect(mouse, menuLayout.createLan), true, false, s, 16.0f);
             DrawButton(menuLayout.joinLan, "JOIN LAN", PointInRect(mouse, menuLayout.joinLan),
-                       false, true, s, 16.0f);
-            DrawTextLeft("LAN play reserved for a future update.",
-                         menuLayout.rightCard.x + 18.0f, menuLayout.joinLan.y + 58.0f, 12.0f,
-                         kUiTextSecondary, s);
+                       false, false, s, 16.0f);
 
-            // Weapon popup panel.
-            if (menuCustomize.weaponPopupOpen && weaponCount > 0) {
+            if (menuCustomize.weaponPopupOpen && weaponCount > 0 && !dialogOpen) {
                 release_ui::DrawWeaponPopup(menuCustomize, menuLayout.weaponPopup, weapons,
                                             selectedWeapon, PlayerColor(settings.colorIndex), mouse,
                                             s);
@@ -1332,31 +2409,92 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                                Color{22, 36, 58, 220}, Color{124, 170, 228, 230}, 0.24f, 1.5f);
                 DrawTextCentered(toastText.c_str(), centerX, lh - 55.0f, 15.0f, kHudText, s);
             }
+
+            if (dialogOpen) {
+                const bool join = menuModal == MenuModal::JoinLan;
+                const LanDialogLayout D = ComputeLanDialogLayout(join, lw, lh);
+                DrawLanDialog(D, join, dialogPort, dialogHost, dialogFocus,
+                              lanConnecting ? std::string() : dialogStatus, lanConnecting, mouse,
+                              s);
+            }
+        } else if (phase == ReleasePhase::LanRoom) {
+            DrawBlurredBackground(bgTexture, screenW, screenH);
+            const bool isHost = sessionMode == SessionMode::LanHost;
+            const LanRoomLayout L = ComputeLanRoomLayout(lw, lh, isHost);
+            DrawLanRoomScene(L, lanRoster, isHost, lanPort, hostIps, weapons, localLobbySlot,
+                             mouse, s, lw);
+            if (toastTimer > 0.0f && !toastText.empty()) {
+                const int fs = std::max(1, static_cast<int>(std::lround(15.0f * s)));
+                const float twPx = static_cast<float>(MeasureText(toastText.c_str(), fs)) / s;
+                const float boxW = twPx + 42.0f;
+                const float cx = lw * 0.5f;
+                DrawGlassPanel({cx - boxW * 0.5f, lh - 66.0f, boxW, 40.0f}, s,
+                               Color{22, 36, 58, 220}, Color{124, 170, 228, 230}, 0.24f, 1.5f);
+                DrawTextCentered(toastText.c_str(), cx, lh - 55.0f, 15.0f, kHudText, s);
+            }
         } else {
             Camera cam{};
             cam.screenW = screenW;
             cam.screenH = screenH;
             cam.FitWorld(static_cast<float>(std::max(world.map.width, 1) * TILE_SIZE),
                          static_cast<float>(std::max(world.map.height, 1) * TILE_SIZE), 1.0f);
-            const float alpha =
-                (phase == ReleasePhase::Playing || phase == ReleasePhase::RoundOver)
-                    ? Clamp(static_cast<float>(acc / kTickDt), 0.0f, 1.0f)
-                    : 1.0f;
+            float alpha = 1.0f;
+            if (sessionMode == SessionMode::LanClient) {
+                if (phase == ReleasePhase::Playing || phase == ReleasePhase::RoundOver) {
+                    alpha = Clamp(static_cast<float>((now - clientSnapshotTime) / kTickDt), 0.0f,
+                                  1.0f);
+                }
+            } else if (phase == ReleasePhase::Playing || phase == ReleasePhase::RoundOver) {
+                alpha = Clamp(static_cast<float>(acc / kTickDt), 0.0f, 1.0f);
+            }
 
             WorldRenderStyle style{};
-            style.overrideActor0Color = true;
-            style.actor0Color = PlayerColor(settings.colorIndex);
+            if (sessionMode == SessionMode::Bot) {
+                style.overrideActorColor[0] = true;
+                style.actorColors[0] = PlayerColor(settings.colorIndex);
+            } else if (sessionMode == SessionMode::LanHost) {
+                for (int slot = 0; slot < lan::kMaxPlayers; ++slot) {
+                    const lan::RosterEntry& entry = lanRoster.entries[slot];
+                    const int actorIndex = entry.actorIndex;
+                    if (entry.connected != 0 && actorIndex >= 0 && actorIndex < MAX_ACTORS) {
+                        style.overrideActorColor[actorIndex] = true;
+                        style.actorColors[actorIndex] = PlayerColor(entry.colorIndex & 7);
+                    }
+                }
+            } else if (sessionMode == SessionMode::LanClient && clientHasSnapshot) {
+                for (int slot = 0; slot < lan::kMaxPlayers; ++slot) {
+                    const lan::RosterEntry& entry = lanRoster.entries[slot];
+                    const int actorIndex = clientMeta.actorIndex[slot];
+                    if (entry.connected != 0 && actorIndex >= 0 && actorIndex < MAX_ACTORS) {
+                        style.overrideActorColor[actorIndex] = true;
+                        style.actorColors[actorIndex] = PlayerColor(entry.colorIndex & 7);
+                    }
+                }
+            }
             DrawWorld(world, alpha, cam, &style);
             DrawHitEffects(cam);
             if (phase == ReleasePhase::RoundOver && roundWinner >= 0) {
                 DrawCrownOverhead(world, roundWinner, alpha, cam);
             }
 
+            int localActorIndex = 0;
+            if (sessionMode == SessionMode::LanHost) {
+                const int actor = lanRoster.entries[0].actorIndex;
+                if (actor >= 0 && actor < MAX_ACTORS) {
+                    localActorIndex = actor;
+                }
+            } else if (sessionMode == SessionMode::LanClient && clientHasSnapshot) {
+                const int actor = clientMeta.actorIndex[localLobbySlot];
+                if (actor >= 0 && actor < MAX_ACTORS) {
+                    localActorIndex = actor;
+                }
+            }
+
             HudInfo hud{};
             hud.fps = GetFPS();
             hud.tick = world.tick;
             {
-                const Actor& player = world.actors[0];
+                const Actor& player = world.actors[localActorIndex];
                 const bool playerAlive = (player.active != 0 && player.dead == 0);
                 const bool smallBusy =
                     player.weaponThrown != 0 ||
@@ -1370,9 +2508,14 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 hud.ultimateCooldownTotal = std::max(1, player.weaponSkills.ultimateCooldownTicks);
             }
             DrawHud(hud, cam, s);
-            DrawMatchStats(stats, settings, lw, lh, s);
+            if (sessionMode == SessionMode::Bot) {
+                DrawMatchStats(stats, settings, lw, lh, s);
+            } else if (sessionMode == SessionMode::LanHost) {
+                DrawLanStats(lanRoster, lanKills, lanWins, 0, lh, s);
+            } else {
+                DrawLanStats(lanRoster, clientMeta.kills, clientMeta.wins, localLobbySlot, lh, s);
+            }
 
-            // Compact control hint, top-left.
             DrawTextLeft("A/D move  W charge jump  S drop  M skill  Space ult  Esc pause",
                          22.0f, 18.0f, 14.0f, Color{54, 78, 112, 235}, s);
 
@@ -1382,20 +2525,45 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 DrawRoundOverBanner(roundOverTicks, lw, lh, s);
             }
 
-            if (paused) {
+            bool showPausePanel = false;
+            const char* pauseHint = nullptr;
+            const char* exitLabel = "EXIT";
+            if (sessionMode == SessionMode::LanClient) {
+                const bool visible = (lanHostPaused && !clientPauseDismissed) || clientLocalPanelOpen;
+                if (visible) {
+                    showPausePanel = true;
+                    exitLabel = "EXIT LAN";
+                    pauseHint = lanHostPaused
+                              ? "Host paused the match; changes apply immediately"
+                              : "Only the host can pause; changes apply immediately";
+                }
+            } else if (paused) {
+                showPausePanel = true;
+                if (sessionMode == SessionMode::LanHost) {
+                    exitLabel = "EXIT LAN";
+                    pauseHint = "Changes apply to all players and save automatically";
+                }
+            }
+            if (showPausePanel) {
                 StickmanLook pauseLook{};
                 pauseLook.body = PlayerColor(settings.colorIndex);
                 pauseLook.accent = {255, 255, 255, 255};
                 pauseLook.headgear = StickHeadgear::None;
                 DrawPauseModal(ComputePauseLayout(lw, lh, weaponCount), pauseCustomize,
                                previewWorld, pauseLook, weapons, selectedWeapon, settings, mouse,
-                               screenW, screenH, s);
+                               screenW, screenH, s, pauseHint, exitLabel);
             }
         }
 
         EndDrawing();
     }
 
+    if (sessionMode == SessionMode::LanHost) {
+        lan.HostSendEndSession(0);
+    } else if (sessionMode == SessionMode::LanClient) {
+        lan.ClientLeave();
+    }
+    lan.Stop();
     botHost.DestroyAll();
     if (iconTexture.id != 0) {
         UnloadTexture(iconTexture);

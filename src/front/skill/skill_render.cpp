@@ -26,8 +26,8 @@ constexpr float kWeaponRenderMinLength = 4.0f;    // 投掷武器渲染长度下
 
 Color ActorBaseColor(const World& world, int actorIndex, const WorldRenderStyle* style) {
     if (actorIndex >= 0 && actorIndex < MAX_ACTORS) {
-        if (actorIndex == 0 && style != nullptr && style->overrideActor0Color) {
-            return style->actor0Color;
+        if (style != nullptr && style->overrideActorColor[actorIndex]) {
+            return style->actorColors[actorIndex];
         }
         return MatchStickmanLook(world, actorIndex).body;
     }

@@ -4,7 +4,7 @@ C++20 火柴人武器格斗游戏。`docs/总规划.md` 是最初的路线图，
 
 ## 构建
 
-- 配置预设：`cmake --preset vs2026`；构建 Debug：`cmake --build --preset debug`；构建 Release：`cmake --build --preset release`（一般情况下不需要Release构建）。
+- 配置预设：`cmake --preset vs2026`；构建 Debug（面板调试开发）：`cmake --build --preset debug`；构建 Release（游戏本体）：`cmake --build --preset release`（一般情况下不需要Release构建）。
 - 运行 `build\bin\Debug\StickFight.exe` 或 `build\bin\Release\StickFight.exe`。`assets/` 和 `config/` 会在构建后复制到 exe 目录，所以修改这些目录后需要重新构建。
 - 仓库内没有测试套件/CI。涉及模拟层时，可另建临时无头测试程序，只链接 `src/sim/unity.cpp` 和 nlohmann_json（不要引入 raylib）。
 - `build/` 已预配置好 `FETCHCONTENT_SOURCE_DIR_*` 缓存变量，指向本地 `build/_deps/*-src`。不要随意清空 `build/`。
@@ -31,3 +31,4 @@ C++20 火柴人武器格斗游戏。`docs/总规划.md` 是最初的路线图，
 ## 其他文档
 - 武器制作：docs\武器制作流程.md
 - 地图设计：docs\地图制作流程.md
+- 网络模块：docs\网络模块.md

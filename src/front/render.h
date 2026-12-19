@@ -23,10 +23,10 @@ struct HudInfo {
 };
 
 // Optional render-only overrides (never touches simulation state).
-// 同时作用于人物本体、手持武器、投掷武器与技能实体的持有者配色。
+// 按角色槽位覆盖主色，同时作用于人物本体、手持武器、投掷武器与技能实体。
 struct WorldRenderStyle {
-    bool overrideActor0Color = false;
-    Color actor0Color{64, 132, 240, 255};
+    bool overrideActorColor[MAX_ACTORS] = {};
+    Color actorColors[MAX_ACTORS] = {};
 };
 
 // World-space drawing only (no ImGui, no simulation state mutation).
