@@ -86,13 +86,13 @@ void WorldInit(World& world, uint32_t seed, const Tuning& tune, const char* mapP
     world.rngState = (seed != 0u) ? seed : 0x9E3779B9u; // xorshift32 must not be zero
     world.tune = tune;
     world.tick = 0;
-    world.freezeTicks = 0;
     world.match = ResolveMatchInfo(seed, setup);
 
     if (!(mapPath != nullptr && mapPath[0] != '\0' && LoadMap(world.map, mapPath))) {
         world.map = TileMap{};
         BuildFallbackMap(world.map);
     }
+    RebuildTileCaches(world.map);
 
     for (int i = 0; i < MAX_ACTORS; ++i) {
         Actor& a = world.actors[i];
@@ -125,25 +125,6 @@ void WorldInit(World& world, uint32_t seed, const Tuning& tune, const char* mapP
 }
 
 void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
-    // Hitstop: sim time stops, render time keeps going (camera/particles later).
-    if (world.freezeTicks > 0) {
-        --world.freezeTicks;
-        for (Actor& a : world.actors) {
-            if (a.active != 0) {
-                a.prevPos = a.pos;
-                if (a.dead != 0) {
-                    HoldRagdollPose(a);
-                } else {
-                    HoldStickPose(a);
-                }
-                HoldWeaponPose(a);
-            }
-        }
-        HoldSkillEntities(world); // 技能实体同样在停帧期间保持上一/当前插值位置
-        ++world.tick;
-        return;
-    }
-
     // D10 地图元素：移动平台先推进并携带站立的角色，再处理角色控制与碰撞。
     StepMapEntities(world);
 

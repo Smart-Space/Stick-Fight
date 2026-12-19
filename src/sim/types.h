@@ -264,7 +264,15 @@ struct TileMap {
     uint8_t spawnValid[MAX_ACTORS] = {};
     MapEntity entities[MAX_MAP_ENTITIES] = {};
     int entityCount = 0;
+
+    // 由 RebuildTileCaches 生成的只读派生索引（POD，随 World 快照复制）：
+    // 每列实体/单向平台所在行位图（MAP_MAX_H <= 32）与移动平台实体位掩码，
+    // 让子弹/身体碰撞不再逐格或遍历全部实体扫描空行/无关实体。
+    uint32_t solidRowsByColumn[MAP_MAX_W] = {};
+    uint32_t oneWayRowsByColumn[MAP_MAX_W] = {};
+    uint32_t movingPlatformMask = 0;
 };
+static_assert(MAP_MAX_H <= 32, "TileMap row masks assume MAP_MAX_H <= 32");
 static_assert(std::is_trivially_copyable_v<TileMap>, "TileMap must stay trivially copyable");
 
 // Weapon grip handedness used by the arm pose/aim logic.
@@ -388,7 +396,6 @@ inline WeaponTuning EffectiveWeaponTuning(const Actor& actor) {
 // snapshot = memcpy, future rollback/frame-sync needs no rewrite.
 struct World {
     int tick = 0;
-    int freezeTicks = 0; // hitstop; sim freezes, render keeps going
     uint32_t seed = 1337;
     uint32_t rngState = 0;
 

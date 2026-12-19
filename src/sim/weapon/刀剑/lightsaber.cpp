@@ -26,7 +26,6 @@ WeaponStrikeProfile LightsaberStrike(const WeaponTuning& tuning) {
     profile.bladeStart = 10.0f / 48.0f;
     profile.bladeEnd = 1.0f;
     profile.damageScale = 1.0f;
-    profile.hitstopTicks = 3;
     return profile;
 }
 

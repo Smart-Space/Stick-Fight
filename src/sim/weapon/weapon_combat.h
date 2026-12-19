@@ -20,14 +20,12 @@ enum class WeaponBodyShape : uint8_t {
 // - bladeStart / bladeEnd：沿武器从握点(0)到尖端(Length)的比例区间，只有刃部接触
 //   其他角色才会造成伤害；手柄/柄帽/护手不参与伤害，也不作为刃部碰撞采样区。
 // - damageScale：对武器 JSON 中 dmg 的倍率。
-// - hitstopTicks：命中时写入 world.freezeTicks 的停帧 tick 数。
 // - bodyShape / bodyRadiusScale：手持武器本体的碰撞形状；Disc 时圆盘半径 = Length * 比例。
 struct WeaponStrikeProfile {
     bool enabled = false;
     float bladeStart = 0.25f;
     float bladeEnd = 1.0f;
     float damageScale = 1.0f;
-    int hitstopTicks = 0;
     WeaponBodyShape bodyShape = WeaponBodyShape::Line;
     float bodyRadiusScale = 0.72f;
 };

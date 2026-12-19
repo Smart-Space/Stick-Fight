@@ -35,6 +35,97 @@ void WeaponSampleRange(const WeaponStrikeProfile& strike, float& outStart, float
     outEnd = end;
 }
 
+// 每个角色每 tick 固定的武器碰撞参数（调参/剖面/惯量/力道等）。
+// 武器子步循环内只解析一次，避免每个子步、每次迭代、每个对手都重复分派。
+struct WeaponContactProfile {
+    WeaponTuning tuning{};
+    WeaponPhysicsProfile physics{};
+    WeaponStrikeProfile strike{};
+    float sampleStart = 0.25f;
+    float sampleEnd = 1.0f;
+    float inertia = 1.0f;
+    float rest = 0.0f;
+    float force = 0.0f;
+};
+
+WeaponContactProfile MakeWeaponContactProfile(WeaponKind kind, const WeaponTuning& wt) {
+    WeaponContactProfile profile{};
+    profile.tuning = wt;
+    profile.physics = ResolveWeaponPhysics(kind, wt);
+    profile.strike = ResolveWeaponStrike(kind, wt);
+    WeaponSampleRange(profile.strike, profile.sampleStart, profile.sampleEnd);
+    profile.inertia = profile.physics.inertia;
+    profile.rest = Clamp(wt.restitution, 0.0f, 1.0f);
+    profile.force = std::max(0.0f, wt.force) * profile.physics.impactScale;
+    return profile;
+}
+
+// 武器当前姿态的采样点/AABB 缓存：姿态（角度、握点、长度/形状）不变时
+// 跨子步与迭代复用，避免重复 cos/sin 与采样点生成。
+struct WeaponSampleCache {
+    Vec2 points[kWeaponCollisionSamples] = {};
+    float radii[kWeaponCollisionSamples] = {};
+    float along[kWeaponCollisionSamples] = {};
+    Vec2 dir{1.0f, 0.0f};
+    Vec2 grip{};
+    float minX = 0.0f;
+    float maxX = 0.0f;
+    float minY = 0.0f;
+    float maxY = 0.0f;
+    float angle = 0.0f;
+    float length = 0.0f;
+    float collisionRadius = 0.0f;
+    float start = 0.0f;
+    float end = 0.0f;
+    float radiusScale = 0.0f;
+    uint8_t shape = 0;
+    int count = 0;
+    bool valid = false;
+};
+
+void RefreshWeaponSampleCache(const WeaponContactProfile& profile, const WeaponPose& pose,
+                              WeaponSampleCache& cache) {
+    const WeaponTuning& wt = profile.tuning;
+    const WeaponStrikeProfile& strike = profile.strike;
+    const float collisionRadius = std::max(0.0f, wt.collisionRadius);
+    const float radiusScale = std::max(0.0f, strike.bodyRadiusScale);
+    const uint8_t shape = static_cast<uint8_t>(strike.bodyShape);
+    if (cache.valid && cache.angle == pose.angle && cache.grip.x == pose.grip.x &&
+        cache.grip.y == pose.grip.y && cache.length == wt.length &&
+        cache.collisionRadius == collisionRadius && cache.start == profile.sampleStart &&
+        cache.end == profile.sampleEnd && cache.shape == shape &&
+        cache.radiusScale == radiusScale) {
+        return;
+    }
+    cache.count = SampleHeldWeaponBody(wt, pose, strike, profile.sampleStart, profile.sampleEnd,
+                                       kWeaponCollisionSamples, cache.points, cache.radii,
+                                       cache.along);
+    cache.dir = {std::cos(pose.angle), std::sin(pose.angle)};
+    const Vec2 first = cache.points[0];
+    const float firstRadius = cache.radii[0];
+    cache.minX = first.x - firstRadius;
+    cache.maxX = first.x + firstRadius;
+    cache.minY = first.y - firstRadius;
+    cache.maxY = first.y + firstRadius;
+    for (int si = 1; si < cache.count; ++si) {
+        const Vec2& point = cache.points[si];
+        const float radius = cache.radii[si];
+        cache.minX = std::min(cache.minX, point.x - radius);
+        cache.maxX = std::max(cache.maxX, point.x + radius);
+        cache.minY = std::min(cache.minY, point.y - radius);
+        cache.maxY = std::max(cache.maxY, point.y + radius);
+    }
+    cache.angle = pose.angle;
+    cache.grip = pose.grip;
+    cache.length = wt.length;
+    cache.collisionRadius = collisionRadius;
+    cache.start = profile.sampleStart;
+    cache.end = profile.sampleEnd;
+    cache.shape = shape;
+    cache.radiusScale = radiusScale;
+    cache.valid = true;
+}
+
 // 用当前角色根位移修正姿势后求骨架，使武器握点紧跟当前帧位置（即使 StepStickPose 尚未运行）。
 void SolveActorSkeletonForWeapon(const World& world, const Actor& actor, StickSkeleton& out) {
     if (actor.dead != 0) {
@@ -81,19 +172,17 @@ float WeaponTargetAngle(const Actor& actor) {
 // - 与其他角色的武器碰撞（双方各用自己的 pendulum 参数）
 // 只在步进子步内调用，避免高速扫掠穿透到错误一侧。
 void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACTORS],
-                           int iterations, StickBodyCache (&bodyCache)[MAX_ACTORS]) {
+                           int iterations, StickBodyCache (&bodyCache)[MAX_ACTORS],
+                           const WeaponContactProfile (&profiles)[MAX_ACTORS],
+                           WeaponSampleCache (&sampleCaches)[MAX_ACTORS]) {
     const Tuning& t = world.tune;
     Actor& owner = world.actors[ownerIndex];
     WeaponPose& wp = owner.weaponPose;
-    const WeaponTuning wtA = EffectiveWeaponTuning(owner);
-    const WeaponPhysicsProfile physicsA = ResolveWeaponPhysics(owner.weaponKind, wtA);
-    const WeaponStrikeProfile strikeA = ResolveWeaponStrike(owner.weaponKind, wtA);
-    float sampleStartA = 0.25f;
-    float sampleEndA = 1.0f;
-    WeaponSampleRange(strikeA, sampleStartA, sampleEndA);
-    const float inertiaA = physicsA.inertia;
-    const float restA = Clamp(wtA.restitution, 0.0f, 1.0f);
-    const float forceA = std::max(0.0f, wtA.force) * physicsA.impactScale;
+    const WeaponContactProfile& profileA = profiles[ownerIndex];
+    const WeaponStrikeProfile& strikeA = profileA.strike;
+    const float inertiaA = profileA.inertia;
+    const float restA = profileA.rest;
+    const float forceA = profileA.force;
     const float torsoMassRatio = Clamp(t.torsoMassRatio, 0.05f, 0.8f);
 
     for (int iter = 0; iter < iterations; ++iter) {
@@ -109,11 +198,18 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
                 continue;
             }
 
-            const Vec2 dir = {std::cos(wp.angle), std::sin(wp.angle)};
             RefreshStickBodyCache(world, other, bodyCache[otherIndex]);
             const StickBodyCache& bodyEntry = bodyCache[otherIndex];
             const StickBody& body = bodyEntry.body;
             if (body.count <= 0) {
+                continue;
+            }
+            RefreshWeaponSampleCache(profileA, wp, sampleCaches[ownerIndex]);
+            const WeaponSampleCache& weaponA = sampleCaches[ownerIndex];
+            const Vec2 dir = weaponA.dir;
+            // 整把武器的 AABB 粗筛：不相交时无需逐节点测试。
+            if (weaponA.maxX < bodyEntry.minX || weaponA.minX > bodyEntry.maxX ||
+                weaponA.maxY < bodyEntry.minY || weaponA.minY > bodyEntry.maxY) {
                 continue;
             }
 
@@ -124,16 +220,10 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
             Vec2 bestContact{};
             float bestAlong = 0.0f;
             BodyNode bestBodyNode{};
-            Vec2 samplePoints[kWeaponCollisionSamples];
-            float sampleRadii[kWeaponCollisionSamples];
-            float sampleAlong[kWeaponCollisionSamples];
-            const int sampleCount =
-                SampleHeldWeaponBody(wtA, wp, strikeA, sampleStartA, sampleEndA,
-                                     kWeaponCollisionSamples, samplePoints, sampleRadii,
-                                     sampleAlong);
+            const int sampleCount = weaponA.count;
             for (int si = 0; si < sampleCount; ++si) {
-                const Vec2 point = samplePoints[si];
-                const float sampleRadius = sampleRadii[si];
+                const Vec2 point = weaponA.points[si];
+                const float sampleRadius = weaponA.radii[si];
                 if (point.x + sampleRadius < bodyEntry.minX ||
                     point.x - sampleRadius > bodyEntry.maxX ||
                     point.y + sampleRadius < bodyEntry.minY ||
@@ -143,7 +233,7 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
                 for (int ni = 0; ni < body.count; ++ni) {
                     const BodyNode& node = body.nodes[ni];
                     const Vec2 delta = node.center - point;
-                    const float rSum = node.radius + sampleRadii[si];
+                    const float rSum = node.radius + sampleRadius;
                     const float distSq = LengthSq(delta);
                     if (distSq >= rSum * rSum) {
                         continue;
@@ -156,7 +246,7 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
                         bestDepth = depth;
                         bestNormal = normal; // 从武器指向对方身体
                         bestContact = node.center;
-                        bestAlong = sampleAlong[si];
+                        bestAlong = weaponA.along[si];
                         bestBodyNode = node;
                     }
                 }
@@ -168,7 +258,7 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
             anyContact = true;
             touched[otherIndex] = true;
             if (strikeA.enabled) {
-                // 记录本 tick 的刃部接触，交由 StepCombat 统一结算普通伤害/停帧/命中事件。
+                // 记录本 tick 的刃部接触，交由 StepCombat 统一结算普通伤害/命中事件。
                 const uint8_t otherBit = static_cast<uint8_t>(1u << otherIndex);
                 owner.weaponContactMask |= otherBit;
                 WeaponContact& wc = owner.weaponContacts[otherIndex];
@@ -232,54 +322,28 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
             if (other.active == 0) {
                 continue;
             }
-            const WeaponTuning wtB = EffectiveWeaponTuning(other);
-            const WeaponPhysicsProfile physicsB = ResolveWeaponPhysics(other.weaponKind, wtB);
-            const WeaponStrikeProfile strikeB = ResolveWeaponStrike(other.weaponKind, wtB);
-            float sampleStartB = 0.25f;
-            float sampleEndB = 1.0f;
-            WeaponSampleRange(strikeB, sampleStartB, sampleEndB);
-            const float inertiaB = physicsB.inertia;
-            const float rest = 0.5f * (restA + Clamp(wtB.restitution, 0.0f, 1.0f));
-            const float forceB = std::max(0.0f, wtB.force) * physicsB.impactScale;
+            const WeaponContactProfile& profileB = profiles[otherIndex];
+            const float inertiaB = profileB.inertia;
+            const float rest = 0.5f * (restA + profileB.rest);
+            const float forceB = profileB.force;
 
             WeaponPose& owp = other.weaponPose;
-            const Vec2 dirA = {std::cos(wp.angle), std::sin(wp.angle)};
-            const Vec2 dirB = {std::cos(owp.angle), std::sin(owp.angle)};
-
-            Vec2 pointsA[kWeaponCollisionSamples];
-            float radiiA[kWeaponCollisionSamples];
-            float alongA[kWeaponCollisionSamples];
-            Vec2 pointsB[kWeaponCollisionSamples];
-            float radiiB[kWeaponCollisionSamples];
-            float alongB[kWeaponCollisionSamples];
-            const int countA = SampleHeldWeaponBody(wtA, wp, strikeA, sampleStartA, sampleEndA,
-                                                   kWeaponCollisionSamples, pointsA, radiiA,
-                                                   alongA);
-            const int countB = SampleHeldWeaponBody(wtB, owp, strikeB, sampleStartB, sampleEndB,
-                                                   kWeaponCollisionSamples, pointsB, radiiB,
-                                                   alongB);
-
-            float minAx = pointsA[0].x - radiiA[0];
-            float maxAx = pointsA[0].x + radiiA[0];
-            float minAy = pointsA[0].y - radiiA[0];
-            float maxAy = pointsA[0].y + radiiA[0];
-            for (int si = 1; si < countA; ++si) {
-                minAx = std::min(minAx, pointsA[si].x - radiiA[si]);
-                maxAx = std::max(maxAx, pointsA[si].x + radiiA[si]);
-                minAy = std::min(minAy, pointsA[si].y - radiiA[si]);
-                maxAy = std::max(maxAy, pointsA[si].y + radiiA[si]);
-            }
-            float minBx = pointsB[0].x - radiiB[0];
-            float maxBx = pointsB[0].x + radiiB[0];
-            float minBy = pointsB[0].y - radiiB[0];
-            float maxBy = pointsB[0].y + radiiB[0];
-            for (int si = 1; si < countB; ++si) {
-                minBx = std::min(minBx, pointsB[si].x - radiiB[si]);
-                maxBx = std::max(maxBx, pointsB[si].x + radiiB[si]);
-                minBy = std::min(minBy, pointsB[si].y - radiiB[si]);
-                maxBy = std::max(maxBy, pointsB[si].y + radiiB[si]);
-            }
-            if (maxAx < minBx || maxBx < minAx || maxAy < minBy || maxBy < minAy) {
+            RefreshWeaponSampleCache(profileA, wp, sampleCaches[ownerIndex]);
+            RefreshWeaponSampleCache(profileB, owp, sampleCaches[otherIndex]);
+            const WeaponSampleCache& weaponA = sampleCaches[ownerIndex];
+            const WeaponSampleCache& weaponB = sampleCaches[otherIndex];
+            const Vec2 dirA = weaponA.dir;
+            const Vec2 dirB = weaponB.dir;
+            const Vec2* pointsA = weaponA.points;
+            const float* radiiA = weaponA.radii;
+            const float* alongA = weaponA.along;
+            const Vec2* pointsB = weaponB.points;
+            const float* radiiB = weaponB.radii;
+            const float* alongB = weaponB.along;
+            const int countA = weaponA.count;
+            const int countB = weaponB.count;
+            if (weaponA.maxX < weaponB.minX || weaponB.maxX < weaponA.minX ||
+                weaponA.maxY < weaponB.minY || weaponB.maxY < weaponA.minY) {
                 continue;
             }
 
@@ -526,6 +590,15 @@ void StepWeapon(World& world, int actorIndex) {
 
     bool touched[MAX_ACTORS] = {};
     StickBodyCache otherBodyCache[MAX_ACTORS] = {};
+    WeaponContactProfile profiles[MAX_ACTORS] = {};
+    WeaponSampleCache sampleCaches[MAX_ACTORS] = {};
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        const Actor& other = world.actors[i];
+        if (other.active == 0) {
+            continue;
+        }
+        profiles[i] = MakeWeaponContactProfile(other.weaponKind, EffectiveWeaponTuning(other));
+    }
     const float subDt = DT / static_cast<float>(kWeaponSubSteps);
     float phi = wp.angle;
     float omega = wp.angularVel;
@@ -542,10 +615,8 @@ void StepWeapon(World& world, int actorIndex) {
         // 每个子步修正碰撞并同步被碰撞反弹修正后的角度与角速度。
         wp.angle = phi;
         wp.angularVel = omega;
-        if (world.freezeTicks == 0) {
-            ResolveWeaponContacts(world, actorIndex, touched, kCollisionIterationsPerSubStep,
-                                  otherBodyCache);
-        }
+        ResolveWeaponContacts(world, actorIndex, touched, kCollisionIterationsPerSubStep,
+                              otherBodyCache, profiles, sampleCaches);
         phi = wp.angle;
         omega = wp.angularVel;
     }
@@ -649,13 +720,6 @@ bool ResolveWeaponVsCircleEntity(World& world, int ownerIndex, Vec2& entityPos, 
         }
     }
     return true;
-}
-
-void HoldWeaponPose(Actor& actor) {
-    WeaponPose& wp = actor.weaponPose;
-    wp.prevAngle = wp.angle;
-    wp.prevGrip = wp.grip;
-    wp.gripVel = {};
 }
 
 } // namespace sf

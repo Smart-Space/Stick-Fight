@@ -26,7 +26,6 @@ WeaponStrikeProfile HammerStrike(const WeaponTuning& tuning) {
     profile.bladeStart = 0.62f; // 锤头起始位置（手柄末端）
     profile.bladeEnd = 1.0f;    // 锤头外缘
     profile.damageScale = 1.0f;
-    profile.hitstopTicks = 4;   // 重锤命中停帧略长
     return profile;
 }
 

@@ -28,7 +28,6 @@ WeaponStrikeProfile ShieldStrike(const WeaponTuning& tuning) {
     profile.bladeStart = 0.0f;
     profile.bladeEnd = 1.0f;
     profile.damageScale = 1.0f;
-    profile.hitstopTicks = 3;
     profile.bodyShape = WeaponBodyShape::Disc;
     profile.bodyRadiusScale = 0.72f; // 与飞盾实体半径同源（长度 * 该比例）
     return profile;

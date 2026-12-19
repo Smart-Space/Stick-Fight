@@ -25,7 +25,6 @@ WeaponStrikeProfile ThrowingKnifeStrike(const WeaponTuning& tuning) {
     profile.bladeStart = 0.0f;
     profile.bladeEnd = 1.0f;
     profile.damageScale = 1.0f;
-    profile.hitstopTicks = 2;
     return profile;
 }
 

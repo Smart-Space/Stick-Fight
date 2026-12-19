@@ -680,20 +680,6 @@ void InitStickPose(const World& world, Actor& actor) {
     p.aimTremorPhase = 0.0f;
 }
 
-void HoldStickPose(Actor& actor) {
-    StickPose& p = actor.pose;
-    p.prevHip = p.hip;
-    p.prevFootL = p.footL;
-    p.prevFootR = p.footR;
-    p.prevTorsoLean = p.torsoLean;
-    p.prevBodyAngle = p.bodyAngle;
-    for (int s = 0; s < 2; ++s) {
-        p.prevArmUpperAngle[s] = p.armUpperAngle[s];
-        p.prevArmForeAngle[s] = p.armForeAngle[s];
-    }
-    p.lastActorVel = actor.vel;
-}
-
 void StepStickPose(World& world, int actorIndex) {
     if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
         return;

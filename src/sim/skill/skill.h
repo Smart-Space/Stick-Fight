@@ -14,7 +14,6 @@ namespace sf {
 // 普通攻击 StepCombat 之前）。
 void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]);
 void StepSkillEntities(World& world);
-void HoldSkillEntities(World& world); // Hitstop 冻结期间保持技能实体插值不漂移
 void ResetActorSkillState(Actor& actor); // 切换预览武器/重置时清空技能运行状态并恢复开局冷却
 
 namespace skill {
@@ -27,10 +26,10 @@ SkillEntity* SpawnSkillEntity(World& world);
 void SolveWeaponHandAim(const Actor& actor, const StickSkeleton& skeleton, Vec2& outHandPos,
                         Vec2& outHandDir);
 
-// 统一技能伤害结算：扣血、更新 lastHurtTick、可选停帧、可选写入 HitEvent（既有武器特效）、
+// 统一技能伤害结算：扣血、更新 lastHurtTick、可选写入 HitEvent（既有武器特效）、
 // 血量归零时切入死亡布娃娃（一局内不复活）。跳过自身/已死亡目标。
 void ApplySkillDamage(World& world, int attackerIndex, int targetIndex, int damage, Vec2 point,
-                      Vec2 normal, uint8_t weaponKind, int hitstopTicks, bool spawnHitEffect);
+                      Vec2 normal, uint8_t weaponKind, bool spawnHitEffect);
 
 // 刀剑类大招通用：从 origin 沿 baseDir 生成三个新月形冲击波，
 // 方向相对 baseDir 为 -30°/0°/+30°（相邻夹角 30°）。

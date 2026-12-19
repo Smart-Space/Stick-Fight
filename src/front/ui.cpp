@@ -397,9 +397,8 @@ void DrawUi(World& world, Tuning& liveTune, WeaponDB& weapons, const AbilityDB& 
                     static_cast<int>(a.dead), a.lastHurtTick, a.deathTick, a.weaponDmg);
         ImGui::Text("ragdoll active %d  grounded %d  constraints %d", static_cast<int>(a.ragdoll.active),
                     static_cast<int>(a.ragdoll.grounded), a.ragdoll.constraintCount);
-        ImGui::Text("weapon contact 0x%02X  hitMask 0x%02X  freezeTicks %d",
-                    static_cast<unsigned>(a.weaponContactMask), static_cast<unsigned>(a.weaponHitMask),
-                    world.freezeTicks);
+        ImGui::Text("weapon contact 0x%02X  hitMask 0x%02X",
+                    static_cast<unsigned>(a.weaponContactMask), static_cast<unsigned>(a.weaponHitMask));
         ImGui::Text("hitSerial %u", static_cast<unsigned>(world.hitSerial));
     }
 

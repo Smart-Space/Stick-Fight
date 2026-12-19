@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 #include "sim/math.h"
@@ -337,6 +338,9 @@ void RebuildBodyBounds(StickBodyCache& cache) {
 
 static void RefreshStickBodyCacheWithOffset(const World& world, const Actor& actor, Vec2 bodyOffset,
                                             StickBodyCache& cache) {
+    if (cache.valid && cache.builtDead != actor.dead) {
+        cache.valid = false;
+    }
     if (cache.valid) {
         if (actor.dead != 0) {
             // 布娃娃节点位置与 actor.pos 同步移动；位置没变则缓存仍有效。
@@ -362,11 +366,17 @@ static void RefreshStickBodyCacheWithOffset(const World& world, const Actor& act
     BuildStickBody(world, actor, bodyOffset, cache.body);
     RebuildBodyBounds(cache);
     cache.builtPos = actor.pos;
+    cache.builtDead = actor.dead;
     cache.valid = true;
 }
 
 void RefreshStickBodyCache(const World& world, const Actor& actor, StickBodyCache& cache) {
     RefreshStickBodyCacheWithOffset(world, actor, actor.pos - actor.prevPos, cache);
+}
+
+void RefreshStickBodyCacheCurrentPose(const World& world, const Actor& actor,
+                                      StickBodyCache& cache) {
+    RefreshStickBodyCacheWithOffset(world, actor, Vec2{0.0f, 0.0f}, cache);
 }
 
 bool BodyTouchingSolidTiles(const World& world, const StickBody& body, float pad) {
@@ -462,9 +472,12 @@ bool CollectActorSupportContacts(const World& world, const Actor& actor, Vec2 of
             }
         }
         // D10：移动平台顶面也同样提供站立支撑区间。
-        for (int ei = 0; ei < world.map.entityCount && ei < MAX_MAP_ENTITIES; ++ei) {
+        uint32_t platformMask = world.map.movingPlatformMask;
+        while (platformMask != 0u) {
+            const int ei = std::countr_zero(platformMask);
+            platformMask &= platformMask - 1u;
             const MapEntity& entity = world.map.entities[ei];
-            if (entity.active == 0 || entity.type != MAP_ENTITY_MOVING_PLATFORM) {
+            if (entity.active == 0) {
                 continue;
             }
             Vec2 normal{};
@@ -527,9 +540,12 @@ bool HasGroundSupportAtX(const World& world, float x, float surfaceY) {
         }
     }
     // D10：移动平台顶面同样是实地。
-    for (int ei = 0; ei < world.map.entityCount && ei < MAX_MAP_ENTITIES; ++ei) {
+    uint32_t platformMask = world.map.movingPlatformMask;
+    while (platformMask != 0u) {
+        const int ei = std::countr_zero(platformMask);
+        platformMask &= platformMask - 1u;
         const MapEntity& entity = world.map.entities[ei];
-        if (entity.active == 0 || entity.type != MAP_ENTITY_MOVING_PLATFORM) {
+        if (entity.active == 0) {
             continue;
         }
         if (x >= entity.min.x && x <= entity.max.x &&
@@ -557,9 +573,9 @@ bool BodyTouchingBody(const StickBody& a, const StickBody& b, float pad) {
 // 身体节点 = pose + (actor.pos - poseAnchor)。常规移动阶段 pose 仍在上一位置，
 // 锚点为 actor.prevPos；StepStickPose 之后的即时位置修正阶段 pose 与当前位置同步，
 // 锚点取修正开始时的 actor.pos。每次推离后 actor.pos 变化，缓存节点会整体跟随。
-static BodyTileResult ResolveAliveBodyTilesInternal(World& world, Actor& actor, Vec2 poseAnchor) {
+static BodyTileResult ResolveAliveBodyTilesInternal(World& world, Actor& actor, Vec2 poseAnchor,
+                                                    StickBodyCache& cache) {
     BodyTileResult result{};
-    StickBodyCache cache;
     for (int iter = 0; iter < 8; ++iter) {
         RefreshStickBodyCacheWithOffset(world, actor, actor.pos - poseAnchor, cache);
         const StickBody& body = cache.body;
@@ -755,7 +771,8 @@ BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
         result.grounded = (actor.onGround != 0);
         return result;
     }
-    return ResolveAliveBodyTilesInternal(world, actor, actor.prevPos);
+    StickBodyCache cache{};
+    return ResolveAliveBodyTilesInternal(world, actor, actor.prevPos, cache);
 }
 
 Vec2 TranslateActorWithBodyCache(World& world, Actor& actor, StickBodyCache& cache, Vec2 delta) {
@@ -863,7 +880,8 @@ static Vec2 TranslateAliveActorCurrentPose(World& world, Actor& actor, Vec2 delt
     const Vec2 poseAnchor = actor.pos;
     for (int i = 0; i < steps; ++i) {
         actor.pos += step;
-        ResolveAliveBodyTilesInternal(world, actor, poseAnchor);
+        StickBodyCache stepCache{};
+        ResolveAliveBodyTilesInternal(world, actor, poseAnchor, stepCache);
     }
     const Vec2 applied = actor.pos - startPos;
     if (applied.x != 0.0f || applied.y != 0.0f) {
@@ -1085,7 +1103,8 @@ void ApplyActorBodyImpulse(World& world, int actorIndex, Vec2 impulseOnActor, Ve
 }
 
 bool ResolveActorVsCircleEntity(World& world, int actorIndex, Vec2& entityPos, float entityRadius,
-                                Vec2& entityVel, float entityMass, float knockbackScale) {
+                                Vec2& entityVel, float entityMass, float knockbackScale,
+                                StickBodyCache* bodyCache) {
     if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
         return false;
     }
@@ -1094,8 +1113,15 @@ bool ResolveActorVsCircleEntity(World& world, int actorIndex, Vec2& entityPos, f
         return false;
     }
 
-    StickBody body;
-    BuildStickBody(world, actor, {0.0f, 0.0f}, body);
+    StickBody localBody{};
+    const StickBody* bodyPtr = &localBody;
+    if (bodyCache != nullptr) {
+        RefreshStickBodyCacheCurrentPose(world, actor, *bodyCache);
+        bodyPtr = &bodyCache->body;
+    } else {
+        BuildStickBody(world, actor, {0.0f, 0.0f}, localBody);
+    }
+    const StickBody& body = *bodyPtr;
 
     bool found = false;
     float bestDepth = 0.0f;

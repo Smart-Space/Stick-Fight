@@ -15,7 +15,6 @@ constexpr int kLightsaberOrbDamageFallback = 10;           // JSON 未配置时�
 constexpr float kLightsaberOrbSpeed = 430.0f;              // 光球飞行速度（世界单位/秒）
 constexpr float kLightsaberOrbMaxDistance = 240.0f;        // 光球飞行最大距离（世界单位）
 constexpr float kLightsaberOrbRadius = 17.0f;              // 大光球碰撞/渲染半径（世界单位）
-constexpr int kLightsaberOrbHitstopTicks = 4;              // 光球命中停帧 tick
 constexpr int kLightsaberOrbMaxLifeTicks = 600;            // 光球安全存活上限（10 秒）
 constexpr float kLightsaberOrbKnockback = 1000.0f;          // 光球命中击退冲量
 
@@ -25,7 +24,6 @@ constexpr float kLightsaberThrowSpeed = 520.0f;         // 掷出初速度（世
 constexpr float kLightsaberThrowMaxDistance = 340.0f;   // 掷出最大距离（世界单位）
 constexpr float kLightsaberThrowReturnSpeed = 600.0f;   // 飞回速度（世界单位/秒）
 constexpr float kLightsaberThrowCatchRadius = 16.0f;    // 回到手心的捕获半径（世界单位）
-constexpr int kLightsaberThrowHitstopTicks = 3;         // 飞剑命中停帧 tick
 constexpr int kLightsaberThrowMaxLifeTicks = 450;       // 飞出+飞回总存活上限（）
 constexpr float kLightsaberThrowBladeRadiusMin = 2.0f;  // 刃部碰撞半径下限（世界单位）
 constexpr float kLightsaberWeaponLengthMin = 4.0f;      // 武器长度下限（世界单位）
@@ -128,7 +126,6 @@ bool ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& 
         entity->hitMask = 0;
         entity->weaponHitMask = 0;
         entity->spawnHitEffect = 1; // 命中沿用光剑白色火花特效（特效不变）
-        entity->hitstopTicks = kLightsaberOrbHitstopTicks;
         entity->damage = ResolveOrbDamage(actor);
         entity->knockback = kLightsaberOrbKnockback; // 光球命中击退目标
         entity->knockbackScale = 1.5f; // 刀剑类技能击退冲量
@@ -169,7 +166,6 @@ bool ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& 
     entity->hitMask = 0;
     entity->weaponHitMask = 0;
     entity->spawnHitEffect = 1; // 命中沿用光剑白色火花特效（特效不变）
-    entity->hitstopTicks = kLightsaberThrowHitstopTicks;
     entity->damage = ResolveThrowDamage(actor);
     entity->ageTicks = 0;
     entity->lifeTicks = kLightsaberThrowMaxLifeTicks;

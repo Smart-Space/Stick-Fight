@@ -10,7 +10,6 @@ WeaponStrikeProfile DefaultStrike() {
     profile.bladeStart = 0.25f;
     profile.bladeEnd = 1.0f;
     profile.damageScale = 1.0f;
-    profile.hitstopTicks = 0;
     return profile;
 }
 

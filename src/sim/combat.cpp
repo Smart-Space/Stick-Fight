@@ -9,7 +9,7 @@ namespace sf {
 
 // D6 普通攻击结算：StepWeapon 在武器二级摆子步中只要刃部接触其他角色身体，
 // 就会把目标记入该角色的 weaponContactMask（同时保存接触点/法向）。
-// 这里按“每次连续接触只结算一次”应用伤害与 hitstop，并写入命中事件供渲染层
+// 这里按“每次连续接触只结算一次”应用伤害，并写入命中事件供渲染层
 // 播放各武器专属打击特效；接触断开后由 weaponHitMask 自动清除，下一次实际接触
 // 才能再次造成伤害。不额外施加击退/位移（避免命中后人物滑动）。
 void StepCombat(World& world) {
@@ -58,10 +58,6 @@ void StepCombat(World& world) {
             target.hp = std::max(0, target.hp - damage);
             target.lastHurtTick = world.tick;
             target.lastAttacker = static_cast<uint8_t>(attackerIndex);
-
-            if (strike.hitstopTicks > 0) {
-                world.freezeTicks = std::max(world.freezeTicks, strike.hitstopTicks);
-            }
 
             // 写入渲染层命中事件（固定环形缓冲 + 递增序号），不改模拟状态。
             const uint32_t serial = world.hitSerial + 1;

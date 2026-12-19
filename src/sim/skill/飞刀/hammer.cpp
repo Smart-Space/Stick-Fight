@@ -17,7 +17,6 @@ constexpr float kHammerThrowOutboundDistance = 500.0f; // 去程最大路程（�
 constexpr float kHammerThrowReturnSpeed = 660.0f;      // 返程追手速度（世界单位/秒）
 constexpr float kHammerThrowReturnSteerAccel = 3200.0f; // 返程追手转向加速度（世界单位/秒²）
 constexpr float kHammerThrowCatchRadius = 20.0f;       // 回到手心的捕获半径（世界单位）
-constexpr int kHammerThrowHitstopTicks = 3;            // 飞锤命中停帧 tick
 constexpr int kHammerThrowLifeTicks = 480;             // 飞锤安全存活上限（8 秒）
 constexpr float kHammerThrowRadiusMin = 8.0f;          // 飞锤碰撞半径下限（世界单位）
 constexpr float kHammerThrowRadiusScale = 0.30f;       // 飞锤碰撞半径 = 武器长度 * 该比例
@@ -134,7 +133,7 @@ void ApplyHammerLightningDamage(World& world, int ownerIndex, SkillEntity& entit
         }
         entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
         skill::ApplySkillDamage(world, ownerIndex, ti, entity.damage, point, normal,
-                                entity.weaponKind, entity.hitstopTicks,
+                                entity.weaponKind,
                                 entity.spawnHitEffect != 0);
     }
 }
@@ -161,7 +160,7 @@ void ApplyHammerUltDamage(World& world, SkillEntity& entity, Vec2 end) {
         }
         entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
         skill::ApplySkillDamage(world, entity.ownerIndex, ti, entity.damage, point, normal,
-                                entity.weaponKind, entity.hitstopTicks,
+                                entity.weaponKind,
                                 entity.spawnHitEffect != 0);
         if (entity.knockback > 0.0f) {
             ApplyActorBodyImpulse(world, ti, dir * (entity.knockback * entity.knockbackScale),
@@ -211,7 +210,6 @@ bool ActivateHammerSmall(World& world, int actorIndex, const StickSkeleton& skel
         entity->hitMask = 0;
         entity->weaponHitMask = 0;
         entity->spawnHitEffect = 1; // 命中沿用锤子（盾牌参考）打击特效
-        entity->hitstopTicks = kHammerThrowHitstopTicks;
         entity->damage = ResolveHammerThrowDamage(actor);
         entity->ageTicks = 0;
         entity->lifeTicks = kHammerThrowLifeTicks;
@@ -253,7 +251,6 @@ bool ActivateHammerSmall(World& world, int actorIndex, const StickSkeleton& skel
     entity->ownerIndex = static_cast<uint8_t>(actorIndex);
     entity->weaponKind = static_cast<uint8_t>(WeaponKind::Hammer);
     entity->spawnHitEffect = 1;
-    entity->hitstopTicks = 0;
     entity->damage = ResolveHammerLightningDamage(actor);
     entity->radius = kHammerLightningRadius;
     entity->lifeTicks = kHammerLightningLifeTicks;

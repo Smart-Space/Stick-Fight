@@ -14,14 +14,12 @@ constexpr float kRuyiStaffExtendProbabilityFallback = 70.0f; // 未配置时伸�
 constexpr int kRuyiStaffExtendDamageFallback = 15; // 未配置时伸长技能伤害
 constexpr float kRuyiStaffExtendLengthScale = 3.0f; // 伸长期间的武器长度倍率
 constexpr int kRuyiStaffExtendDurationTicks = 36; // 伸长持续时间（tick，0.6 秒）
-constexpr int kRuyiStaffExtendHitstopTicks = 3; // 伸长攻击命中停帧 tick
 constexpr float kRuyiStaffExtendKnockback = 900.0f; // 伸长攻击命中冲量
 
 constexpr int kRuyiStaffOrbDamageFallback = 10; // 未配置时金色光球伤害
 constexpr float kRuyiStaffOrbSpeed = 430.0f; // 光球飞行速度（世界单位/秒）
 constexpr float kRuyiStaffOrbMaxDistance = 240.0f; // 光球最大飞行距离（世界单位）
 constexpr float kRuyiStaffOrbRadius = 17.0f; // 光球碰撞半径（世界单位）
-constexpr int kRuyiStaffOrbHitstopTicks = 4; // 光球命中停帧 tick
 constexpr int kRuyiStaffOrbMaxLifeTicks = 600; // 光球最大存活时间（tick）
 constexpr float kRuyiStaffOrbKnockback = 1000.0f; // 光球命中击退冲量
 
@@ -93,7 +91,6 @@ bool ActivateRuyiStaffSmall(World& world, int actorIndex, const StickSkeleton& s
     entity->hitMask = 0;
     entity->weaponHitMask = 0;
     entity->spawnHitEffect = 1; // 命中生成金箍棒金色火花
-    entity->hitstopTicks = kRuyiStaffOrbHitstopTicks;
     entity->damage = ResolveRuyiStaffOrbDamage(actor);
     entity->knockback = kRuyiStaffOrbKnockback;
     entity->ageTicks = 0;
@@ -148,7 +145,7 @@ void UpdateRuyiStaffExtension(World& world, int actorIndex) {
                               BODY_TORSO, LIMB_NONE, 0, 0.5f, normal);
         ApplySkillDamage(world, actorIndex, targetIndex, damage, point, normal,
                          static_cast<uint8_t>(WeaponKind::RuyiStaff),
-                         kRuyiStaffExtendHitstopTicks, true);
+                         true);
     }
 
     --attacker.ruyiStaffExtendTicks;

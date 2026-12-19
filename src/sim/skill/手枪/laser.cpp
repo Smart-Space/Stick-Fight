@@ -442,7 +442,7 @@ bool FindLaserSkillEntityHit(const World& world, const SkillEntity& entity, int 
 void ApplyLaserDamage(World& world, const SkillEntity& entity, int targetIndex, Vec2 point,
                       Vec2 normal) {
     skill::ApplySkillDamage(world, entity.ownerIndex, targetIndex, entity.damage, point, normal,
-                            entity.weaponKind, entity.hitstopTicks, entity.spawnHitEffect != 0);
+                            entity.weaponKind, entity.spawnHitEffect != 0);
     if (entity.knockback > 0.0f && LengthSq(normal) > 1e-8f) {
         ApplyActorBodyImpulse(world, targetIndex,
                               normal * (entity.knockback * entity.knockbackScale), point,
@@ -517,7 +517,7 @@ void ApplyLaserUltDamage(World& world, SkillEntity& entity, Vec2 end) {
         }
         entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
         skill::ApplySkillDamage(world, entity.ownerIndex, ti, entity.damage, point, normal,
-                                entity.weaponKind, entity.hitstopTicks,
+                                entity.weaponKind,
                                 entity.spawnHitEffect != 0);
         if (entity.knockback > 0.0f && LengthSq(dir) > kLaserUltMinKnockbackLengthSq) {
             ApplyActorBodyImpulse(world, ti,

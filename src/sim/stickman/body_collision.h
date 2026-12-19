@@ -62,9 +62,13 @@ struct StickBodyCache {
     float maxX = 0.0f;
     float minY = 0.0f;
     float maxY = 0.0f;
+    uint8_t builtDead = 0;
     bool valid = false;
 };
 void RefreshStickBodyCache(const World& world, const Actor& actor, StickBodyCache& cache);
+// StepStickPose 之后（姿态即当前世界坐标）的缓存刷新：offset 取 0，位置变化时整体平移。
+void RefreshStickBodyCacheCurrentPose(const World& world, const Actor& actor,
+                                      StickBodyCache& cache);
 
 bool BodyTouchingSolidTiles(const World& world, const StickBody& body, float pad);
 bool BodyTouchingBody(const StickBody& a, const StickBody& b, float pad);
@@ -94,7 +98,8 @@ void ResolveActorBodyCollisions(World& world);
 // circular entity (weapon / projectile / moving platform). Modifies entityPos/entityVel
 // and the actor's root + torso simulation; caller supplies entity mass (<=0 means static).
 bool ResolveActorVsCircleEntity(World& world, int actorIndex, Vec2& entityPos, float entityRadius,
-                                Vec2& entityVel, float entityMass, float knockbackScale = 1.0f);
+                                Vec2& entityVel, float entityMass, float knockbackScale = 1.0f,
+                                StickBodyCache* bodyCache = nullptr);
 
 // Applies a world-space impulse to one body node of an actor (normalized by actor total
 // mass) and feeds the extra limb response into arms / legs as well as root + torso.

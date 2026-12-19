@@ -9,7 +9,6 @@
       "power": 760,
       "range": 0,
       "knock": 0,
-      "hitstop": 0,
       "tags": ["invuln", "dash", "air_ok"],
       "phases": [
         { "tag": "active", "ticks": 8 },
@@ -25,7 +24,6 @@
       "power": 24,
       "range": 92,
       "knock": 560,
-      "hitstop": 4,
       "tags": ["super_armor", "rooted"],
       "phases": [
         { "tag": "windup", "ticks": 8 },

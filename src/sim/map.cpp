@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <cmath>
 #include <fstream>
@@ -765,6 +766,33 @@ bool ActorOverlapsRect(const Actor& actor, Vec2 min, Vec2 max) {
 
 } // namespace
 
+void RebuildTileCaches(TileMap& map) {
+    for (int tx = 0; tx < MAP_MAX_W; ++tx) {
+        map.solidRowsByColumn[tx] = 0u;
+        map.oneWayRowsByColumn[tx] = 0u;
+    }
+    const int w = std::clamp(map.width, 0, MAP_MAX_W);
+    const int h = std::clamp(map.height, 0, MAP_MAX_H);
+    for (int ty = 0; ty < h; ++ty) {
+        const uint32_t rowBit = 1u << static_cast<unsigned>(ty);
+        for (int tx = 0; tx < w; ++tx) {
+            if (map.solid[ty][tx] != 0) {
+                map.solidRowsByColumn[tx] |= rowBit;
+            }
+            if (map.oneWay[ty][tx] != 0) {
+                map.oneWayRowsByColumn[tx] |= rowBit;
+            }
+        }
+    }
+    map.movingPlatformMask = 0u;
+    const int entityCount = std::clamp(map.entityCount, 0, MAX_MAP_ENTITIES);
+    for (int i = 0; i < entityCount; ++i) {
+        if (map.entities[i].type == MAP_ENTITY_MOVING_PLATFORM) {
+            map.movingPlatformMask |= 1u << static_cast<unsigned>(i);
+        }
+    }
+}
+
 bool LoadMapAscii(TileMap& map, const char* path) {
     if (path == nullptr || path[0] == '\0') {
         return false;
@@ -790,7 +818,11 @@ bool LoadMapAscii(TileMap& map, const char* path) {
         }
     }
 
-    return ParseAsciiRows(map, lines);
+    if (!ParseAsciiRows(map, lines)) {
+        return false;
+    }
+    RebuildTileCaches(map);
+    return true;
 }
 
 bool LoadMapTiled(TileMap& map, const char* path) {
@@ -839,6 +871,7 @@ bool LoadMapTiled(TileMap& map, const char* path) {
         AttachEntitiesToPlatforms(result);
 
         map = result;
+        RebuildTileCaches(map);
         return true;
     } catch (const std::exception&) {
         return false;
@@ -870,6 +903,7 @@ void BuildFallbackMap(TileMap& map) {
         lines.emplace_back(row);
     }
     (void)ParseAsciiRows(map, lines);
+    RebuildTileCaches(map);
 }
 
 bool CircleAABBContact(Vec2 center, float radius, Vec2 min, Vec2 max, Vec2& outNormal,
@@ -915,9 +949,12 @@ bool CircleMovingPlatformContact(const World& world, Vec2 center, float radius, 
     float bestDepth = 0.0f;
     Vec2 bestNormal{};
     int bestIndex = -1;
-    for (int i = 0; i < world.map.entityCount && i < MAX_MAP_ENTITIES; ++i) {
+    uint32_t mask = world.map.movingPlatformMask;
+    while (mask != 0u) {
+        const int i = std::countr_zero(mask);
+        mask &= mask - 1u;
         const MapEntity& entity = world.map.entities[i];
-        if (entity.active == 0 || entity.type != MAP_ENTITY_MOVING_PLATFORM) {
+        if (entity.active == 0) {
             continue;
         }
         Vec2 normal{};

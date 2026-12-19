@@ -11,7 +11,6 @@ namespace {
 constexpr int kKatanaRushDurationTicks = 12;   // 高速冲击持续时间（tick，约 0.2 秒）
 constexpr float kKatanaRushSpeed = 560.0f;     // 高速冲击速度（沿人物指向方向，世界单位/秒）
 constexpr int kKatanaRushDamageFallback = 10;  // 武器 JSON 未配置技能伤害时的默认伤害
-constexpr int kKatanaRushHitstopTicks = 3;     // 命中停帧 tick（沿用普通攻击手感）
 
 // 打刀大招：三个新月冲击波（Space），速度/夹角等共用参数在 skill.cpp。
 constexpr int kKatanaUltDamageFallback = 20;   // 武器 JSON 未配置 ultimate_dmg 时的默认大招伤害
@@ -141,7 +140,7 @@ void UpdateKatanaRush(World& world, int actorIndex) {
             (contact.valid != 0) ? contact.normal
                                  : Vec2{attacker.katanaRushDirX, attacker.katanaRushDirY};
         ApplySkillDamage(world, actorIndex, targetIndex, damage, point, normal,
-                         static_cast<uint8_t>(WeaponKind::Katana), kKatanaRushHitstopTicks,
+                         static_cast<uint8_t>(WeaponKind::Katana),
                          true);
     }
 

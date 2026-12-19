@@ -1,4 +1,4 @@
-﻿#include <fstream>
+#include <fstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -53,7 +53,6 @@ bool LoadAbilitiesJson(const char* path, AbilityDB& outDb, std::string* outErr) 
             def.power = item.value("power", 0.0f);
             def.range = item.value("range", 0.0f);
             def.knock = item.value("knock", 0.0f);
-            def.hitstop = item.value("hitstop", 0);
 
             if (item.contains("tags")) {
                 def.tags = item.at("tags").get<std::vector<std::string>>();

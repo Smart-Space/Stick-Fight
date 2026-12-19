@@ -110,7 +110,4 @@ void StepStickPose(World& world, int actorIndex);
 // Callers exchanging momentum with another dynamic entity must apply the opposite impulse to it.
 void ApplyTorsoImpulse(StickPose& pose, const Tuning& tune, Vec2 impulse, Vec2 contactPoint);
 
-// Keep the pose frozen during hitstop (no interpolation drift).
-void HoldStickPose(Actor& actor);
-
 } // namespace sf

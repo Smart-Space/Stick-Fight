@@ -24,6 +24,8 @@ bool LoadMapTiled(TileMap& map, const char* path);
 // 按扩展名选择 Tiled（.tmj / .json）或 ASCII（.txt）加载。
 bool LoadMap(TileMap& map, const char* path);
 void BuildFallbackMap(TileMap& map);
+// 重新生成 TileMap 的列/移动平台派生索引；地图内容写入后调用一次即可。
+void RebuildTileCaches(TileMap& map);
 
 // D10 地图实体：移动平台推进与角色携带（每 tick 在控制器之前调用）。
 void StepMapEntities(World& world);

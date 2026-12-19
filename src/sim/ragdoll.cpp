@@ -432,17 +432,6 @@ void StepRagdoll(World& world, int actorIndex) {
     actor.vel = r.nodes[RAGDOLL_HIP].vel;
 }
 
-void HoldRagdollPose(Actor& actor) {
-    if (actor.dead == 0 || actor.ragdoll.active == 0) {
-        return;
-    }
-    RagdollState& r = actor.ragdoll;
-    for (int i = 0; i < RAGDOLL_NODE_COUNT; ++i) {
-        r.nodes[i].prevPos = r.nodes[i].pos;
-    }
-    actor.prevPos = actor.pos;
-}
-
 void ResolveRagdollTiles(World& world, Actor& actor) {
     if (actor.active == 0 || actor.dead == 0 || actor.ragdoll.active == 0) {
         return;

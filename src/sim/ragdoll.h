@@ -69,9 +69,6 @@ void InitRagdoll(World& world, int actorIndex, Vec2 fallDir);
 // 布娃娃积分、距离约束、地形约束与速度更新；每 tick 在角色碰撞前调用。
 void StepRagdoll(World& world, int actorIndex);
 
-// 命中冻结期间保持姿态（prevPos = pos），避免渲染插值漂移。
-void HoldRagdollPose(Actor& actor);
-
 // 角色/武器碰撞后把布娃娃节点推离地形，防止被推进平台里。
 void ResolveRagdollTiles(World& world, Actor& actor);
 

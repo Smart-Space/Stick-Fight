@@ -25,7 +25,6 @@ struct AbilityDef {
     float power = 0.0f;
     float range = 0.0f;
     float knock = 0.0f;
-    int hitstop = 0;
 };
 
 struct AbilityDB {

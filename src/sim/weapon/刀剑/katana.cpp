@@ -26,7 +26,6 @@ WeaponStrikeProfile KatanaStrike(const WeaponTuning& tuning) {
     profile.bladeStart = 0.0f;
     profile.bladeEnd = 1.0f;
     profile.damageScale = 1.0f;
-    profile.hitstopTicks = 3;
     return profile;
 }
 

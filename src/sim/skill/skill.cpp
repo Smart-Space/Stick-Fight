@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 #include "sim/skill/skill.h"
@@ -18,7 +19,6 @@ namespace {
 constexpr float kUltimateWaveSpeed = 300.0f;          // 新月冲击波飞行速度（世界单位/秒）
 constexpr float kUltimateWaveRadius = 38.0f;          // 新月冲击波碰撞半径（世界单位）
 constexpr float kUltimateWaveAngleStep = kPi / 9.0f;  // 相邻新月冲击波夹角 20°（π/9）
-constexpr int kUltimateWaveHitstopTicks = 0;          // 大招无额外停帧
 constexpr uint8_t kUltimateWaveHitEffect = 0;         // 大招无额外打击特效
 
 // 投掷光剑刃部碰撞采样。
@@ -82,9 +82,13 @@ void SolveActorSkeletonCurrent(const World& world, const Actor& actor, StickSkel
 // 圆形技能实体 vs 角色身体节点：返回是否重叠，并给出体表接触点/法向（从技能实体指向身体）。
 // outNode 可选取重叠最深的身体节点，借助其 part/limb 信息把冲击波推力施加到对应身体部位。
 bool FindCircleBodyOverlap(const World& world, const Actor& actor, Vec2 center, float radius,
-                           Vec2& outPoint, Vec2& outNormal, BodyNode* outNode = nullptr) {
-    StickBody body{};
-    BuildStickBody(world, actor, {0.0f, 0.0f}, body);
+                           Vec2& outPoint, Vec2& outNormal, BodyNode* outNode = nullptr,
+                           const StickBody* cachedBody = nullptr) {
+    StickBody localBody{};
+    if (cachedBody == nullptr) {
+        BuildStickBody(world, actor, {0.0f, 0.0f}, localBody);
+    }
+    const StickBody& body = (cachedBody != nullptr) ? *cachedBody : localBody;
     bool found = false;
     float bestDepth = 0.0f;
     for (int i = 0; i < body.count; ++i) {
@@ -114,9 +118,12 @@ bool FindCircleBodyOverlap(const World& world, const Actor& actor, Vec2 center, 
 // 旋转中的投掷光剑（中心 + 当前角度）vs 角色身体节点：按刃长均匀采样，返回重叠点/法向。
 bool FindSpinningBladeBodyOverlap(const World& world, const Actor& actor, Vec2 center, float angle,
                                   float length, float bladeRadius, Vec2& outPoint,
-                                  Vec2& outNormal) {
-    StickBody body{};
-    BuildStickBody(world, actor, {0.0f, 0.0f}, body);
+                                  Vec2& outNormal, const StickBody* cachedBody = nullptr) {
+    StickBody localBody{};
+    if (cachedBody == nullptr) {
+        BuildStickBody(world, actor, {0.0f, 0.0f}, localBody);
+    }
+    const StickBody& body = (cachedBody != nullptr) ? *cachedBody : localBody;
     const Vec2 dir = {std::cos(angle), std::sin(angle)};
     const float halfLen = std::max(0.0f, length) * 0.5f;
     bool found = false;
@@ -186,7 +193,7 @@ void HitActorWithEntity(World& world, SkillEntity& entity, int targetIndex, Vec2
     const uint8_t bit = static_cast<uint8_t>(1u << targetIndex);
     entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
     skill::ApplySkillDamage(world, entity.ownerIndex, targetIndex, entity.damage, point, normal,
-                            entity.weaponKind, entity.hitstopTicks, entity.spawnHitEffect != 0);
+                            entity.weaponKind, entity.spawnHitEffect != 0);
     if (entity.knockback > 0.0f && LengthSq(normal) > 1e-8f) {
         ApplyActorBodyImpulse(world, targetIndex,
                               normal * (entity.knockback * entity.knockbackScale), point,
@@ -211,9 +218,12 @@ void EmitSkillEffectEvent(World& world, const SkillEntity& entity, uint8_t effec
 
 bool FindSweptCircleBodyOverlap(const World& world, const Actor& actor, Vec2 start, Vec2 end,
                                 float radius, float& outFraction, Vec2& outPoint,
-                                Vec2& outNormal) {
-    StickBody body{};
-    BuildStickBody(world, actor, {0.0f, 0.0f}, body);
+                                Vec2& outNormal, const StickBody* cachedBody = nullptr) {
+    StickBody localBody{};
+    if (cachedBody == nullptr) {
+        BuildStickBody(world, actor, {0.0f, 0.0f}, localBody);
+    }
+    const StickBody& body = (cachedBody != nullptr) ? *cachedBody : localBody;
     const Vec2 segment = end - start;
     const float segmentLenSq = LengthSq(segment);
     bool found = false;
@@ -385,18 +395,20 @@ bool FindPistolTerrainHit(const World& world, const SkillEntity& entity, Vec2 st
             // 普通子弹/射线：单向平台只在从上方越过时挡下（下方可穿过）。
             const int tx0 = std::max(0, static_cast<int>(std::floor((pos.x - entity.radius) / TILE_SIZE)));
             const int tx1 = std::min(world.map.width - 1, static_cast<int>(std::floor((pos.x + entity.radius) / TILE_SIZE)));
+            const float prevY = start.y + (end.y - start.y) *
+                                            (static_cast<float>(step - 1) /
+                                             static_cast<float>(steps));
             for (int tx = tx0; tx <= tx1 && !hit; ++tx) {
-                for (int ty = 0; ty < world.map.height; ++ty) {
-                    if (world.map.oneWay[ty][tx] == 0) {
-                        continue;
-                    }
+                // 用列位图只访问该项目中的单向平台行，不再从地面扫到天空。
+                uint32_t rowMask = world.map.oneWayRowsByColumn[tx];
+                const float tileMinX = static_cast<float>(tx * TILE_SIZE);
+                const float tileMaxX = static_cast<float>((tx + 1) * TILE_SIZE);
+                while (rowMask != 0u) {
+                    const int ty = std::countr_zero(rowMask);
+                    rowMask &= rowMask - 1u;
                     const float platformTop = static_cast<float>((ty + 1) * TILE_SIZE);
-                    const float prevY = start.y + (end.y - start.y) *
-                                                       (static_cast<float>(step - 1) /
-                                                        static_cast<float>(steps));
                     if (prevY >= platformTop + entity.radius && pos.y <= platformTop + entity.radius &&
-                        pos.x + entity.radius >= static_cast<float>(tx * TILE_SIZE) &&
-                        pos.x - entity.radius <= static_cast<float>((tx + 1) * TILE_SIZE)) {
+                        pos.x + entity.radius >= tileMinX && pos.x - entity.radius <= tileMaxX) {
                         hit = true;
                         break;
                     }
@@ -526,7 +538,8 @@ bool FindPistolSkillEntityHit(const World& world, const SkillEntity& entity, int
 
 PistolCollision FindPistolProjectileCollision(const World& world, const SkillEntity& entity,
                                               Vec2 start, Vec2 end, bool checkTerrain,
-                                              bool platformsSolid) {
+                                              bool platformsSolid,
+                                              StickBodyCache* actorBodies = nullptr) {
     PistolCollision collision{};
     for (int actorIndex = 0; actorIndex < MAX_ACTORS; ++actorIndex) {
         if (actorIndex == entity.ownerIndex) {
@@ -536,11 +549,16 @@ PistolCollision FindPistolProjectileCollision(const World& world, const SkillEnt
         if (target.active == 0) {
             continue;
         }
+        const StickBody* cachedBody = nullptr;
+        if (actorBodies != nullptr) {
+            RefreshStickBodyCacheCurrentPose(world, target, actorBodies[actorIndex]);
+            cachedBody = &actorBodies[actorIndex].body;
+        }
         float fraction = 1.0f;
         Vec2 point{};
         Vec2 normal{};
         if (FindSweptCircleBodyOverlap(world, target, start, end, entity.radius, fraction,
-                                       point, normal) &&
+                                       point, normal, cachedBody) &&
             (collision.kind == PISTOL_COLLISION_NONE || fraction < collision.fraction)) {
             collision.kind = PISTOL_COLLISION_ACTOR;
             collision.actorIndex = actorIndex;
@@ -562,7 +580,8 @@ PistolCollision FindPistolProjectileCollision(const World& world, const SkillEnt
     return collision;
 }
 
-void ExplodePistolGrenade(World& world, SkillEntity& entity) {
+void ExplodePistolGrenade(World& world, SkillEntity& entity,
+                          StickBodyCache* actorBodies = nullptr) {
     for (int targetIndex = 0; targetIndex < MAX_ACTORS; ++targetIndex) {
         if (targetIndex == entity.ownerIndex) {
             continue;
@@ -571,10 +590,15 @@ void ExplodePistolGrenade(World& world, SkillEntity& entity) {
         if (target.active == 0 || target.dead != 0) {
             continue;
         }
+        const StickBody* cachedBody = nullptr;
+        if (actorBodies != nullptr) {
+            RefreshStickBodyCacheCurrentPose(world, target, actorBodies[targetIndex]);
+            cachedBody = &actorBodies[targetIndex].body;
+        }
         Vec2 point{};
         Vec2 normal{};
         if (!FindCircleBodyOverlap(world, target, entity.pos, kSkillPistolExplosionRadius,
-                                   point, normal)) {
+                                   point, normal, nullptr, cachedBody)) {
             continue;
         }
         HitActorWithEntity(world, entity, targetIndex, point, normal);
@@ -871,7 +895,7 @@ void SolveWeaponHandAim(const Actor& actor, const StickSkeleton& skeleton, Vec2&
 }
 
 void ApplySkillDamage(World& world, int attackerIndex, int targetIndex, int damage, Vec2 point,
-                      Vec2 normal, uint8_t weaponKind, int hitstopTicks, bool spawnHitEffect) {
+                      Vec2 normal, uint8_t weaponKind, bool spawnHitEffect) {
     if (!IsValidActorIndex(attackerIndex) || !IsValidActorIndex(targetIndex) ||
         attackerIndex == targetIndex || damage <= 0) {
         return;
@@ -884,10 +908,6 @@ void ApplySkillDamage(World& world, int attackerIndex, int targetIndex, int dama
     target.hp = std::max(0, target.hp - damage);
     target.lastHurtTick = world.tick; // 受伤后血条显示 1 秒的计时起点
     target.lastAttacker = static_cast<uint8_t>(attackerIndex);
-
-    if (hitstopTicks > 0) {
-        world.freezeTicks = std::max(world.freezeTicks, hitstopTicks);
-    }
 
     if (spawnHitEffect) {
         // 写入既有命中事件环形缓冲：渲染层按 weaponKind 播放原武器打击特效（特效不变）。
@@ -946,7 +966,6 @@ bool SpawnCrescentUltimate(World& world, int actorIndex, Vec2 origin, Vec2 baseD
         entity->hitMask = 0;
         entity->spawnTick = world.tick; // 同一大招批次的新月波组号（组内互不碰撞）
         entity->spawnHitEffect = kUltimateWaveHitEffect;
-        entity->hitstopTicks = kUltimateWaveHitstopTicks;
         entity->damage = damage;
         entity->knockbackScale = 1.5f; // 刀剑类大招冲击波击退冲量
         entity->ageTicks = 0;
@@ -990,7 +1009,7 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
             continue;
         }
 
-        // 技能冷却按固定 tick 递减（hitstop 期间 sim 冻结、此处不执行，冷却同步暂停）。
+        // 技能冷却按固定 tick 递减。
         if (actor.skillCooldown > 0) {
             --actor.skillCooldown;
         }
@@ -1146,6 +1165,8 @@ void StepSkillEntities(World& world) {
     }
 
     // 2) 技能实体推进与命中。
+    // 同一 tick 内角色姿态仅在技能位移时整体平移/死亡时切换，身体缓存可跨实体复用。
+    StickBodyCache actorBodies[MAX_ACTORS] = {};
     for (int ei = 0; ei < MAX_SKILL_ENTITIES; ++ei) {
         SkillEntity& entity = world.skillEntities[ei];
         if (entity.active == 0) {
@@ -1218,7 +1239,8 @@ void StepSkillEntities(World& world) {
             // 扇形飞刀与 AK 小技能子弹无视地形；AK 大招会在地形上反弹。
             const bool checkTerrain = !fan && (grenade || bounced || akUlt);
             PistolCollision collision =
-                FindPistolProjectileCollision(world, entity, start, end, checkTerrain, akUlt);
+                FindPistolProjectileCollision(world, entity, start, end, checkTerrain, akUlt,
+                                              actorBodies);
             {
                 // 所有武器都能挡子弹：连射射线与 AK 子弹被任意技能实体挡下
                 // （AK 大招反弹），其他子弹只被飞行中的投掷武器（武器本体）挡下。
@@ -1305,7 +1327,7 @@ void StepSkillEntities(World& world) {
                         kPistolProjectileMass);
                 }
                 if (grenade) {
-                    ExplodePistolGrenade(world, entity);
+                    ExplodePistolGrenade(world, entity, actorBodies);
                 } else {
                     EmitSkillEffectEvent(world, entity, HIT_EVENT_GENERIC_SMOKE);
                     entity.active = 0;
@@ -1355,7 +1377,9 @@ void StepSkillEntities(World& world) {
                 }
                 Vec2 point{};
                 Vec2 normal{};
-                if (!FindCircleBodyOverlap(world, target, entity.pos, entity.radius, point, normal)) {
+                RefreshStickBodyCacheCurrentPose(world, target, actorBodies[ti]);
+                if (!FindCircleBodyOverlap(world, target, entity.pos, entity.radius, point, normal,
+                                           nullptr, &actorBodies[ti].body)) {
                     continue;
                 }
                 HitActorWithEntity(world, entity, ti, point, normal);
@@ -1435,8 +1459,10 @@ void StepSkillEntities(World& world) {
                 }
                 Vec2 point{};
                 Vec2 normal{};
+                RefreshStickBodyCacheCurrentPose(world, target, actorBodies[ti]);
                 if (!FindSpinningBladeBodyOverlap(world, target, entity.pos, entity.angle,
-                                                  entity.length, entity.bladeRadius, point, normal)) {
+                                                  entity.length, entity.bladeRadius, point, normal,
+                                                  &actorBodies[ti].body)) {
                     // 接触断开：重新武装该目标，下一次接触可再次命中。
                     entity.hitMask = static_cast<uint8_t>(entity.hitMask & ~bit);
                     continue;
@@ -1491,7 +1517,9 @@ void StepSkillEntities(World& world) {
                 }
                 Vec2 point{};
                 Vec2 normal{};
-                if (!FindCircleBodyOverlap(world, target, entity.pos, entity.radius, point, normal)) {
+                RefreshStickBodyCacheCurrentPose(world, target, actorBodies[ti]);
+                if (!FindCircleBodyOverlap(world, target, entity.pos, entity.radius, point, normal,
+                                           nullptr, &actorBodies[ti].body)) {
                     continue;
                 }
                 const uint8_t bit = static_cast<uint8_t>(1u << ti);
@@ -1501,7 +1529,8 @@ void StepSkillEntities(World& world) {
                 Vec2 wavePos = entity.pos; // 传给圆形碰撞的副本：无限质量（mass=0）不改变冲击波
                 Vec2 waveVel = entity.vel;
                 ResolveActorVsCircleEntity(world, ti, wavePos, entity.radius, waveVel, 0.0f,
-                                           entity.knockbackScale);
+                                           entity.knockbackScale, &actorBodies[ti]);
+                actorBodies[ti].valid = false; // 推力可能整体平移姿态：下次重新从当前姿态构建
             }
 
             // 仅飞出地图外时回收（地图内无限飞行，不按时间/距离消失）。
@@ -1516,16 +1545,6 @@ void StepSkillEntities(World& world) {
 
         // 未知类型直接回收，避免占槽。
         DeactivateSkillEntity(entity);
-    }
-}
-
-void HoldSkillEntities(World& world) {
-    for (int i = 0; i < MAX_SKILL_ENTITIES; ++i) {
-        SkillEntity& entity = world.skillEntities[i];
-        if (entity.active != 0) {
-            entity.prevPos = entity.pos;
-            entity.prevAngle = entity.angle;
-        }
     }
 }
 

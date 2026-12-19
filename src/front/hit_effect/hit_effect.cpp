@@ -9,15 +9,14 @@ namespace sf::front {
 namespace {
 
 constexpr int kMaxHitEffectParticles = 512;
+// 紧凑活动池：[0, gActiveCount) 全部有效；过期时用末尾元素补齐，避免每帧扫描 512 个槽位。
 HitEffectParticle gParticles[kMaxHitEffectParticles] = {};
-int gNextWrite = 0;
+int gActiveCount = 0;
+int gOverwriteCursor = 0;
 
-Vec2 SafeNormalize(Vec2 v, Vec2 fallback) {
+float InvLengthOrZero(Vec2 v) {
     const float len = Length(v);
-    if (len <= 1e-4f) {
-        return fallback;
-    }
-    return v / len;
+    return (len > 1e-4f) ? (1.0f / len) : 0.0f;
 }
 
 } // namespace
@@ -25,17 +24,13 @@ Vec2 SafeNormalize(Vec2 v, Vec2 fallback) {
 void AddHitEffectParticle(const HitEffectParticle& particle) {
     HitEffectParticle p = particle;
     p.active = 1;
-    // 优先复用空槽，池满时覆盖最旧槽位，避免渲染层动态分配。
-    for (int i = 0; i < kMaxHitEffectParticles; ++i) {
-        const int slot = (gNextWrite + i) % kMaxHitEffectParticles;
-        if (gParticles[slot].active == 0) {
-            gParticles[slot] = p;
-            gNextWrite = (slot + 1) % kMaxHitEffectParticles;
-            return;
-        }
+    if (gActiveCount < kMaxHitEffectParticles) {
+        gParticles[gActiveCount++] = p;
+        return;
     }
-    gParticles[gNextWrite] = p;
-    gNextWrite = (gNextWrite + 1) % kMaxHitEffectParticles;
+    // 池满时覆盖最旧槽位（确定性循环游标），单次生成 O(1)。
+    gParticles[gOverwriteCursor] = p;
+    gOverwriteCursor = (gOverwriteCursor + 1) % kMaxHitEffectParticles;
 }
 
 void SpawnHitEffect(const HitEvent& event) {
@@ -108,16 +103,15 @@ void hit_effect::SpawnGenericSmoke(const HitEvent& event) {
 
 void UpdateHitEffects(float dt) {
     const float step = Clamp(dt, 0.0f, 0.05f);
-    if (step <= 0.0f) {
+    if (step <= 0.0f || gActiveCount == 0) {
         return;
     }
-    for (HitEffectParticle& p : gParticles) {
-        if (p.active == 0) {
-            continue;
-        }
+    for (int i = 0; i < gActiveCount;) {
+        HitEffectParticle& p = gParticles[i];
         p.age += step;
         if (p.age >= p.life) {
             p.active = 0;
+            gParticles[i] = gParticles[--gActiveCount];
             continue;
         }
         p.vel.y -= p.gravity * step;
@@ -127,12 +121,28 @@ void UpdateHitEffects(float dt) {
             p.vel.y *= damp;
         }
         p.pos += p.vel * step;
+        ++i;
     }
 }
 
 void DrawHitEffects(const Camera& cam) {
-    for (const HitEffectParticle& p : gParticles) {
-        if (p.active == 0 || p.life <= 0.0f) {
+    if (gActiveCount == 0) {
+        return;
+    }
+    const float zoom = cam.zoom;
+    const float halfW = static_cast<float>(cam.screenW) * 0.5f;
+    const float halfH = static_cast<float>(cam.screenH) * 0.5f;
+    auto ToScreen = [&](Vec2 world) -> Vector2 {
+        return {(world.x - cam.centerX) * zoom + halfW, halfH - (world.y - cam.centerY) * zoom};
+    };
+    constexpr int kThreadSegments = 4;
+    const float threadStep = 2.4f / static_cast<float>(kThreadSegments);
+    const float threadStepSin = std::sin(threadStep);
+    const float threadStepCos = std::cos(threadStep);
+
+    for (int i = 0; i < gActiveCount; ++i) {
+        const HitEffectParticle& p = gParticles[i];
+        if (p.life <= 0.0f) {
             continue;
         }
         const float t = Clamp(p.age / p.life, 0.0f, 1.0f);
@@ -143,41 +153,52 @@ void DrawHitEffects(const Camera& cam) {
         if (color.a == 0) {
             continue;
         }
-        const Vec2 dir = SafeNormalize(p.vel, {1.0f, 0.0f});
-        const float lineW = std::max(1.0f, p.width * cam.zoom);
+        const float lineW = std::max(1.0f, p.width * zoom);
 
         if (p.style == HIT_FX_SPARK) {
+            const float invLen = InvLengthOrZero(p.vel);
+            const Vec2 dir = (invLen > 0.0f) ? (p.vel * invLen) : Vec2{1.0f, 0.0f};
             const float tail = p.tail * (1.0f - 0.35f * t);
-            const Vec2 tailPoint = p.pos - dir * tail;
-            DrawLineEx(cam.ToScreen(p.pos), cam.ToScreen(tailPoint), lineW, color);
+            const Vector2 head = ToScreen(p.pos);
+            const Vector2 tailScreen = ToScreen(p.pos - dir * tail);
+            DrawLineEx(head, tailScreen, lineW, color);
             const float headR = std::max(0.8f, lineW * 0.45f);
-            DrawFilledCircle(cam.ToScreen(p.pos), headR, color);
+            DrawFilledCircle(head, headR, color);
         } else if (p.style == HIT_FX_THREAD) {
             // 红色血丝：沿速度方向拖出一条略带弯曲的细线。
+            const float invLen = InvLengthOrZero(p.vel);
+            const Vec2 dir = (invLen > 0.0f) ? (p.vel * invLen) : Vec2{1.0f, 0.0f};
             const Vec2 side = {-dir.y, dir.x};
-            constexpr int kSegments = 4;
-            Vector2 pts[kSegments + 1];
-            for (int i = 0; i <= kSegments; ++i) {
-                const float u = static_cast<float>(i) / static_cast<float>(kSegments);
-                const float bow = std::sin(p.curve + u * 2.4f + p.age * 5.0f) * p.tail * 0.16f * u;
+            Vector2 pts[kThreadSegments + 1];
+            const float baseAngle = p.curve + p.age * 5.0f;
+            float sinA = std::sin(baseAngle);
+            float cosA = std::cos(baseAngle);
+            for (int s = 0; s <= kThreadSegments; ++s) {
+                const float u = static_cast<float>(s) / static_cast<float>(kThreadSegments);
+                const float bow = sinA * p.tail * 0.16f * u;
                 const Vec2 world = p.pos - dir * (p.tail * u) + side * bow;
-                pts[i] = cam.ToScreen(world);
+                pts[s] = ToScreen(world);
+                const float nextSin = sinA * threadStepCos + cosA * threadStepSin;
+                const float nextCos = cosA * threadStepCos - sinA * threadStepSin;
+                sinA = nextSin;
+                cosA = nextCos;
             }
-            for (int i = 0; i < kSegments; ++i) {
-                DrawLineEx(pts[i], pts[i + 1], lineW, color);
+            for (int s = 0; s < kThreadSegments; ++s) {
+                DrawLineEx(pts[s], pts[s + 1], lineW, color);
             }
         } else if (p.style == HIT_FX_SMOKE) {
-            const float radius = std::max(1.0f, (p.width + t * p.tail) * cam.zoom);
-            DrawFilledCircle(cam.ToScreen(p.pos), radius, color);
+            const float radius = std::max(1.0f, (p.width + t * p.tail) * zoom);
+            DrawFilledCircle(ToScreen(p.pos), radius, color);
         }
     }
 }
 
 void ClearHitEffects() {
-    for (HitEffectParticle& p : gParticles) {
-        p.active = 0;
+    for (int i = 0; i < gActiveCount; ++i) {
+        gParticles[i].active = 0;
     }
-    gNextWrite = 0;
+    gActiveCount = 0;
+    gOverwriteCursor = 0;
 }
 
 } // namespace sf::front

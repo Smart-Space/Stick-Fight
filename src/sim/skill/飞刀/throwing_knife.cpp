@@ -14,7 +14,6 @@ constexpr float kThrowingKnifeThrowSpeed = 560.0f;        // 掷出初速度（�
 constexpr float kThrowingKnifeThrowMaxDistance = 460.0f; // 掷出最大距离（世界单位）
 constexpr float kThrowingKnifeThrowReturnSpeed = 640.0f; // 飞回速度（世界单位/秒）
 constexpr float kThrowingKnifeThrowCatchRadius = 15.0f;  // 回到手心的捕获半径（世界单位）
-constexpr int kThrowingKnifeThrowHitstopTicks = 2;       // 飞刀命中停帧 tick
 constexpr int kThrowingKnifeThrowMaxLifeTicks = 720;     // 飞出+飞回总存活上限
 constexpr float kThrowingKnifeBladeRadiusMin = 2.0f;      // 刃部碰撞半径下限（世界单位）
 constexpr float kThrowingKnifeWeaponLengthMin = 4.0f;     // 武器长度下限（世界单位）
@@ -35,7 +34,6 @@ constexpr float kThrowingKnifeFanSpeed = 640.0f;          // 飞刀飞行速度�
 constexpr float kThrowingKnifeFanRadius = 2.5f;           // 飞刀碰撞半径（世界单位）
 constexpr float kThrowingKnifeFanMaxDistance = 520.0f;    // 最大飞行距离（世界单位）
 constexpr int kThrowingKnifeFanLifeTicks = 240;           // 安全存活上限（4 秒）
-constexpr int kThrowingKnifeFanHitstopTicks = 2;          // 命中停帧 tick
 constexpr int kThrowingKnifeFanDamageFallback = 15;       // JSON 未配置 ultimate_dmg 时的单把飞刀伤害
 
 int ResolveKnifeThrowDamage(const Actor& actor) {
@@ -87,7 +85,6 @@ bool ActivateThrowingKnifeSmall(World& world, int actorIndex, const StickSkeleto
     entity->hitMask = 0;
     entity->weaponHitMask = 0;
     entity->spawnHitEffect = 1; // 命中沿用飞刀专属打击特效
-    entity->hitstopTicks = kThrowingKnifeThrowHitstopTicks;
     entity->damage = ResolveKnifeThrowDamage(actor);
     entity->ageTicks = 0;
     entity->lifeTicks = kThrowingKnifeThrowMaxLifeTicks;
@@ -177,7 +174,6 @@ bool ActivateThrowingKnifeUltimate(World& world, int actorIndex, const StickSkel
         entity->weaponKind = static_cast<uint8_t>(WeaponKind::ThrowingKnife);
         entity->hitMask = 0;
         entity->spawnHitEffect = 1;
-        entity->hitstopTicks = kThrowingKnifeFanHitstopTicks;
         entity->damage = damage;
         entity->lifeTicks = kThrowingKnifeFanLifeTicks;
         entity->pos = origin;

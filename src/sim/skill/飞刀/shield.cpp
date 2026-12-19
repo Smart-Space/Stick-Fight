@@ -22,7 +22,6 @@ constexpr int kShieldThrowOutboundTicks = 110;        // 飞出阶段最长 tick
 constexpr float kShieldThrowReturnSpeed = 680.0f;     // 返程追手速度（世界单位/秒）
 constexpr float kShieldThrowReturnSteerAccel = 3200.0f; // 返程追手转向加速度（世界单位/秒²）
 constexpr float kShieldThrowCatchRadius = 18.0f;      // 回到手心的捕获半径（世界单位）
-constexpr int kShieldThrowHitstopTicks = 2;           // 飞盾命中停帧 tick
 constexpr int kShieldThrowLifeTicks = 480;            // 飞盾安全存活上限（8 秒）
 constexpr float kShieldThrowRadiusMin = 7.0f;         // 飞盾碰撞半径下限（世界单位）
 constexpr float kShieldThrowRadiusScale = 0.72f;      // 盾面碰撞半径 = 长度 * 该比例
@@ -38,7 +37,6 @@ constexpr int kShieldThrowTerrainSubSteps = 4;        // 飞盾撞地形检测�
 constexpr int kShieldWaveDamageFallback = 8;         // JSON 未配置时的慢速新月伤害
 constexpr float kShieldWaveSpeed = 175.0f;           // 比刀剑大招更慢的新月速度（世界单位/秒）
 constexpr float kShieldWaveRadius = 36.0f;           // 新月碰撞半径（世界单位）
-constexpr int kShieldWaveHitstopTicks = 0;           // 新月命中不额外停帧
 
 // 盾牌大招：以盾为起点的隔离光圈（Space）。
 constexpr int kShieldRingDamageFallback = 5;         // JSON 未配置 ultimate_dmg 时的固定 5 点伤害
@@ -47,7 +45,6 @@ constexpr float kShieldRingStartRadius = 10.0f;      // 光圈起始半径（世
 constexpr float kShieldRingMaxRadius = 240.0f;       // 光圈最大半径（世界单位）
 constexpr float kShieldRingKnockback = 720.0f;       // 光圈弹飞敌人施加的冲量
 constexpr float kShieldRingHitPad = 12.0f;           // 判定敌人被光圈扫到时附加的身体半径
-constexpr int kShieldRingHitstopTicks = 0;           // 光圈命中不额外停帧
 
 float ShieldCross2(Vec2 a, Vec2 b) {
     return a.x * b.y - a.y * b.x;
@@ -287,7 +284,7 @@ void ResolveShieldActors(World& world, SkillEntity& entity, float radius) {
         if (target.dead == 0 && (entity.hitMask & bit) == 0) {
             entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
             skill::ApplySkillDamage(world, entity.ownerIndex, ti, entity.damage, point,
-                                    normal * (-1.0f), entity.weaponKind, entity.hitstopTicks,
+                                    normal * (-1.0f), entity.weaponKind,
                                     entity.spawnHitEffect != 0);
         }
     }
@@ -453,7 +450,6 @@ bool ActivateShieldSmall(World& world, int actorIndex, const StickSkeleton& skel
         entity->hitMask = 0;
         entity->weaponHitMask = 0;
         entity->spawnHitEffect = 1;
-        entity->hitstopTicks = kShieldThrowHitstopTicks;
         entity->damage = ResolveShieldThrowDamage(actor);
         entity->ageTicks = 0;
         entity->lifeTicks = kShieldThrowLifeTicks;
@@ -495,7 +491,6 @@ bool ActivateShieldSmall(World& world, int actorIndex, const StickSkeleton& skel
     entity->weaponHitMask = 0;
     entity->spawnTick = world.tick;
     entity->spawnHitEffect = 1;
-    entity->hitstopTicks = kShieldWaveHitstopTicks;
     entity->damage = ResolveShieldWaveDamage(actor);
     entity->ageTicks = 0;
     entity->lifeTicks = 0;
@@ -539,7 +534,6 @@ bool ActivateShieldUltimate(World& world, int actorIndex, const StickSkeleton& s
     entity->phase = 0;
     entity->hitMask = 0;
     entity->spawnHitEffect = 1;
-    entity->hitstopTicks = kShieldRingHitstopTicks;
     entity->damage = ResolveShieldUltimateDamage(actor);
     entity->knockback = kShieldRingKnockback;
     entity->ageTicks = 0;
@@ -674,7 +668,7 @@ void UpdateShieldRing(World& world, int entityIndex) {
         const Vec2 point = target.pos - away * 12.0f;
         if (target.dead == 0) {
             skill::ApplySkillDamage(world, entity.ownerIndex, ti, entity.damage, point, away,
-                                    entity.weaponKind, entity.hitstopTicks,
+                                    entity.weaponKind,
                                     entity.spawnHitEffect != 0);
         }
         if (entity.knockback > 0.0f) {

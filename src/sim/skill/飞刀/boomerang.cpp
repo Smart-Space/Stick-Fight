@@ -31,7 +31,6 @@ constexpr int kBoomerangOutboundTicks = 130;             // 去程最长 tick（
 constexpr float kBoomerangReturnSpeed = 660.0f;          // 返程追手速度（世界单位/秒）
 constexpr float kBoomerangReturnSteerAccel = 3000.0f;    // 返程追手转向加速度（世界单位/秒²）
 constexpr float kBoomerangCatchRadius = 18.0f;           // 回到手心的捕获半径（世界单位）
-constexpr int kBoomerangHitstopTicks = 2;                // 命中停帧 tick
 constexpr int kBoomerangLifeTicks = 900;                 // 抛掷安全存活上限（15 秒）
 constexpr float kBoomerangRadiusMin = 8.0f;              // 碰撞半径下限（世界单位）
 constexpr float kBoomerangRadiusScale = 0.45f;           // 碰撞半径 = 长度 * 该比例
@@ -49,7 +48,6 @@ constexpr float kBoomerangFanSpeed = 640.0f;             // 飞镖飞行速度�
 constexpr float kBoomerangFanRadius = 2.5f;              // 飞镖碰撞半径（世界单位）
 constexpr float kBoomerangFanMaxDistance = 520.0f;       // 最大飞行距离（世界单位）
 constexpr int kBoomerangFanLifeTicks = 240;              // 安全存活上限（4 秒）
-constexpr int kBoomerangFanHitstopTicks = 2;             // 命中停帧 tick
 constexpr int kBoomerangFanDamageFallback = 20;          // JSON 未配置 ultimate_dmg 时的单枚伤害
 constexpr float kBoomerangWeaponLengthMin = 4.0f;        // 武器长度下限（世界单位）
 
@@ -272,7 +270,7 @@ void ResolveBoomerangActors(World& world, SkillEntity& entity, float radius) {
         if (target.dead == 0 && (entity.hitMask & bit) == 0) {
             entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
             skill::ApplySkillDamage(world, entity.ownerIndex, ti, entity.damage, point,
-                                    normal * (-1.0f), entity.weaponKind, entity.hitstopTicks,
+                                    normal * (-1.0f), entity.weaponKind,
                                     entity.spawnHitEffect != 0);
         }
     }
@@ -422,7 +420,6 @@ bool ActivateBoomerangSmall(World& world, int actorIndex, const StickSkeleton& s
     entity->hitMask = 0;
     entity->weaponHitMask = 0;
     entity->spawnHitEffect = 1; // 命中沿用回旋镖专属打击特效
-    entity->hitstopTicks = kBoomerangHitstopTicks;
     entity->damage = farThrow ? ResolveBoomerangFarDamage(actor) : ResolveBoomerangWaveDamage(actor);
     entity->ageTicks = 0;
     entity->lifeTicks = kBoomerangLifeTicks;
@@ -513,7 +510,6 @@ bool ActivateBoomerangUltimate(World& world, int actorIndex, const StickSkeleton
         entity->weaponKind = static_cast<uint8_t>(WeaponKind::Boomerang);
         entity->hitMask = 0;
         entity->spawnHitEffect = 1;
-        entity->hitstopTicks = kBoomerangFanHitstopTicks;
         entity->damage = damage;
         entity->lifeTicks = kBoomerangFanLifeTicks;
         entity->pos = origin;

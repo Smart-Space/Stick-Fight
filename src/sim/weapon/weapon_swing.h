@@ -57,9 +57,6 @@ int SampleHeldWeaponBody(const WeaponTuning& wt, const WeaponPose& pose,
                          const WeaponStrikeProfile& strike, float startRatio, float endRatio,
                          int count, Vec2* outPoints, float* outRadii, float* outAlong);
 
-// Hitstop 期间冻结武器姿态，保证渲染插值不漂移。
-void HoldWeaponPose(Actor& actor);
-
 // 根据握点与武器角度求出尖端位置。
 void SolveWeaponSkeleton(const WeaponTuning& weaponTuning, const WeaponPose& pose, Vec2 grip,
                          WeaponSkeleton& out);

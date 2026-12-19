@@ -52,7 +52,6 @@ struct SkillEntity {
     int bounceCount = 0;     // 已反弹次数
     int lifeTicks = 0;       // 最大存活 tick（<=0 表示不按时间过期）
     int damage = 0;          // 命中伤害
-    int hitstopTicks = 0;    // 命中时写入 world.freezeTicks 的停帧 tick
     float knockback = 0.0f;  // 命中角色时施加的击退冲量（0 = 不击退）
     float knockbackScale = 1.0f; // 冲击波/投掷武器碰撞传递到角色的击退冲量倍率
     Vec2 pos{};              // 当前世界位置（光球/飞剑中心/冲击波中心）
