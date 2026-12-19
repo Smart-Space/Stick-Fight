@@ -236,7 +236,7 @@ void DrawSkillHud(const HudInfo& hud, const Camera& cam, float scale) {
 
 } // namespace
 
-void DrawWorld(const World& world, float alpha, const Camera& cam) {
+void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRenderStyle* style) {
     // 背景铺满整个窗口，使边框贴着窗口边缘，而不是在地图范围周围留白。
     const float screenW = static_cast<float>(cam.screenW);
     const float screenH = static_cast<float>(cam.screenH);
@@ -417,7 +417,13 @@ void DrawWorld(const World& world, float alpha, const Camera& cam) {
         }
 
         // Stickman body (IK legs / ragdoll after death).
-        DrawStickman(world, actor, i, a, cam);
+        if (i == 0 && style != nullptr && style->overrideActor0Color) {
+            StickmanLook look = MatchStickmanLook(world, i);
+            look.body = style->actor0Color;
+            DrawStickmanWithLook(world, actor, a, cam, look);
+        } else {
+            DrawStickman(world, actor, i, a, cam);
+        }
     }
 
     // D9 技能实体绘制在人物之上、头顶状态条之下。
@@ -490,8 +496,56 @@ void DrawWorld(const World& world, float alpha, const Camera& cam) {
     DrawRectangleRec({screenW - b, 0.0f, b, screenH}, kBorder);
 }
 
+void DrawCrownOverhead(const World& world, int actorIndex, float alpha, const Camera& cam) {
+    if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
+        return;
+    }
+    const sf::Actor& actor = world.actors[actorIndex];
+    if (actor.active == 0 || actor.dead != 0) {
+        return;
+    }
+    sf::StickSkeleton skel{};
+    sf::SolveStickSkeleton(world.tune, actor.pose, skel);
+    const float headRadius = std::max(1.0f, world.tune.headRadius);
+    const Vector2 center = cam.ToScreen({skel.head.x, skel.head.y + headRadius + 8.0f});
+    const float crownW = std::max(16.0f, headRadius * 2.3f * cam.zoom);
+    const float crownH = std::max(8.0f, headRadius * 1.15f * cam.zoom);
+    const float halfW = crownW * 0.5f;
+    const float baseTop = center.y - crownH * 0.42f;
+    const Color gold{255, 198, 52, 255};
+    const Color goldDark{176, 118, 16, 255};
+    const Color gem{78, 190, 255, 255};
+    (void)alpha;
+
+    // Base band.
+    DrawRectangleRec({center.x - halfW, baseTop, crownW, crownH * 0.42f}, goldDark);
+    DrawRectangleRec({center.x - halfW + 1.5f * cam.zoom, baseTop + 1.5f * cam.zoom,
+                      crownW - 3.0f * cam.zoom, crownH * 0.42f - 3.0f * cam.zoom},
+                     gold);
+
+    // Three spikes (left, center taller, right).
+    auto Spike = [&](float xBase, float halfSpike, float tipX, float tipY) {
+        const float y0 = baseTop;
+        DrawTriangleVisible({tipX, tipY}, {xBase - halfSpike, y0}, {xBase + halfSpike, y0}, gold);
+    };
+    const float spikeHalf = crownW / 6.0f;
+    Spike(center.x - halfW + spikeHalf, spikeHalf, center.x - halfW + spikeHalf * 1.2f,
+          baseTop - crownH * 0.62f);
+    Spike(center.x, spikeHalf, center.x, baseTop - crownH * 1.05f);
+    Spike(center.x + halfW - spikeHalf, spikeHalf, center.x + halfW - spikeHalf * 1.2f,
+          baseTop - crownH * 0.62f);
+
+    // Jewels on the band.
+    const float gemR = std::max(1.2f, crownH * 0.10f);
+    const float gemY = baseTop + crownH * 0.21f;
+    DrawFilledCircle({center.x - halfW * 0.5f, gemY}, gemR, gem);
+    DrawFilledCircle({center.x, gemY}, gemR, Color{255, 92, 112, 255});
+    DrawFilledCircle({center.x + halfW * 0.5f, gemY}, gemR, gem);
+}
+
 void DrawHud(const HudInfo& hud, const Camera& cam, float uiScale) {
     const float s = (uiScale > 0.1f) ? uiScale : 1.0f;
+#if defined(SF_DEBUG_UI) && SF_DEBUG_UI
     char line1[160];
     char line2[200];
     char line3[200];
@@ -499,11 +553,7 @@ void DrawHud(const HudInfo& hud, const Camera& cam, float uiScale) {
     std::snprintf(line1, sizeof(line1), "StickFight - D3 stickman | FPS %d | tick %d", hud.fps, hud.tick);
     std::snprintf(line2, sizeof(line2),
                   "A/D move  W charge jump  S fast fall  E weapon skill  Space ult");
-#if defined(SF_DEBUG_UI) && SF_DEBUG_UI
     std::snprintf(line3, sizeof(line3), "R reset  F1 show/hide ImGui debug panel");
-#else
-    line3[0] = '\0';
-#endif
 
     const int fontSize = std::max(1, static_cast<int>(std::lround(18.0f * s)));
     const int lineH = static_cast<int>(std::lround(23.0f * s));
@@ -514,9 +564,11 @@ void DrawHud(const HudInfo& hud, const Camera& cam, float uiScale) {
     // 无边框/无底框的 HUD 文字，在明亮背景上使用深色。
     DrawText(line1, x, y, fontSize, kTextPrimary);
     DrawText(line2, x, y + lineH, fontSize, kTextSecondary);
-    if (line3[0] != '\0') {
-        DrawText(line3, x, y + lineH * 2, fontSize, kTextSecondary);
-    }
+    DrawText(line3, x, y + lineH * 2, fontSize, kTextSecondary);
+#else
+    (void)hud.fps;
+    (void)hud.tick;
+#endif
 
     // D9 右下角技能 UI（圆形技能图标 + 灰色半透明扇形冷却面板）。
     DrawSkillHud(hud, cam, s);

@@ -16,6 +16,7 @@
 #include "front/camera.h"
 #include "front/hit_effect/hit_effect.h"
 #include "front/input.h"
+#include "front/release/release_app.h"
 #include "front/render.h"
 #include "front/tuning_io.h"
 #include "front/ui.h"
@@ -335,6 +336,17 @@ int RunApp() {
         }
         TraceLog(LOG_INFO, "Loaded %d bot module(s)", botHost.ModuleCount());
     }
+
+#if !defined(SF_DEBUG_UI) || !SF_DEBUG_UI
+    // D13：Release 走完整菜单/对局流程；Debug 继续使用下方 F1 调参直开流程。
+    {
+        const int releaseCode = front::RunReleaseApp(root, weapons, liveTune, botHost);
+        botHost.Shutdown();
+        front::audio::Shutdown();
+        CloseWindow();
+        return releaseCode;
+    }
+#endif
 
     auto assignWeaponDef = [&](Actor& actor, const WeaponDef& def, bool forceReset) {
         const bool weaponChanged = (actor.weaponKind != def.kind);

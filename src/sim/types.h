@@ -44,16 +44,20 @@ enum ActorControl : uint8_t {
 struct MatchSetup {
     uint8_t mode = MATCH_BOT_1V3;
     uint8_t playerCount = 4; // 仅正常多人使用，范围 2..4
+    uint8_t botCount = 3;    // 仅人机模式使用：1..3 个 Bot（Release 菜单可选）
+    uint8_t freeForAll = 0;  // 人机模式是否各自独立阵营（Release 大乱斗）
     uint32_t shuffleSeed = 0; // 0 表示使用 WorldInit 的 seed
 };
 static_assert(std::is_trivially_copyable_v<MatchSetup>, "MatchSetup must stay trivially copyable");
 
 // 已解析的对局信息（POD，随 World 快照复制）：
 // - actorSpawn 为角色分配到的出生点槽位（0..3，对应地图 spawn1..spawn4）；
-// - actorTeam 在人机模式为 0=用户 / 1=敌人，在正常多人为各自独立阵营（等于角色下标）。
+// - actorTeam 在人机模式为 0=用户 / 1=敌人（freeForAll 时等于角色下标），
+//   在正常多人为各自独立阵营（等于角色下标）。
 struct MatchInfo {
     uint8_t mode = MATCH_BOT_1V3;
     uint8_t playerCount = 4;
+    uint8_t botCount = 3;
     uint8_t actorCount = MAX_ACTORS;
     uint8_t actorActive[MAX_ACTORS] = {1, 1, 1, 1};
     uint8_t actorTeam[MAX_ACTORS] = {0, 1, 1, 1};
@@ -328,6 +332,7 @@ struct Actor {
     uint8_t dead = 0;
     int lastHurtTick = -1000000;
     int deathTick = 0;
+    uint8_t lastAttacker = 0xFF; // 最近一次伤害来源角色下标（0xFF = 环境/无）
     RagdollState ragdoll{};
 
     // Stickman pose state (hip spring + legs, see sim/stickman/).

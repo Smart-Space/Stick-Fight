@@ -25,6 +25,8 @@
 #include "hit_effect/手枪/pistol.cpp"
 #include "hit_effect/手枪/laser.cpp"
 #include "render.cpp"
+#include "release/customize_ui.cpp"
+#include "release/release_app.cpp"
 #include "tuning_io.cpp"
 #include "ui.cpp"
 #include "app.cpp"

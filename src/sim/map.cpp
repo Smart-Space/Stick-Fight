@@ -1071,6 +1071,7 @@ void StepMapTriggers(World& world) {
                 if (entity.spikeDamage > 0) {
                     actor.hp = std::max(0, actor.hp - entity.spikeDamage);
                     actor.lastHurtTick = world.tick;
+                    actor.lastAttacker = 0xFF;
                 }
                 Vec2 normal = Normalize(entity.spikeDir);
                 if (LengthSq(normal) <= 0.5f) {

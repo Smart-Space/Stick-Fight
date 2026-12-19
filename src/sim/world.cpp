@@ -61,14 +61,17 @@ MatchInfo ResolveMatchInfo(uint32_t seed, const MatchSetup* setup) {
             info.spawnSlotsUsed[slots[i]] = 1;
         }
     } else {
-        // 人机 1v3：玩家占出生点 1，三个敌人分别占 2/3/4；玩家蓝队，敌人红队。
-        info.playerCount = MAX_ACTORS;
-        info.actorCount = MAX_ACTORS;
+        // 人机模式：玩家占出生点 1，Bot 占后续出生点；freeForAll 时每个 Bot 各自独立阵营。
+        const int bots = std::clamp(static_cast<int>(req.botCount), 1, MAX_ACTORS - 1);
+        info.botCount = static_cast<uint8_t>(bots);
+        info.playerCount = static_cast<uint8_t>(1 + bots);
+        info.actorCount = static_cast<uint8_t>(1 + bots);
         for (int i = 0; i < MAX_ACTORS; ++i) {
-            info.actorActive[i] = 1;
-            info.actorTeam[i] = (i == 0) ? 0 : 1;
-            info.actorSpawn[i] = static_cast<uint8_t>(i);
-            info.spawnSlotsUsed[i] = 1;
+            const bool used = (i <= bots);
+            info.actorActive[i] = used ? 1 : 0;
+            info.actorTeam[i] = (i == 0) ? 0 : (req.freeForAll != 0 ? static_cast<uint8_t>(i) : 1);
+            info.actorSpawn[i] = used ? static_cast<uint8_t>(i) : 0;
+            info.spawnSlotsUsed[i] = used ? 1 : 0;
         }
     }
     return info;

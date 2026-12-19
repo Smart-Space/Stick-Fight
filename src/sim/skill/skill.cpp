@@ -883,6 +883,7 @@ void ApplySkillDamage(World& world, int attackerIndex, int targetIndex, int dama
 
     target.hp = std::max(0, target.hp - damage);
     target.lastHurtTick = world.tick; // 受伤后血条显示 1 秒的计时起点
+    target.lastAttacker = static_cast<uint8_t>(attackerIndex);
 
     if (hitstopTicks > 0) {
         world.freezeTicks = std::max(world.freezeTicks, hitstopTicks);

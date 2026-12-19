@@ -57,6 +57,7 @@ void StepCombat(World& world) {
             attacker.weaponHitMask = static_cast<uint8_t>(attacker.weaponHitMask | bit);
             target.hp = std::max(0, target.hp - damage);
             target.lastHurtTick = world.tick;
+            target.lastAttacker = static_cast<uint8_t>(attackerIndex);
 
             if (strike.hitstopTicks > 0) {
                 world.freezeTicks = std::max(world.freezeTicks, strike.hitstopTicks);

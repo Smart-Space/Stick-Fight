@@ -31,4 +31,8 @@ StickmanLook MatchStickmanLook(const World& world, int actorIndex);
 // Must be called between BeginDrawing/EndDrawing.
 void DrawStickman(const World& world, const Actor& actor, int actorIndex, float alpha, const Camera& cam);
 
+// Same drawing routine with an explicit render-only look (menu preview / local player color).
+void DrawStickmanWithLook(const World& world, const Actor& actor, float alpha, const Camera& cam,
+                          StickmanLook look);
+
 } // namespace sf::front

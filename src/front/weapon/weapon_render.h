@@ -69,4 +69,9 @@ void DrawHammer(const WeaponRenderContext& ctx);
 void DrawWeapon(const World& world, const Actor& actor, const StickSkeleton& skeleton, float alpha,
                 const Camera& cam, Color actorColor);
 
+// 仅渲染武器外观（不依赖 Actor/World）：把武器真实造型等比缩放并居中绘入
+// 逻辑坐标 bounds（uiScale 与界面缩放一致）。用于主菜单与暂停面板的图标/预览。
+void DrawWeaponPreview(WeaponKind kind, const WeaponTuning& tuning, Rectangle bounds,
+                       Color actorColor, float uiScale);
+
 } // namespace sf::front

@@ -104,12 +104,12 @@ StickmanLook MatchStickmanLook(const World& world, int actorIndex) {
     return look;
 }
 
-void DrawStickman(const World& world, const Actor& actor, int actorIndex, float alpha, const Camera& cam) {
+void DrawStickmanWithLook(const World& world, const Actor& actor, float alpha, const Camera& cam,
+                          StickmanLook look) {
     if (actor.active == 0) {
         return;
     }
 
-    StickmanLook look = MatchStickmanLook(world, actorIndex);
     const Tuning& t = world.tune;
     const StickPose& pose = actor.pose;
 
@@ -194,6 +194,14 @@ void DrawStickman(const World& world, const Actor& actor, int actorIndex, float 
     DrawFilledCircle(cam.ToScreen(skel.head), headScreenR, look.body);
 
     DrawHeadgear(cam, look, skel.head, t.headRadius, facing);
+}
+
+void DrawStickman(const World& world, const Actor& actor, int actorIndex, float alpha,
+                  const Camera& cam) {
+    if (actor.active == 0) {
+        return;
+    }
+    DrawStickmanWithLook(world, actor, alpha, cam, MatchStickmanLook(world, actorIndex));
 }
 
 } // namespace sf::front

@@ -1,0 +1,342 @@
+#include "front/release/customize_ui.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "front/weapon/weapon_render.h"
+
+namespace sf::front::release_ui {
+
+namespace {
+
+const ColorChoice kPlayerColors[kColorCount] = {
+    {"Blue", {64, 132, 240, 255}},   {"Orange", {255, 150, 60, 255}},
+    {"Yellow", {245, 196, 64, 255}}, {"Green", {86, 196, 112, 255}},
+    {"Cyan", {64, 200, 214, 255}},   {"Purple", {174, 112, 232, 255}},
+    {"Pink", {240, 120, 170, 255}},  {"Lime", {150, 220, 80, 255}},
+};
+
+constexpr Color kTextSecondary{84, 104, 134, 255};
+constexpr Color kAccentBlue{64, 132, 240, 255};
+
+constexpr float kPopupPad = 10.0f;
+constexpr float kPopupHeaderH = 30.0f;
+constexpr int kPopupColumns = 2;
+constexpr int kPopupVisibleRows = 3;
+constexpr float kPopupCellH = 58.0f;
+constexpr float kPopupRowGap = 8.0f;
+constexpr float kPopupColGap = 8.0f;
+constexpr float kPopupScrollbarW = 7.0f;
+constexpr float kPopupScrollbarGap = 7.0f;
+constexpr float kPopupMinW = 286.0f;
+constexpr float kPopupWheelStep = 48.0f;
+
+Rectangle Px(Rectangle r, float s) {
+    return {r.x * s, r.y * s, r.width * s, r.height * s};
+}
+
+bool PointInRect(Vector2 p, Rectangle r) {
+    return p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
+}
+
+void DrawTextLeft(const char* text, float x, float y, float fontSize, Color color, float s) {
+    const int fs = std::max(1, static_cast<int>(std::lround(fontSize * s)));
+    DrawText(text, static_cast<int>(std::lround(x * s)), static_cast<int>(std::lround(y * s)), fs,
+             color);
+}
+
+void DrawPanel(Rectangle logical, float s, Color fill, Color border, float roundness,
+               float lineThick) {
+    const Rectangle r = Px(logical, s);
+    DrawRectangleRounded(r, roundness, 12, fill);
+    DrawRectangleRoundedLinesEx(r, roundness, 12, std::max(1.0f, lineThick * s), border);
+}
+
+int PopupRows(int weaponCount) {
+    return std::max(1, (std::max(0, weaponCount) + kPopupColumns - 1) / kPopupColumns);
+}
+
+float ViewportHeightForRows(int rows) {
+    return static_cast<float>(rows) * kPopupCellH +
+           static_cast<float>(std::max(0, rows - 1)) * kPopupRowGap;
+}
+
+float PopupContentHeight(int weaponCount) {
+    return ViewportHeightForRows(PopupRows(weaponCount));
+}
+
+float PopupMaxScroll(Rectangle popup, int weaponCount) {
+    const float viewportH = ComputeWeaponPopupViewport(popup).height;
+    return std::max(0.0f, PopupContentHeight(weaponCount) - viewportH);
+}
+
+Rectangle PopupScrollbarTrack(Rectangle popup) {
+    const Rectangle vp = ComputeWeaponPopupViewport(popup);
+    return {popup.x + popup.width - kPopupPad - kPopupScrollbarW, vp.y, kPopupScrollbarW, vp.height};
+}
+
+Rectangle PopupScrollbarThumb(Rectangle popup, int weaponCount, float scroll) {
+    const float maxScroll = PopupMaxScroll(popup, weaponCount);
+    if (maxScroll <= 0.0f) {
+        return {0.0f, 0.0f, 0.0f, 0.0f};
+    }
+    const Rectangle track = PopupScrollbarTrack(popup);
+    const float viewportH = ComputeWeaponPopupViewport(popup).height;
+    const float contentH = PopupContentHeight(weaponCount);
+    const float thumbH = std::clamp(track.height * (viewportH / std::max(1.0f, contentH)),
+                                    std::min(28.0f, track.height), track.height);
+    const float t = std::clamp(scroll / maxScroll, 0.0f, 1.0f);
+    return {track.x, track.y + t * (track.height - thumbH), track.width, thumbH};
+}
+
+Rectangle PopupScrollbarHit(Rectangle popup) {
+    const Rectangle track = PopupScrollbarTrack(popup);
+    return {track.x - 5.0f, track.y, track.width + 10.0f, track.height};
+}
+
+} // namespace
+
+const ColorChoice& PlayerColorChoice(int index) {
+    if (index < 0 || index >= kColorCount) {
+        index = 0;
+    }
+    return kPlayerColors[index];
+}
+
+Color PlayerColor(int index) { return PlayerColorChoice(index).color; }
+
+void LayoutColorSwatches(Rectangle area, Rectangle* outRects, float cellSize, float gapX,
+                         float gapY) {
+    if (outRects == nullptr) {
+        return;
+    }
+    const float gridW =
+        static_cast<float>(kColorColumns) * cellSize + static_cast<float>(kColorColumns - 1) * gapX;
+    const float gridH =
+        static_cast<float>(kColorRows) * cellSize + static_cast<float>(kColorRows - 1) * gapY;
+    const float startX = area.x + (area.width - gridW) * 0.5f;
+    const float startY = area.y + (area.height - gridH) * 0.5f;
+    for (int i = 0; i < kColorCount; ++i) {
+        const int row = i / kColorColumns;
+        const int col = i % kColorColumns;
+        outRects[i] = {startX + static_cast<float>(col) * (cellSize + gapX),
+                       startY + static_cast<float>(row) * (cellSize + gapY), cellSize, cellSize};
+    }
+}
+
+int HitColorSwatch(const Rectangle* rects, Vector2 mouse) {
+    if (rects == nullptr) {
+        return -1;
+    }
+    for (int i = 0; i < kColorCount; ++i) {
+        if (PointInRect(mouse, rects[i])) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void DrawColorSwatches(const Rectangle* rects, int selected, Vector2 mouse, float s) {
+    if (rects == nullptr) {
+        return;
+    }
+    for (int i = 0; i < kColorCount; ++i) {
+        const Rectangle cr = rects[i];
+        const Vector2 center{(cr.x + cr.width * 0.5f) * s, (cr.y + cr.height * 0.5f) * s};
+        const float radius = cr.width * 0.5f * s - 2.0f * s;
+        const bool hover = PointInRect(mouse, cr);
+        DrawCircleV(center, radius, PlayerColor(i));
+        DrawCircleV({center.x - radius * 0.28f, center.y - radius * 0.34f}, radius * 0.24f, Color{255, 255, 255, 60});
+        if (i == selected) {
+            DrawRing(center, radius + 2.0f * s, radius + 4.5f * s, 0.0f, 360.0f, 36, Color{26, 66, 136, 255});
+            DrawRing(center, radius + 4.5f * s, radius + 6.2f * s, 0.0f, 360.0f, 36, Color{255, 255, 255, 235});
+        } else if (hover) {
+            DrawRing(center, radius + 2.0f * s, radius + 4.0f * s, 0.0f, 360.0f, 36, Color{255, 255, 255, 190});
+        }
+    }
+}
+
+void OpenWeaponPopup(CustomizeUiState& state, Rectangle popup, int weaponCount, int selected) {
+    state.weaponPopupOpen = true;
+    state.weaponScrollDragging = false;
+    state.weaponScrollGrab = 0.0f;
+    const int count = std::max(0, weaponCount);
+    if (count <= 0) {
+        state.weaponScroll = 0.0f;
+        return;
+    }
+    const int clamped = std::clamp(selected, 0, count - 1);
+    const Rectangle vp = ComputeWeaponPopupViewport(popup);
+    const Rectangle cell = WeaponPopupCell(popup, clamped, 0.0f);
+    const float reveal =
+        std::max(0.0f, (cell.y + cell.height) - (vp.y + vp.height));
+    state.weaponScroll = std::clamp(reveal, 0.0f, PopupMaxScroll(popup, count));
+}
+
+void CloseWeaponPopup(CustomizeUiState& state) {
+    state.weaponPopupOpen = false;
+    state.weaponScrollDragging = false;
+    state.weaponScrollGrab = 0.0f;
+}
+
+void DrawWeaponSelector(Rectangle button, const WeaponDB& weapons, int selected, Color actorColor,
+                        bool hover, bool open, float s) {
+    const Rectangle r = Px(button, s);
+    const Color fill = (hover || open) ? Color{224, 238, 255, 248} : Color{248, 252, 255, 226};
+    const Color border = (hover || open) ? Color{110, 158, 228, 255} : Color{160, 196, 234, 255};
+    DrawRectangleRounded(r, 0.22f, 12, fill);
+    DrawRectangleRoundedLinesEx(r, 0.22f, 12, std::max(1.0f, 1.5f * s), border);
+
+    if (!weapons.weapons.empty()) {
+        const int clamped = std::clamp(selected, 0, static_cast<int>(weapons.weapons.size()) - 1);
+        const WeaponDef& def = weapons.weapons[static_cast<size_t>(clamped)];
+        const Rectangle iconBox{button.x + 10.0f, button.y + 4.0f, button.width - 46.0f, button.height - 8.0f};
+        DrawWeaponPreview(def.kind, def.pendulum, iconBox, actorColor, s);
+    }
+
+    const char* arrow = open ? "^" : "v";
+    const int afs = std::max(1, static_cast<int>(std::lround(17.0f * s)));
+    DrawText(arrow, static_cast<int>(std::lround((button.x + button.width - 26.0f) * s)),
+             static_cast<int>(std::lround((button.y + button.height * 0.5f) * s - static_cast<float>(afs) * 0.52f)),
+             afs, kTextSecondary);
+}
+
+Rectangle ComputeWeaponPopup(Rectangle weaponButton, int weaponCount) {
+    const int rows = PopupRows(weaponCount);
+    const int visibleRows = std::min(rows, kPopupVisibleRows);
+    const float viewportH = ViewportHeightForRows(visibleRows);
+    const float popupH = kPopupHeaderH + viewportH + kPopupPad;
+    const float popupW = std::max(weaponButton.width, kPopupMinW);
+    return {weaponButton.x + (weaponButton.width - popupW) * 0.5f,
+            weaponButton.y - popupH - 8.0f, popupW, popupH};
+}
+
+Rectangle ComputeWeaponPopupViewport(Rectangle popup) {
+    const float rightGutter = kPopupScrollbarGap + kPopupScrollbarW;
+    return {popup.x + kPopupPad, popup.y + kPopupHeaderH,
+            std::max(1.0f, popup.width - 2.0f * kPopupPad - rightGutter),
+            std::max(1.0f, popup.height - kPopupHeaderH - kPopupPad)};
+}
+
+Rectangle WeaponPopupCell(Rectangle popup, int index, float scroll) {
+    const Rectangle vp = ComputeWeaponPopupViewport(popup);
+    const float cellW = (vp.width - static_cast<float>(kPopupColumns - 1) * kPopupColGap) / static_cast<float>(kPopupColumns);
+    const int row = index / kPopupColumns;
+    const int col = index % kPopupColumns;
+    return {vp.x + static_cast<float>(col) * (cellW + kPopupColGap),
+            vp.y + static_cast<float>(row) * (kPopupCellH + kPopupRowGap) - scroll, cellW,
+            kPopupCellH};
+}
+
+WeaponPopupUpdate UpdateWeaponPopup(CustomizeUiState& state, Rectangle popup, int weaponCount,
+                                    Vector2 mouse, float wheelDelta, bool clickPressed,
+                                    bool mouseDown) {
+    WeaponPopupUpdate out{};
+    const int count = std::max(0, weaponCount);
+    const float maxScroll = PopupMaxScroll(popup, count);
+    state.weaponScroll = std::clamp(state.weaponScroll, 0.0f, maxScroll);
+    if (maxScroll <= 0.0f) {
+        state.weaponScroll = 0.0f;
+        state.weaponScrollDragging = false;
+    }
+
+    const Rectangle vp = ComputeWeaponPopupViewport(popup);
+    const Rectangle track = PopupScrollbarTrack(popup);
+    const Rectangle scrollHit = PopupScrollbarHit(popup);
+
+    if (wheelDelta != 0.0f && maxScroll > 0.0f) {
+        state.weaponScroll =
+            std::clamp(state.weaponScroll - wheelDelta * kPopupWheelStep, 0.0f, maxScroll);
+    }
+
+    if (maxScroll > 0.0f) {
+        const Rectangle thumb = PopupScrollbarThumb(popup, count, state.weaponScroll);
+        if (clickPressed && PointInRect(mouse, scrollHit)) {
+            state.weaponScrollDragging = true;
+            state.weaponScrollGrab =
+                PointInRect(mouse, thumb) ? (mouse.y - thumb.y) : (thumb.height * 0.5f);
+            out.keepOpen = true;
+        }
+        if (state.weaponScrollDragging) {
+            out.keepOpen = true;
+            if (mouseDown) {
+                const Rectangle currentThumb =
+                    PopupScrollbarThumb(popup, count, state.weaponScroll);
+                const float travel = std::max(1.0f, track.height - currentThumb.height);
+                const float t = std::clamp(
+                    (mouse.y - state.weaponScrollGrab - track.y) / travel, 0.0f, 1.0f);
+                state.weaponScroll = t * maxScroll;
+            } else {
+                state.weaponScrollDragging = false;
+            }
+        }
+    }
+
+    if (clickPressed && !out.keepOpen && PointInRect(mouse, popup)) {
+        out.keepOpen = true;
+        if (PointInRect(mouse, vp)) {
+            for (int i = 0; i < count; ++i) {
+                if (PointInRect(mouse, WeaponPopupCell(popup, i, state.weaponScroll))) {
+                    out.clickedWeapon = i;
+                    break;
+                }
+            }
+        }
+    }
+    return out;
+}
+
+void DrawWeaponPopup(const CustomizeUiState& state, Rectangle popup, const WeaponDB& weapons,
+                     int selected, Color actorColor, Vector2 mouse, float s) {
+    const Rectangle popPx = Px(popup, s);
+    DrawRectangleRounded({popPx.x + 4.0f * s, popPx.y + 5.0f * s, popPx.width, popPx.height}, 0.06f,
+                         12, Color{20, 40, 74, 55});
+    DrawPanel(popup, s, Color{251, 254, 255, 250}, Color{96, 148, 220, 255}, 0.06f, 2.0f);
+    DrawTextLeft("SELECT WEAPON", popup.x + kPopupPad, popup.y + 8.5f, 12.5f, kTextSecondary, s);
+
+    const int count = static_cast<int>(weapons.weapons.size());
+    const Rectangle vp = ComputeWeaponPopupViewport(popup);
+    const Rectangle vpPx = Px(vp, s);
+    const int sx = static_cast<int>(std::floor(vpPx.x));
+    const int sy = static_cast<int>(std::floor(vpPx.y));
+    const int sw = static_cast<int>(std::ceil(vpPx.x + vpPx.width)) - sx;
+    const int sh = static_cast<int>(std::ceil(vpPx.y + vpPx.height)) - sy;
+    BeginScissorMode(sx, sy, std::max(0, sw), std::max(0, sh));
+    for (int i = 0; i < count; ++i) {
+        const Rectangle cell = WeaponPopupCell(popup, i, state.weaponScroll);
+        if (cell.y + cell.height <= vp.y || cell.y >= vp.y + vp.height) {
+            continue;
+        }
+        const bool isSelected = (i == selected);
+        const bool hover = PointInRect(mouse, cell) && PointInRect(mouse, vp);
+        Color fill = Color{240, 247, 255, 238};
+        if (isSelected) {
+            fill = Color{210, 231, 255, 255};
+        } else if (hover) {
+            fill = Color{222, 238, 255, 250};
+        }
+        const Rectangle cellPx = Px(cell, s);
+        DrawRectangleRounded(cellPx, 0.22f, 10, fill);
+        if (isSelected) {
+            DrawRectangleRoundedLinesEx(cellPx, 0.22f, 10, std::max(1.0f, 2.0f * s),
+                                        kAccentBlue);
+        } else if (hover) {
+            DrawRectangleRoundedLinesEx(cellPx, 0.22f, 10, std::max(1.0f, 1.0f * s),
+                                        Color{142, 182, 236, 255});
+        }
+        const WeaponDef& def = weapons.weapons[static_cast<size_t>(i)];
+        const Rectangle iconBox{cell.x + 9.0f, cell.y + 5.0f, cell.width - 18.0f, cell.height - 10.0f};
+        DrawWeaponPreview(def.kind, def.pendulum, iconBox, actorColor, s);
+    }
+    EndScissorMode();
+
+    if (PopupMaxScroll(popup, count) > 0.0f) {
+        const Rectangle track = PopupScrollbarTrack(popup);
+        const Rectangle thumb = PopupScrollbarThumb(popup, count, state.weaponScroll);
+        DrawRectangleRounded(Px(track, s), 0.5f, 8, Color{186, 205, 232, 220});
+        const bool hot = state.weaponScrollDragging || PointInRect(mouse, thumb);
+        DrawRectangleRounded(Px(thumb, s), 0.5f, 8, hot ? Color{42, 102, 214, 255} : Color{64, 132, 240, 235});
+    }
+}
+
+} // namespace sf::front::release_ui
