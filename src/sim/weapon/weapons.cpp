@@ -207,6 +207,9 @@ WeaponKind WeaponKindFromId(std::string_view id) {
     if (id == "laser") {
         return WeaponKind::Laser;
     }
+    if (id == "hammer") {
+        return WeaponKind::Hammer;
+    }
     return WeaponKind::Generic;
 }
 

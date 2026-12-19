@@ -10,6 +10,7 @@
 #include "weapon/飞刀/throwing_knife.cpp"
 #include "weapon/飞刀/boomerang.cpp"
 #include "weapon/飞刀/shield.cpp"
+#include "weapon/飞刀/hammer.cpp"
 #include "weapon/手枪/pistol.cpp"
 #include "weapon/手枪/ak47.cpp"
 #include "weapon/手枪/laser.cpp"

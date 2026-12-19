@@ -42,6 +42,8 @@ WeaponPhysicsProfile ResolveWeaponPhysics(WeaponKind kind, const WeaponTuning& t
         return weapon_physics::Ak47Physics(tuning);
     case WeaponKind::Laser:
         return weapon_physics::LaserPhysics(tuning);
+    case WeaponKind::Hammer:
+        return weapon_physics::HammerPhysics(tuning);
     case WeaponKind::Generic:
     default:
         return GenericPhysics(tuning);

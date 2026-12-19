@@ -8,7 +8,7 @@ namespace sf::weapon_physics {
 WeaponPhysicsProfile ShieldPhysics(const WeaponTuning& tuning) {
     WeaponPhysicsProfile profile{};
     profile.inertia = WeaponBaseInertia(tuning) * 1.25f; // 圆盾质量分布比细长杆更集中
-    profile.impactScale = 1.15f;                         // 盾击冲击略强
+    profile.impactScale = 0.85f;                         // 盾击冲击
     profile.gravityTorque = 0.70f;                       // 单手持盾，自然下垂力矩较小
     return profile;
 }

@@ -617,6 +617,8 @@ void UpdateShieldThrown(World& world, int entityIndex) {
             entity.vel = desiredVel;
         }
         entity.pos += entity.vel * DT;
+        // 返程同样保持打击：与去程相同地结算角色碰撞与伤害（盾牌/锤子共用）。
+        ResolveShieldActors(world, entity, radius);
         entity.angle = WrapAngle(entity.angle + entity.angularVel * DT);
         if (entity.angularDamping > 0.0f) {
             entity.angularVel *= std::max(0.0f, 1.0f - entity.angularDamping * DT);

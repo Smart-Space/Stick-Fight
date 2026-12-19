@@ -93,6 +93,8 @@ float PreferredRange(const sf::Actor& actor) {
         return 62.0f;
     case sf::WeaponKind::Shield:
         return 42.0f;
+    case sf::WeaponKind::Hammer:
+        return 46.0f;
     case sf::WeaponKind::Katana:
     case sf::WeaponKind::Lightsaber:
     default:

@@ -159,6 +159,21 @@ std::string ResolveRoot() {
     return "";
 }
 
+// 设置标题栏 / 任务栏图标。必须在 InitWindow 之后调用（SetWindowIcon 需要有效窗口句柄），
+// 但要在窗口显示之前，避免默认图标一闪而过。
+void ApplyWindowIcon(const std::string& root) {
+    const std::string path = root + "assets/icon.png";
+    if (!FileExists(path.c_str())) {
+        TraceLog(LOG_WARNING, "StickFight: window icon not found: %s", path.c_str());
+        return;
+    }
+    Image icon = LoadImage(path.c_str());
+    if (icon.data != nullptr) {
+        SetWindowIcon(icon); // raylib 内部会复制像素数据，可立即释放
+        UnloadImage(icon);
+    }
+}
+
 } // namespace
 
 int RunApp() {
@@ -168,6 +183,9 @@ int RunApp() {
         TraceLog(LOG_ERROR, "StickFight: failed to create window");
         return 1;
     }
+
+    const std::string root = ResolveRoot();
+    ApplyWindowIcon(root);
 
     Vector2 initialDpi = GetWindowScaleDPI();
     float uiScale = (initialDpi.y > 0.1f) ? initialDpi.y : 1.0f;
@@ -211,7 +229,6 @@ int RunApp() {
 #endif
     front::audio::Init();
 
-    const std::string root = ResolveRoot();
     const std::string defaultMapPath = root + "assets/maps/arena.tmj";
     std::string currentMapPath = defaultMapPath;
     const std::string weaponDirPath = root + "assets/data/weapons";

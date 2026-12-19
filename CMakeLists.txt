@@ -118,6 +118,18 @@ target_compile_definitions(StickFight PRIVATE
   $<$<CONFIG:Debug>:SF_DEBUG_UI=1>
 )
 
+# Windows: embed assets/icon.ico as the executable icon (Explorer / taskbar / Alt-Tab).
+# rc.exe resolves relative paths against the build directory, so bake in an absolute path.
+if(WIN32)
+  file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.ico" SF_ICON_PATH)
+  configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/win_icon.rc.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/win_icon.rc"
+    @ONLY
+  )
+  target_sources(StickFight PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/win_icon.rc")
+endif()
+
 # Run from the exe directory (assets/ and config/ are copied next to the exe).
 set_target_properties(StickFight PROPERTIES
   VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:StickFight>"

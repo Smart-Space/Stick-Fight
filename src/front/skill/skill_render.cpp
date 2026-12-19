@@ -87,7 +87,7 @@ void DrawThrownWeapon(const World& world, const SkillEntity& entity, Vec2 pos, f
     }
 }
 
-// 盾牌飞盾：盾面中心与实体位置重合，不按长条武器把握点后移半长。
+// 抛掷中的盾牌/锤子：圆形武器中心与实体位置重合；锤子按长条武器绕自身中点滚动。
 void DrawThrownShield(const World& world, const SkillEntity& entity, Vec2 pos, float alpha,
                       const Camera& cam) {
     const float a = Clamp(alpha, 0.0f, 1.0f);
@@ -102,9 +102,15 @@ void DrawThrownShield(const World& world, const SkillEntity& entity, Vec2 pos, f
     ctx.dir = {std::cos(angle), std::sin(angle)};
     ctx.perp = {-ctx.dir.y, ctx.dir.x};
     ctx.length = std::max(kWeaponRenderMinLength, entity.length);
-    ctx.grip = pos;
     ctx.alpha = a;
     ctx.actorColor = base;
+    if (static_cast<WeaponKind>(entity.weaponKind) == WeaponKind::Hammer) {
+        // 锤子：实体位置为锤身中点，握点后移半个长度，使锤子绕自身中点滚动。
+        ctx.grip = pos - ctx.dir * (ctx.length * 0.5f);
+        weapon::DrawHammer(ctx);
+        return;
+    }
+    ctx.grip = pos;
     weapon::DrawShield(ctx);
 }
 
@@ -491,54 +497,63 @@ void DrawLaserThin(const World& world, const SkillEntity& entity, const Camera& 
     DrawFilledCircle(endScreen, std::max(0.7f, 0.9f * zoom), core);
 }
 
-// 激光枪大招：预警阶段画标准三箭头 >>>；发射阶段画贯穿性粗光束（持有者色叠加白半透明）。
-void DrawLaserUltimate(const World& world, const SkillEntity& entity, const Camera& cam) {
+// 大招三箭头 >>> 预警：沿 dir 从 origin 前方依次排开，随预警进度出现并滑动。
+// 激光枪与锤子大招共用（颜色取持有者颜色）。
+void DrawUltimateWarningArrows(const World& world, const SkillEntity& entity, const Camera& cam) {
     const Vec2 dir = LaserNormalizeOr(entity.dir, {1.0f, 0.0f});
     const Vec2 side{-dir.y, dir.x};
     const float zoom = cam.zoom;
 
+    const float life = static_cast<float>(std::max(1, entity.lifeTicks));
+    const float progress = Clamp(static_cast<float>(entity.ageTicks) / life, 0.0f, 1.0f);
+    const float appear = Clamp(progress * 6.0f, 0.0f, 1.0f);
+    const float pulse = 0.78f + 0.22f * std::sin(static_cast<float>(entity.ageTicks) * 1.05f);
+    const float alphaMul = appear * pulse;
+    const float slide = progress * 5.0f;
+
+    constexpr int kArrowCount = 3;           // 标准三箭头数量
+    constexpr float kArrowStart = 14.0f;     // 第一个箭头中心距 origin（世界单位）
+    constexpr float kArrowSpacing = 18.0f;   // 相邻箭头间距（世界单位）
+    constexpr float kArrowForward = 7.0f;    // 箭头尖端到中心的前向距离
+    constexpr float kArrowHalfHeight = 7.0f; // 箭头上下两臂的半高
+
+    Vector2 arrowPts[kArrowCount][3]; // [backUp, tip, backDown]
+    for (int i = 0; i < kArrowCount; ++i) {
+        const Vec2 center =
+            entity.origin + dir * (kArrowStart + static_cast<float>(i) * kArrowSpacing + slide);
+        const Vec2 tip = center + dir * kArrowForward;
+        const Vec2 backUp = center - dir * kArrowForward + side * kArrowHalfHeight;
+        const Vec2 backDown = center - dir * kArrowForward - side * kArrowHalfHeight;
+        arrowPts[i][0] = cam.ToScreen(backUp);
+        arrowPts[i][1] = cam.ToScreen(tip);
+        arrowPts[i][2] = cam.ToScreen(backDown);
+    }
+
+    const Color glow = LaserEffectColor(
+        world, entity, 0.12f,
+        static_cast<unsigned char>(Clamp(80.0f * alphaMul, 0.0f, 255.0f)));
+    const Color main = LaserEffectColor(
+        world, entity, 0.55f,
+        static_cast<unsigned char>(Clamp(230.0f * alphaMul, 0.0f, 255.0f)));
+    const Color core{255, 255, 255,
+                     static_cast<unsigned char>(Clamp(190.0f * alphaMul, 0.0f, 255.0f))};
+    const float glowW = std::max(2.4f, 5.2f * zoom);
+    const float mainW = std::max(1.4f, 2.2f * zoom);
+    const float coreW = std::max(0.8f, 0.85f * zoom);
+    for (int i = 0; i < kArrowCount; ++i) {
+        DrawScreenPolyline(arrowPts[i], 3, glowW, glow);
+        DrawScreenPolyline(arrowPts[i], 3, mainW, main);
+        DrawScreenPolyline(arrowPts[i], 3, coreW, core);
+    }
+}
+
+// 激光枪大招：预警阶段画标准三箭头 >>>；发射阶段画贯穿性粗光束（持有者色叠加白半透明）。
+void DrawLaserUltimate(const World& world, const SkillEntity& entity, const Camera& cam) {
+    const Vec2 dir = LaserNormalizeOr(entity.dir, {1.0f, 0.0f});
+    const float zoom = cam.zoom;
+
     if (entity.phase == 0) {
-        const float life = static_cast<float>(std::max(1, entity.lifeTicks));
-        const float progress = Clamp(static_cast<float>(entity.ageTicks) / life, 0.0f, 1.0f);
-        const float appear = Clamp(progress * 6.0f, 0.0f, 1.0f);
-        const float pulse = 0.78f + 0.22f * std::sin(static_cast<float>(entity.ageTicks) * 1.05f);
-        const float alphaMul = appear * pulse;
-        const float slide = progress * 5.0f;
-
-        constexpr int kArrowCount = 3;       // 标准三箭头数量
-        constexpr float kArrowStart = 14.0f; // 第一个箭头中心距枪口（世界单位）
-        constexpr float kArrowSpacing = 18.0f; // 相邻箭头间距（世界单位）
-        constexpr float kArrowForward = 7.0f;  // 箭头尖端到中心的前向距离
-        constexpr float kArrowHalfHeight = 7.0f; // 箭头上下两臂的半高
-
-        Vector2 arrowPts[kArrowCount][3]; // [backUp, tip, backDown]
-        for (int i = 0; i < kArrowCount; ++i) {
-            const Vec2 center =
-                entity.origin + dir * (kArrowStart + static_cast<float>(i) * kArrowSpacing + slide);
-            const Vec2 tip = center + dir * kArrowForward;
-            const Vec2 backUp = center - dir * kArrowForward + side * kArrowHalfHeight;
-            const Vec2 backDown = center - dir * kArrowForward - side * kArrowHalfHeight;
-            arrowPts[i][0] = cam.ToScreen(backUp);
-            arrowPts[i][1] = cam.ToScreen(tip);
-            arrowPts[i][2] = cam.ToScreen(backDown);
-        }
-
-        const Color glow = LaserEffectColor(
-            world, entity, 0.12f,
-            static_cast<unsigned char>(Clamp(80.0f * alphaMul, 0.0f, 255.0f)));
-        const Color main = LaserEffectColor(
-            world, entity, 0.55f,
-            static_cast<unsigned char>(Clamp(230.0f * alphaMul, 0.0f, 255.0f)));
-        const Color core{255, 255, 255,
-                         static_cast<unsigned char>(Clamp(190.0f * alphaMul, 0.0f, 255.0f))};
-        const float glowW = std::max(2.4f, 5.2f * zoom);
-        const float mainW = std::max(1.4f, 2.2f * zoom);
-        const float coreW = std::max(0.8f, 0.85f * zoom);
-        for (int i = 0; i < kArrowCount; ++i) {
-            DrawScreenPolyline(arrowPts[i], 3, glowW, glow);
-            DrawScreenPolyline(arrowPts[i], 3, mainW, main);
-            DrawScreenPolyline(arrowPts[i], 3, coreW, core);
-        }
+        DrawUltimateWarningArrows(world, entity, cam);
         return;
     }
 
@@ -581,6 +596,75 @@ void DrawLaserUltimate(const World& world, const SkillEntity& entity, const Came
     DrawFilledCircle(sStart, muzzleR * 1.55f, glow);
     DrawFilledCircle(sEnd, std::max(2.0f, radius * 1.35f * widthFactor * zoom), outer);
     DrawFilledCircle(sEnd, std::max(1.5f, radius * 0.72f * widthFactor * zoom), coreColor);
+}
+
+// 锤子大招：预警阶段与激光枪一致的三箭头 >>>；发射阶段画持有者颜色的大激光闪电流。
+void DrawHammerUltimate(const World& world, const SkillEntity& entity, const Camera& cam) {
+    if (entity.phase == 0) {
+        DrawUltimateWarningArrows(world, entity, cam);
+        return;
+    }
+
+    const float life = static_cast<float>(std::max(1, entity.lifeTicks));
+    const float t = Clamp(static_cast<float>(entity.ageTicks) / life, 0.0f, 1.0f);
+    const float fade = Clamp(1.0f - t * t, 0.0f, 1.0f);
+    if (fade <= 0.001f) {
+        return;
+    }
+    const Vec2 start = entity.origin;
+    const Vec2 end = entity.pos;
+    const Vec2 delta = end - start;
+    const float beamLen = Length(delta);
+    if (beamLen < 1e-3f) {
+        return;
+    }
+    const Vec2 dir = delta / beamLen;
+    const Vec2 side{-dir.y, dir.x};
+    const float zoom = cam.zoom;
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex));
+    const Color glow{base.r, base.g, base.b,
+                     static_cast<unsigned char>(Clamp(85.0f * fade, 0.0f, 255.0f))};
+    const Color main{base.r, base.g, base.b,
+                     static_cast<unsigned char>(Clamp(220.0f * fade, 0.0f, 255.0f))};
+    Color core = LerpColor(base, Color{255, 255, 255, 255}, 0.70f);
+    core.a = static_cast<unsigned char>(Clamp(240.0f * fade, 0.0f, 255.0f));
+
+    // 位置抖动由实体种子确定，保证同一帧内稳定可复现。
+    uint32_t seed = static_cast<uint32_t>(entity.spawnTick) * 0x9E3779B9u ^
+                    (static_cast<uint32_t>(entity.ownerIndex) * 0x85EBCA6Bu) ^ 0xA341316Cu;
+    if (seed == 0u) {
+        seed = 1u;
+    }
+    auto next01 = [&seed]() {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        return static_cast<float>(seed >> 8) * (1.0f / 16777216.0f);
+    };
+
+    constexpr int kSegments = 72; // 沿光束的分段数（足够覆盖可视范围）
+    constexpr int kStrands = 3;   // 叠加的电弧股数
+    Vector2 pts[kSegments + 1];
+    for (int strand = 0; strand < kStrands; ++strand) {
+        for (int i = 0; i <= kSegments; ++i) {
+            const float u = static_cast<float>(i) / static_cast<float>(kSegments);
+            const float taper = Clamp(u * 8.0f, 0.0f, 1.0f); // 起点处收拢，之后保持抖动
+            const float zig = ((i & 1) != 0 ? 1.0f : -1.0f) * 5.0f * taper;
+            const float jitter = (next01() * 2.0f - 1.0f) * 10.0f * taper;
+            const Vec2 worldPos =
+                start + delta * u + side * (zig + jitter + static_cast<float>(strand - 1) * 2.2f);
+            pts[i] = cam.ToScreen(worldPos);
+        }
+        DrawScreenPolyline(pts, kSegments + 1, std::max(2.6f, (7.0f - strand * 1.4f) * zoom), glow);
+        DrawScreenPolyline(pts, kSegments + 1, std::max(1.4f, (3.0f - strand * 0.6f) * zoom), main);
+        DrawScreenPolyline(pts, kSegments + 1, std::max(0.8f, (1.1f - strand * 0.2f) * zoom), core);
+    }
+
+    // 自身发射口的爆发光点。
+    const Vector2 sStart = cam.ToScreen(start);
+    DrawFilledCircle(sStart, std::max(3.0f, 9.0f * zoom), glow);
+    DrawFilledCircle(sStart, std::max(2.0f, 5.0f * zoom), main);
+    DrawFilledCircle(sStart, std::max(1.2f, 2.4f * zoom), core);
 }
 
 } // namespace
@@ -640,6 +724,9 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam) {
             break;
         case SKILL_ENTITY_LASER_ULT:
             DrawLaserUltimate(world, entity, cam);
+            break;
+        case SKILL_ENTITY_HAMMER_ULT:
+            DrawHammerUltimate(world, entity, cam);
             break;
         case SKILL_ENTITY_NONE:
         default:

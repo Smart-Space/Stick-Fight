@@ -1,0 +1,39 @@
+{
+  "id": "hammer",
+  "name": "Hammer",
+  "class": "swing",
+  "dmg": 8,
+  "range": 46,
+  "arc": 1.5,
+  "windup": 4,
+  "active": 1,
+  "recovery": 10,
+  "knock": 260,
+  "weight": 4.0,
+  "moveMul": 0.92,
+  "skills": [
+    {
+      "probability": 50.0,
+      "dmg": 12
+    },
+    {
+      "probability": 50.0,
+      "dmg": 8
+    }
+  ],
+  "ultimate_dmg": 23,
+  "skill_cooldown_sec": 5.0,
+  "ultimate_cooldown_sec": 15.0,
+  "pendulum": {
+    "length": 42.0,
+    "weight": 4.0,
+    "force": 1.0,
+    "followStiffness": 150000.0,
+    "followDamping": 6500.0,
+    "aimFollowMul": 4.0,
+    "gravityScale": 1.0,
+    "accelCoupling": 1.0,
+    "collisionRadius": 10.0,
+    "restitution": 0.35
+  }
+}

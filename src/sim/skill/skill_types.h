@@ -31,6 +31,7 @@ enum SkillEntityKind : uint8_t {
     SKILL_ENTITY_LASER_LIGHTNING = 16,  // 激光枪小技能1：短距离闪电（无视地形、不可阻挡）
     SKILL_ENTITY_LASER_THIN = 17,       // 激光枪小技能2：可反射的持续细小激光（有限射程）
     SKILL_ENTITY_LASER_ULT = 18,        // 激光枪大招：三箭头预警后发射的粗激光
+    SKILL_ENTITY_HAMMER_ULT = 19,       // 锤子大招：三箭头预警后从自身发出的大激光闪电流
 };
 
 // 激光枪专属技能实体：闪电 / 持续反射细小激光 / 三箭头预警后发射的粗激光。

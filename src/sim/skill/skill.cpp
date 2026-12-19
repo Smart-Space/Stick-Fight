@@ -1068,6 +1068,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 if (skill::ActivateShieldSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 盾牌专属小技能冷却
                 }
+            } else if (actor.weaponKind == WeaponKind::Hammer && actor.skillCooldown == 0) {
+                if (skill::ActivateHammerSmall(world, i, skel)) {
+                    actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 锤子专属小技能冷却
+                }
             }
         }
 
@@ -1109,6 +1113,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 } else if (actor.weaponKind == WeaponKind::Shield) {
                     if (skill::ActivateShieldUltimate(world, i, skel)) {
                         actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 盾牌专属大招冷却
+                    }
+                } else if (actor.weaponKind == WeaponKind::Hammer) {
+                    if (skill::ActivateHammerUltimate(world, i, skel)) {
+                        actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 锤子专属大招冷却
                     }
                 }
             }
@@ -1169,6 +1177,12 @@ void StepSkillEntities(World& world) {
             entity.kind == SKILL_ENTITY_LASER_THIN ||
             entity.kind == SKILL_ENTITY_LASER_ULT) {
             skill::UpdateLaserSkillEntity(world, ei);
+            continue;
+        }
+
+        // 锤子大招：三箭头预警后从自身发射无限射程的大激光闪电流。
+        if (entity.kind == SKILL_ENTITY_HAMMER_ULT) {
+            skill::UpdateHammerUlt(world, ei);
             continue;
         }
 

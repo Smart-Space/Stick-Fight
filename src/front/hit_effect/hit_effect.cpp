@@ -78,6 +78,9 @@ void SpawnHitEffect(const HitEvent& event) {
     case WeaponKind::Shield:
         hit_effect::SpawnShield(event);
         break;
+    case WeaponKind::Hammer:
+        hit_effect::SpawnShield(event); // 锤子打击特效参考盾牌
+        break;
     case WeaponKind::Generic:
     default:
         break;

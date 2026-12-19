@@ -27,7 +27,7 @@
   "pendulum": {
     "length": 18.0,
     "weight": 3.0,
-    "force": 1.2,
+    "force": 0.9,
     "followStiffness": 180000.0,
     "followDamping": 8000.0,
     "aimFollowMul": 4.0,
