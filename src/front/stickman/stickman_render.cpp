@@ -104,6 +104,40 @@ StickmanLook MatchStickmanLook(const World& world, int actorIndex) {
     return look;
 }
 
+void SolveInterpolatedStickSkeleton(const World& world, const Actor& actor, float alpha,
+                                    StickSkeleton& out) {
+    out = StickSkeleton{};
+    if (actor.active == 0) {
+        return;
+    }
+    const float a = Clamp(alpha, 0.0f, 1.0f);
+    if (actor.dead != 0) {
+        SolveRagdollSkeleton(actor.ragdoll, a, out);
+        return;
+    }
+    const Tuning& t = world.tune;
+    const StickPose& pose = actor.pose;
+    const Vec2 hipPos = Lerp(pose.prevHip, pose.hip, a);
+    const Vec2 footL = Lerp(pose.prevFootL, pose.footL, a);
+    const Vec2 footR = Lerp(pose.prevFootR, pose.footR, a);
+    const float lean = pose.prevTorsoLean + (pose.torsoLean - pose.prevTorsoLean) * a;
+    const float bodyAngle = pose.prevBodyAngle + WrapAngle(pose.bodyAngle - pose.prevBodyAngle) * a;
+
+    StickPose view = pose;
+    view.hip = hipPos;
+    view.footL = footL;
+    view.footR = footR;
+    view.torsoLean = lean;
+    view.bodyAngle = bodyAngle;
+    for (int s = 0; s < 2; ++s) {
+        view.armUpperAngle[s] = WrapAngle(
+            pose.prevArmUpperAngle[s] + WrapAngle(pose.armUpperAngle[s] - pose.prevArmUpperAngle[s]) * a);
+        view.armForeAngle[s] = WrapAngle(
+            pose.prevArmForeAngle[s] + WrapAngle(pose.armForeAngle[s] - pose.prevArmForeAngle[s]) * a);
+    }
+    SolveStickSkeleton(t, view, out);
+}
+
 void DrawStickmanWithLook(const World& world, const Actor& actor, float alpha, const Camera& cam,
                           StickmanLook look) {
     if (actor.active == 0) {
@@ -111,7 +145,6 @@ void DrawStickmanWithLook(const World& world, const Actor& actor, float alpha, c
     }
 
     const Tuning& t = world.tune;
-    const StickPose& pose = actor.pose;
 
     // Render interpolation between the previous and current simulation tick.
     const float a = Clamp(alpha, 0.0f, 1.0f);
@@ -131,29 +164,7 @@ void DrawStickmanWithLook(const World& world, const Actor& actor, float alpha, c
     }
 
     StickSkeleton skel{};
-    if (actor.dead != 0) {
-        SolveRagdollSkeleton(actor.ragdoll, a, skel);
-    } else {
-        const Vec2 hip = Lerp(pose.prevHip, pose.hip, a);
-        const Vec2 footL = Lerp(pose.prevFootL, pose.footL, a);
-        const Vec2 footR = Lerp(pose.prevFootR, pose.footR, a);
-        const float lean = pose.prevTorsoLean + (pose.torsoLean - pose.prevTorsoLean) * a;
-        const float bodyAngle = pose.prevBodyAngle + WrapAngle(pose.bodyAngle - pose.prevBodyAngle) * a;
-
-        StickPose view = pose;
-        view.hip = hip;
-        view.footL = footL;
-        view.footR = footR;
-        view.torsoLean = lean;
-        view.bodyAngle = bodyAngle;
-        for (int s = 0; s < 2; ++s) {
-            view.armUpperAngle[s] = WrapAngle(
-                pose.prevArmUpperAngle[s] + WrapAngle(pose.armUpperAngle[s] - pose.prevArmUpperAngle[s]) * a);
-            view.armForeAngle[s] = WrapAngle(
-                pose.prevArmForeAngle[s] + WrapAngle(pose.armForeAngle[s] - pose.prevArmForeAngle[s]) * a);
-        }
-        SolveStickSkeleton(t, view, skel);
-    }
+    SolveInterpolatedStickSkeleton(world, actor, a, skel);
 
     const float bodyW = std::max(2.0f, kBodyThickness * cam.zoom);
     const float armW = std::max(1.6f, kArmThickness * cam.zoom);

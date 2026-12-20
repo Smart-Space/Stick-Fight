@@ -509,7 +509,7 @@ void DrawCrownOverhead(const World& world, int actorIndex, float alpha, const Ca
         return;
     }
     sf::StickSkeleton skel{};
-    sf::SolveStickSkeleton(world.tune, actor.pose, skel);
+    SolveInterpolatedStickSkeleton(world, actor, alpha, skel);
     const float headRadius = std::max(1.0f, world.tune.headRadius);
     const Vector2 center = cam.ToScreen({skel.head.x, skel.head.y + headRadius + 8.0f});
     const float crownW = std::max(16.0f, headRadius * 2.3f * cam.zoom);
@@ -519,7 +519,6 @@ void DrawCrownOverhead(const World& world, int actorIndex, float alpha, const Ca
     const Color gold{255, 198, 52, 255};
     const Color goldDark{176, 118, 16, 255};
     const Color gem{78, 190, 255, 255};
-    (void)alpha;
 
     // Base band.
     DrawRectangleRec({center.x - halfW, baseTop, crownW, crownH * 0.42f}, goldDark);

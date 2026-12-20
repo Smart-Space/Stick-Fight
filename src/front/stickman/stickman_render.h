@@ -27,6 +27,10 @@ StickmanLook DefaultStickmanLook(int actorIndex);
 // D11 对局配色：人机 1v3 用户蓝/敌人红；正常多人使用玩家色板。
 StickmanLook MatchStickmanLook(const World& world, int actorIndex);
 
+// Solves the render-interpolated skeleton (frac pose between prev/current tick, or ragdoll).
+void SolveInterpolatedStickSkeleton(const World& world, const Actor& actor, float alpha,
+                                    StickSkeleton& out);
+
 // Draws one stickman (bent-knee IK legs, symmetric limbs, interpolated pose) in world space.
 // Must be called between BeginDrawing/EndDrawing.
 void DrawStickman(const World& world, const Actor& actor, int actorIndex, float alpha, const Camera& cam);

@@ -155,7 +155,9 @@ void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p) {
     // 上臂从躯干肩点出发：左右臂共用躯干上的同一个肩点，保证上臂与躯干连接。
     const Vec2 upVec = {std::sin(p.torsoLean), std::cos(p.torsoLean)};
     const Vec2 shoulderCenter = p.hip + upVec * (std::max(4.0f, t.torsoLen) * 0.86f);
-    const Vec2 aimDir = {std::cos(p.armAimAngle), std::sin(p.armAimAngle)};
+    // WASD 指向是地图绝对坐标系角度。
+    const float aimLocalAngle = WrapAngle(p.armAimAngle + p.bodyAngle);
+    const Vec2 aimDir = {std::cos(aimLocalAngle), std::sin(aimLocalAngle)};
 
     float restUpper[2] = {};
     ArmRestUpperAngles(t, p.torsoLean, restUpper);

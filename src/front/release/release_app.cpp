@@ -39,6 +39,11 @@ constexpr double kTickDt = 1.0 / static_cast<double>(TICK_RATE);
 constexpr int kCountdownTicks = 3 * TICK_RATE;
 constexpr int kRoundOverTicks = 3 * TICK_RATE;
 constexpr int kMaxNameChars = 12;
+// 动态相机：人机模式固定显示玩家周围 640x400（20x12.5 格）的世界区域；
+// 联机模式按所有玩家包围盒加 160 单位余量，并保持不低于该最小视野。
+constexpr float kDynamicViewWidth = 640.0f;
+constexpr float kDynamicViewHeight = 400.0f;
+constexpr float kLanViewMargin = 160.0f;
 
 constexpr int kColorCount = release_ui::kColorCount;
 using release_ui::ColorChoice;
@@ -2531,11 +2536,6 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 DrawTextCentered(toastText.c_str(), cx, lh - 55.0f, 15.0f, kHudText, s);
             }
         } else {
-            Camera cam{};
-            cam.screenW = screenW;
-            cam.screenH = screenH;
-            cam.FitWorld(static_cast<float>(std::max(world.map.width, 1) * TILE_SIZE),
-                         static_cast<float>(std::max(world.map.height, 1) * TILE_SIZE), 1.0f);
             float alpha = 1.0f;
             if (sessionMode == SessionMode::LanClient) {
                 if (phase == ReleasePhase::Playing || phase == ReleasePhase::RoundOver) {
@@ -2544,6 +2544,57 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 }
             } else if (phase == ReleasePhase::Playing || phase == ReleasePhase::RoundOver) {
                 alpha = Clamp(static_cast<float>(acc / kTickDt), 0.0f, 1.0f);
+            }
+
+            Camera cam{};
+            cam.screenW = screenW;
+            cam.screenH = screenH;
+            if (sessionMode == SessionMode::Bot) {
+                const Actor& player = world.actors[0];
+                const sf::Vec2 center = player.active != 0 ? sf::Lerp(player.prevPos, player.pos, alpha) : player.pos;
+                cam.FocusView(center.x, center.y, kDynamicViewWidth, kDynamicViewHeight);
+            } else {
+                bool hasPlayer = false;
+                float minX = 0.0f;
+                float minY = 0.0f;
+                float maxX = 0.0f;
+                float maxY = 0.0f;
+                for (int i = 0; i < MAX_ACTORS; ++i) {
+                    const Actor& actor = world.actors[i];
+                    if (actor.active == 0 || actor.dead != 0) {
+                        continue; // 阵亡人物不参与联机镜头范围计算
+                    }
+                    const sf::Vec2 p = sf::Lerp(actor.prevPos, actor.pos, alpha);
+                    const float x0 = p.x - ACTOR_HALF_W;
+                    const float x1 = p.x + ACTOR_HALF_W;
+                    const float y0 = p.y - ACTOR_HALF_H;
+                    const float y1 = p.y + ACTOR_HALF_H;
+                    if (!hasPlayer) {
+                        minX = x0;
+                        minY = y0;
+                        maxX = x1;
+                        maxY = y1;
+                        hasPlayer = true;
+                    } else {
+                        minX = std::min(minX, x0);
+                        minY = std::min(minY, y0);
+                        maxX = std::max(maxX, x1);
+                        maxY = std::max(maxY, y1);
+                    }
+                }
+                if (hasPlayer) {
+                    minX -= kLanViewMargin;
+                    minY -= kLanViewMargin;
+                    maxX += kLanViewMargin;
+                    maxY += kLanViewMargin;
+                    const float viewW = std::max(kDynamicViewWidth, maxX - minX);
+                    const float viewH = std::max(kDynamicViewHeight, maxY - minY);
+                    cam.FocusView((minX + maxX) * 0.5f, (minY + maxY) * 0.5f, viewW, viewH);
+                } else {
+                    cam.FitWorld(
+                        static_cast<float>(std::max(world.map.width, 1) * TILE_SIZE),
+                        static_cast<float>(std::max(world.map.height, 1) * TILE_SIZE), 1.0f);
+                }
             }
 
             WorldRenderStyle style{};

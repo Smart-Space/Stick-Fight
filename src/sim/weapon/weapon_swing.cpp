@@ -164,7 +164,9 @@ float WeaponTargetAngle(const Actor& actor) {
         // 双手武器对齐双手中线；叠加持手颤抖，让武器本体也跟着抖。
         return WrapAngle(p.armAimAngle + p.armHold * p.aimTremor);
     }
-    return p.armForeAngle[WeaponHandIndex(actor)];
+    // 单手持武器跟随小臂的世界方向；手臂局部角在 SolveStickSkeleton 中会随
+    // bodyAngle 一起旋转，因此这里同步减去 bodyAngle，翻滚时武器不会偏离手部。
+    return WrapAngle(p.armForeAngle[WeaponHandIndex(actor)] - p.bodyAngle);
 }
 
 // 单把武器在当前子步内的碰撞解算：

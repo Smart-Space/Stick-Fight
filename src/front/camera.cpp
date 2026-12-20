@@ -15,6 +15,17 @@ void Camera::FitWorld(float worldW, float worldH, float padding) {
     centerY = worldH * 0.5f;
 }
 
+void Camera::FocusView(float cx, float cy, float viewW, float viewH) {
+    if (viewW <= 0.0f || viewH <= 0.0f || screenW <= 0 || screenH <= 0) {
+        return;
+    }
+    const float sx = static_cast<float>(screenW) / viewW;
+    const float sy = static_cast<float>(screenH) / viewH;
+    zoom = std::min(sx, sy);
+    centerX = cx;
+    centerY = cy;
+}
+
 float Camera::ToScreenX(float worldX) const {
     return (worldX - centerX) * zoom + static_cast<float>(screenW) * 0.5f;
 }
