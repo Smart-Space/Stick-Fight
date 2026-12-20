@@ -72,6 +72,8 @@ bool ActivateShieldSmall(World& world, int actorIndex, const StickSkeleton& skel
 bool ActivateShieldUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivateHammerSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivateHammerUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivateMeteorHammerSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivateMeteorHammerUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
 
 // 回旋镖抛掷实体逐 tick 推进与碰撞结算（实现位于 sim/skill/飞刀/boomerang.cpp）。
 void UpdateBoomerangThrown(World& world, int entityIndex);
@@ -82,6 +84,9 @@ void UpdateShieldRing(World& world, int entityIndex);
 
 // 锤子大招实体推进（实现位于 sim/skill/飞刀/hammer.cpp）。
 void UpdateHammerUlt(World& world, int entityIndex);
+
+// 流星锤远掷/定身实体推进（实现位于 sim/skill/飞刀/meteor_hammer.cpp）。
+void UpdateMeteorHammerThrown(World& world, int entityIndex);
 
 } // namespace skill
 

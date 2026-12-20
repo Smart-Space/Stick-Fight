@@ -331,7 +331,10 @@ void ResolveBoomerangVsThrownEntities(World& world, SkillEntity& entity, int sel
         }
         if (other.kind != SKILL_ENTITY_THROWN_WEAPON && other.kind != SKILL_ENTITY_SHIELD_THROWN &&
             other.kind != SKILL_ENTITY_PISTOL_GRENADE &&
-            other.kind != SKILL_ENTITY_BOOMERANG_THROWN && other.kind != SKILL_ENTITY_BOOMERANG_WAVE) {
+            other.kind != SKILL_ENTITY_BOOMERANG_THROWN && other.kind != SKILL_ENTITY_BOOMERANG_WAVE &&
+            other.kind != SKILL_ENTITY_METEOR_HAMMER_FAR &&
+            other.kind != SKILL_ENTITY_METEOR_HAMMER_ANCHOR &&
+            other.kind != SKILL_ENTITY_METEOR_HAMMER_FAN) {
             continue;
         }
         float otherRadius = std::max(3.0f, other.radius);

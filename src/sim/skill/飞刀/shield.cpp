@@ -342,7 +342,10 @@ void ResolveShieldVsThrownEntities(World& world, SkillEntity& entity, int selfIn
             continue;
         }
         if (other.kind != SKILL_ENTITY_THROWN_WEAPON && other.kind != SKILL_ENTITY_SHIELD_THROWN &&
-            other.kind != SKILL_ENTITY_PISTOL_GRENADE) {
+            other.kind != SKILL_ENTITY_PISTOL_GRENADE &&
+            other.kind != SKILL_ENTITY_METEOR_HAMMER_FAR &&
+            other.kind != SKILL_ENTITY_METEOR_HAMMER_ANCHOR &&
+            other.kind != SKILL_ENTITY_METEOR_HAMMER_FAN) {
             continue;
         }
         float otherRadius = std::max(3.0f, other.radius);
@@ -406,9 +409,12 @@ void EmitShieldSmoke(World& world, const SkillEntity& ring, const SkillEntity& t
 }
 
 bool ShieldRingBouncesEntity(uint8_t kind) {
-    // 实体武器/飞盾/榴弹被光圈弹开；能量类与区域类技能被光圈直接消除。
+    // 实体武器/飞盾/榴弹/流星锤被光圈弹开；能量类与区域类技能被光圈直接消除。
     return kind == SKILL_ENTITY_THROWN_WEAPON || kind == SKILL_ENTITY_SHIELD_THROWN ||
-           kind == SKILL_ENTITY_PISTOL_GRENADE;
+           kind == SKILL_ENTITY_PISTOL_GRENADE ||
+           kind == SKILL_ENTITY_METEOR_HAMMER_FAR ||
+           kind == SKILL_ENTITY_METEOR_HAMMER_ANCHOR ||
+           kind == SKILL_ENTITY_METEOR_HAMMER_FAN;
 }
 
 } // namespace

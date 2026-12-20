@@ -35,6 +35,7 @@ WeaponPhysicsProfile ShieldPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile Ak47Physics(const WeaponTuning& tuning);
 WeaponPhysicsProfile LaserPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile HammerPhysics(const WeaponTuning& tuning);
+WeaponPhysicsProfile MeteorHammerPhysics(const WeaponTuning& tuning);
 
 } // namespace weapon_physics
 

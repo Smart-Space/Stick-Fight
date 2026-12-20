@@ -1,0 +1,39 @@
+{
+  "id": "meteor_hammer",
+  "name": "Meteor Hammer",
+  "class": "swing",
+  "dmg": 5,
+  "range": 44,
+  "arc": 1.4,
+  "windup": 4,
+  "active": 1,
+  "recovery": 10,
+  "knock": 240,
+  "weight": 3.2,
+  "moveMul": 0.95,
+  "skills": [
+    {
+      "probability": 70.0,
+      "dmg": 13
+    },
+    {
+      "probability": 30.0,
+      "dmg": 7
+    }
+  ],
+  "ultimate_dmg": 18,
+  "skill_cooldown_sec": 6.0,
+  "ultimate_cooldown_sec": 14.0,
+  "pendulum": {
+    "length": 42.0,
+    "weight": 3.2,
+    "force": 1.0,
+    "followStiffness": 75000.0,
+    "followDamping": 4300.0,
+    "aimFollowMul": 4.0,
+    "gravityScale": 1.0,
+    "accelCoupling": 1.0,
+    "collisionRadius": 10.0,
+    "restitution": 0.4
+  }
+}

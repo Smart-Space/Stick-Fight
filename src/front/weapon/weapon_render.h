@@ -60,6 +60,10 @@ void DrawShield(const WeaponRenderContext& ctx);
 void DrawAk47(const WeaponRenderContext& ctx);
 void DrawLaser(const WeaponRenderContext& ctx);
 void DrawHammer(const WeaponRenderContext& ctx);
+void DrawMeteorHammer(const WeaponRenderContext& ctx);
+// 流星锤球头（供手持、技能抛掷与纯拟色大招共用）。
+void DrawMeteorHammerBall(const Camera& cam, Vec2 center, float radius, float angle,
+                          Color actorColor, bool pureColor);
 
 } // namespace weapon
 

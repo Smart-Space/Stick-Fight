@@ -496,7 +496,9 @@ bool FindPistolSkillEntityHit(const World& world, const SkillEntity& entity, int
         }
         const bool spinningBlade = other.kind == SKILL_ENTITY_THROWN_WEAPON;
         const bool thrownShield = other.kind == SKILL_ENTITY_SHIELD_THROWN;
-        const bool thrownWeapon = spinningBlade || thrownShield;
+        const bool thrownMeteor = other.kind == SKILL_ENTITY_METEOR_HAMMER_FAR ||
+                                  other.kind == SKILL_ENTITY_METEOR_HAMMER_ANCHOR;
+        const bool thrownWeapon = spinningBlade || thrownShield || thrownMeteor;
         if (weaponsOnly && !thrownWeapon) {
             continue;
         }
@@ -1113,6 +1115,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 if (skill::ActivateHammerSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 锤子专属小技能冷却
                 }
+            } else if (actor.weaponKind == WeaponKind::MeteorHammer && actor.skillCooldown == 0) {
+                if (skill::ActivateMeteorHammerSmall(world, i, skel)) {
+                    actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 流星锤专属小技能冷却
+                }
             }
             actor.skillInputBufferTicks = 0; // 本次尝试后消费缓冲
         }
@@ -1159,6 +1165,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 } else if (actor.weaponKind == WeaponKind::Hammer) {
                     if (skill::ActivateHammerUltimate(world, i, skel)) {
                         actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 锤子专属大招冷却
+                    }
+                } else if (actor.weaponKind == WeaponKind::MeteorHammer) {
+                    if (skill::ActivateMeteorHammerUltimate(world, i, skel)) {
+                        actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 流星锤专属大招冷却
                     }
                 }
             }
@@ -1231,6 +1241,13 @@ void StepSkillEntities(World& world) {
             continue;
         }
 
+        // 流星锤小技能：远距离白线牵连抛掷（飞出后飞回）/ 近距离抛出后定在原处 1 秒。
+        if (entity.kind == SKILL_ENTITY_METEOR_HAMMER_FAR ||
+            entity.kind == SKILL_ENTITY_METEOR_HAMMER_ANCHOR) {
+            skill::UpdateMeteorHammerThrown(world, ei);
+            continue;
+        }
+
         const bool akBurst = entity.kind == SKILL_ENTITY_AK47_BURST;
         const bool akSingle = entity.kind == SKILL_ENTITY_AK47_BULLET;
         const bool akUlt = entity.kind == SKILL_ENTITY_AK47_ULT_BULLET;
@@ -1239,7 +1256,8 @@ void StepSkillEntities(World& world) {
             entity.kind == SKILL_ENTITY_PISTOL_RAY ||
             entity.kind == SKILL_ENTITY_PISTOL_GRENADE ||
             entity.kind == SKILL_ENTITY_KNIFE_FAN ||
-            entity.kind == SKILL_ENTITY_BOOMERANG_FAN || akSmall || akUlt) {
+            entity.kind == SKILL_ENTITY_BOOMERANG_FAN ||
+            entity.kind == SKILL_ENTITY_METEOR_HAMMER_FAN || akSmall || akUlt) {
             if ((entity.kind == SKILL_ENTITY_PISTOL_RAY || akBurst) &&
                 entity.ageTicks <= static_cast<int>(entity.phase)) {
                 continue; // 三连射/三连发按间隔依次出膛
@@ -1257,7 +1275,8 @@ void StepSkillEntities(World& world) {
             const bool bullet = entity.kind == SKILL_ENTITY_PISTOL_BULLET;
             // 扇形飞刀/回旋镖大招飞镖：无视地形，飞满距离即消散。
             const bool fan = entity.kind == SKILL_ENTITY_KNIFE_FAN ||
-                             entity.kind == SKILL_ENTITY_BOOMERANG_FAN;
+                             entity.kind == SKILL_ENTITY_BOOMERANG_FAN ||
+                             entity.kind == SKILL_ENTITY_METEOR_HAMMER_FAN;
             const bool bounced = ray || bullet; // 手枪小技能子弹撞地形反弹
             // 扇形飞刀与 AK 小技能子弹无视地形；AK 大招会在地形上反弹。
             const bool checkTerrain = !fan && (grenade || bounced || akUlt);

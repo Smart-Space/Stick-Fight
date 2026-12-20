@@ -32,6 +32,9 @@ enum SkillEntityKind : uint8_t {
     SKILL_ENTITY_LASER_THIN = 17,       // 激光枪小技能2：可反射的持续细小激光（有限射程）
     SKILL_ENTITY_LASER_ULT = 18,        // 激光枪大招：三箭头预警后发射的粗激光
     SKILL_ENTITY_HAMMER_ULT = 19,       // 锤子大招：三箭头预警后从自身发出的大激光闪电流
+    SKILL_ENTITY_METEOR_HAMMER_FAR = 20,     // 流星锤小技能1：远距离白线牵连抛掷并飞回
+    SKILL_ENTITY_METEOR_HAMMER_ANCHOR = 21,  // 流星锤小技能2：近距离白线牵连抛出后定在原处 1 秒
+    SKILL_ENTITY_METEOR_HAMMER_FAN = 22,     // 流星锤大招：三枚纯拟色流星锤扇形掷出
 };
 
 // 激光枪专属技能实体：闪电 / 持续反射细小激光 / 三箭头预警后发射的粗激光。

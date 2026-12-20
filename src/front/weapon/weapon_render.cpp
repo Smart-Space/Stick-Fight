@@ -157,6 +157,10 @@ WeaponPreviewBounds PreviewBoundsFor(WeaponKind kind, float length) {
     }
     case WeaponKind::Boomerang:
         return {-L * 0.12f, -L * 0.12f, L * 1.00f, L * 0.64f};
+    case WeaponKind::MeteorHammer: {
+        const float sc = L / 42.0f;
+        return {-1.5f * sc, -13.8f * sc, 46.8f * sc, 13.8f * sc};
+    }
     case WeaponKind::Pistol: {
         const float sc = L / 28.0f;
         return {-4.0f * sc, -15.2f * sc, 28.4f * sc, 3.6f * sc};
@@ -211,6 +215,9 @@ void DispatchWeaponDraw(WeaponKind kind, const WeaponRenderContext& ctx) {
         break;
     case WeaponKind::Laser:
         weapon::DrawLaser(ctx);
+        break;
+    case WeaponKind::MeteorHammer:
+        weapon::DrawMeteorHammer(ctx);
         break;
     case WeaponKind::Shield:
         weapon::DrawShield(ctx);

@@ -29,6 +29,7 @@ enum class WeaponKind : uint8_t {
     AK47,
     Laser,
     Hammer,
+    MeteorHammer,
 };
 
 WeaponKind WeaponKindFromId(std::string_view id);

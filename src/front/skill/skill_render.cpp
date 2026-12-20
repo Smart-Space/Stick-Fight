@@ -9,6 +9,8 @@
 #include "front/stickman/stickman_render.h"
 #include "front/weapon/weapon_render.h"
 #include "sim/math.h"
+#include "sim/ragdoll.h"
+#include "sim/stickman/stickman.h"
 #include "sim/types.h"
 
 namespace sf::front {
@@ -681,6 +683,71 @@ void DrawHammerUltimate(const World& world, const SkillEntity& entity, const Cam
     DrawFilledCircle(sStart, std::max(1.2f, 2.4f * zoom), core);
 }
 
+// 流星锤白线起点：持有者当前持武器手的手心；持有者失效时退回出手位置。
+Vec2 MeteorTetherAnchorPoint(const World& world, const SkillEntity& entity) {
+    Vec2 point = entity.origin;
+    if (entity.ownerIndex < MAX_ACTORS) {
+        const Actor& owner = world.actors[entity.ownerIndex];
+        if (owner.active != 0) {
+            StickSkeleton skel{};
+            if (owner.dead != 0) {
+                SolveRagdollSkeleton(owner.ragdoll, 1.0f, skel);
+            } else {
+                SolveStickSkeleton(world.tune, owner.pose, skel);
+            }
+            point = (owner.weaponHand != 0) ? skel.handR : skel.handL;
+        }
+    }
+    return point;
+}
+
+// 流星锤小技能抛掷：白线从持有者手心连到锤头，锤头保持淡黄球体 + 白刺 + 持有者色花纹。
+void DrawMeteorHammerThrown(const World& world, const SkillEntity& entity, Vec2 pos, float alpha,
+                            const Camera& cam, const WorldRenderStyle* style) {
+    const float a = Clamp(alpha, 0.0f, 1.0f);
+    const float angle =
+        WrapAngle(entity.prevAngle + WrapAngle(entity.angle - entity.prevAngle) * a);
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
+    const Vec2 hand = MeteorTetherAnchorPoint(world, entity);
+    const Vector2 handScreen = cam.ToScreen(hand);
+    const Vector2 ballScreen = cam.ToScreen(pos);
+    const float zoom = cam.zoom;
+
+    // 白线：柔和半透明外光 + 清晰纯白主线。
+    DrawLineEx(handScreen, ballScreen, std::max(2.0f, 4.6f * zoom), Color{255, 255, 255, 80});
+    DrawLineEx(handScreen, ballScreen, std::max(1.2f, 1.8f * zoom), Color{255, 255, 255, 235});
+
+    const float ballR = std::max(4.0f, entity.radius * 0.90f);
+    weapon::DrawMeteorHammerBall(cam, pos, ballR, angle, base, false);
+}
+
+// 流星锤大招：三枚纯拟色（持有者颜色）流星锤扇形掷出，附带同色短拖尾。
+void DrawMeteorHammerFan(const World& world, const SkillEntity& entity, Vec2 pos, float alpha,
+                         const Camera& cam, const WorldRenderStyle* style) {
+    const float a = Clamp(alpha, 0.0f, 1.0f);
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
+    const Vec2 dir =
+        (LengthSq(entity.dir) > 1e-6f) ? Normalize(entity.dir) : Vec2{1.0f, 0.0f};
+    const float zoom = cam.zoom;
+
+    constexpr int kTrailSegments = 3;      // 拖尾分段数
+    constexpr float kTrailLength = 28.0f;  // 拖尾长度（世界单位）
+    for (int i = 0; i < kTrailSegments; ++i) {
+        const float u0 = static_cast<float>(i) / static_cast<float>(kTrailSegments);
+        const float u1 = static_cast<float>(i + 1) / static_cast<float>(kTrailSegments);
+        const float fade = 1.0f - u0;
+        const Color trail{base.r, base.g, base.b,
+                          static_cast<unsigned char>(Clamp(135.0f * fade * a, 0.0f, 255.0f))};
+        DrawLineEx(cam.ToScreen(pos - dir * (kTrailLength * u0)),
+                   cam.ToScreen(pos - dir * (kTrailLength * u1)),
+                   std::max(1.2f, (4.6f - 1.0f * static_cast<float>(i)) * zoom), trail);
+    }
+
+    const float spinAngle = WrapAngle(entity.angle + static_cast<float>(entity.ageTicks) * 0.30f);
+    const float ballR = std::max(4.0f, entity.radius * 0.90f);
+    weapon::DrawMeteorHammerBall(cam, pos, ballR, spinAngle, base, true);
+}
+
 } // namespace
 
 void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
@@ -742,6 +809,13 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
             break;
         case SKILL_ENTITY_HAMMER_ULT:
             DrawHammerUltimate(world, entity, cam, style);
+            break;
+        case SKILL_ENTITY_METEOR_HAMMER_FAR:
+        case SKILL_ENTITY_METEOR_HAMMER_ANCHOR:
+            DrawMeteorHammerThrown(world, entity, pos, a, cam, style);
+            break;
+        case SKILL_ENTITY_METEOR_HAMMER_FAN:
+            DrawMeteorHammerFan(world, entity, pos, a, cam, style);
             break;
         case SKILL_ENTITY_NONE:
         default:

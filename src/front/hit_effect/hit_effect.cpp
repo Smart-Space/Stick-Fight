@@ -76,6 +76,9 @@ void SpawnHitEffect(const HitEvent& event) {
     case WeaponKind::Hammer:
         hit_effect::SpawnShield(event); // 锤子打击特效参考盾牌
         break;
+    case WeaponKind::MeteorHammer:
+        hit_effect::SpawnMeteorHammer(event); // 流星锤专属弯曲血丝
+        break;
     case WeaponKind::Generic:
     default:
         break;
