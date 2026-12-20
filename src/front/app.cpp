@@ -101,7 +101,7 @@ fs::path FindProjectRoot(const fs::path& start) {
 }
 
 // 枚举 assets/maps 下的可切换地图；第一项固定为内置回退地图。
-// 编辑器另存的新地图只要放进该目录，下次启动即可在 Debug 面板中选中。
+// 编辑器另存的新地图只要放进该目录树，下次启动即可在 Debug 面板中选中。
 std::vector<front::MapEntry> DiscoverMaps(const fs::path& dir) {
     std::vector<front::MapEntry> entries;
     entries.push_back(front::MapEntry{"Built-in (fallback)", ""});
@@ -109,19 +109,25 @@ std::vector<front::MapEntry> DiscoverMaps(const fs::path& dir) {
     if (!IsDir(dir)) {
         return entries;
     }
-    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+    for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec),
+         end;
+         !ec && it != end; it.increment(ec)) {
         const fs::path& p = it->path();
         if (!fs::is_regular_file(p, ec) || ec) {
             continue;
         }
-        std::string ext = p.extension().string();
+        std::string ext = Utf8FromPath(p.extension());
         std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
             return static_cast<char>(std::tolower(c));
         });
         if (ext != ".tmj" && ext != ".json" && ext != ".txt") {
             continue;
         }
-        entries.push_back(front::MapEntry{Utf8FromPath(p.filename()), Utf8FromPath(p)});
+        std::error_code relEc;
+        const fs::path rel = fs::relative(p, dir, relEc);
+        std::string label = (!relEc && !rel.empty()) ? Utf8FromPath(rel) : Utf8FromPath(p.filename());
+        std::replace(label.begin(), label.end(), '\\', '/');
+        entries.push_back(front::MapEntry{label, Utf8FromPath(p)});
     }
     std::sort(entries.begin() + 1, entries.end(),
               [](const front::MapEntry& a, const front::MapEntry& b) { return a.name < b.name; });

@@ -33,7 +33,7 @@ void DrawTriangleVisible(Vector2 v1, Vector2 v2, Vector2 v3, Color color) {
 
 // 当前仅使用明亮配色
 constexpr Color kBackdrop{228, 239, 250, 255};
-constexpr Color kBorder{150, 190, 230, 255};
+constexpr Color kMapBoundary{112, 158, 212, 255};
 constexpr Color kSolidTile{144, 182, 228, 255};
 constexpr Color kPlatformTile{92, 201, 176, 255};
 // D10 地图交互实体配色：移动平台（暖橙）、弹簧板（亮红橙）、尖刺（深红）。
@@ -236,7 +236,8 @@ void DrawSkillHud(const HudInfo& hud, const Camera& cam, float scale) {
 
 } // namespace
 
-void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRenderStyle* style) {
+void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRenderStyle* style,
+               bool drawMapBoundary) {
     // 背景铺满整个窗口，使边框贴着窗口边缘，而不是在地图范围周围留白。
     const float screenW = static_cast<float>(cam.screenW);
     const float screenH = static_cast<float>(cam.screenH);
@@ -276,6 +277,16 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
             DrawRectangleRec(r, solid ? kSolidTile : kPlatformTile);
             tx = runEnd;
         }
+    }
+
+    // 每帧绘制当前地图的可玩边界：窗口背景与地图背景同色，且窗口宽高比
+    // 不总与地图一致，沿地图矩形描边可明确区分地图范围与窗外留白。
+    if (drawMapBoundary && mapW > 0 && mapH > 0) {
+        const Vector2 mapTopLeft = cam.ToScreen({0.0f, static_cast<float>(mapH * TILE_SIZE)});
+        const Rectangle mapRect{mapTopLeft.x, mapTopLeft.y,
+                                static_cast<float>(mapW * TILE_SIZE) * cam.zoom,
+                                static_cast<float>(mapH * TILE_SIZE) * cam.zoom};
+        DrawRectangleLinesEx(mapRect, 3.0f, kMapBoundary);
     }
 
     const float a = sf::Clamp(alpha, 0.0f, 1.0f);
@@ -487,13 +498,6 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
             DrawRectangleRec({track.x, track.y, track.width * ratio, track.height}, Color{255, 255, 255, 255});
         }
     }
-
-    // 整个底图范围的细边框，紧贴窗口边缘。
-    const float b = 3.0f;
-    DrawRectangleRec({0.0f, 0.0f, screenW, b}, kBorder);
-    DrawRectangleRec({0.0f, screenH - b, screenW, b}, kBorder);
-    DrawRectangleRec({0.0f, 0.0f, b, screenH}, kBorder);
-    DrawRectangleRec({screenW - b, 0.0f, b, screenH}, kBorder);
 }
 
 void DrawCrownOverhead(const World& world, int actorIndex, float alpha, const Camera& cam) {

@@ -31,7 +31,7 @@ struct WorldRenderStyle {
 
 // World-space drawing only (no ImGui, no simulation state mutation).
 void DrawWorld(const World& world, float alpha, const Camera& cam,
-               const WorldRenderStyle* style = nullptr);
+               const WorldRenderStyle* style = nullptr, bool drawMapBoundary = true);
 
 // D13 结算：在仅剩的胜者头顶绘制王冠（不增加积分）。
 void DrawCrownOverhead(const World& world, int actorIndex, float alpha, const Camera& cam);

@@ -281,15 +281,24 @@ struct ReleaseMapPool {
         if (!fs::is_directory(dir, ec) || ec) {
             return;
         }
-        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        // 递归扫描 assets/maps 及其第三方子目录。
+        for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec),
+             end;
+             !ec && it != end; it.increment(ec)) {
             const fs::path& p = it->path();
             if (!fs::is_regular_file(p, ec) || ec) {
                 continue;
             }
-            std::string ext = p.extension().string();
+            std::string ext = Utf8FromPath(p.extension());
             std::transform(ext.begin(), ext.end(), ext.begin(),
                            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
             if (ext != ".tmj" && ext != ".json") {
+                continue;
+            }
+            std::string stem = Utf8FromPath(p.stem());
+            std::transform(stem.begin(), stem.end(), stem.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (stem == "arena") {
                 continue;
             }
             all.push_back(Utf8FromPath(p));
@@ -341,7 +350,7 @@ void BuildBlurredBackground(RenderTexture2D& rt, World& bgWorld, const Tuning& t
                  static_cast<float>(std::max(bgWorld.map.height, 1) * TILE_SIZE), 0.98f);
     BeginTextureMode(rt);
     ClearBackground(Color{228, 239, 250, 255});
-    DrawWorld(bgWorld, 1.0f, cam);
+    DrawWorld(bgWorld, 1.0f, cam, nullptr, false);
     EndTextureMode();
     SetTextureFilter(rt.texture, TEXTURE_FILTER_BILINEAR);
 }
@@ -1095,14 +1104,9 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     mapPool.rng = timeSeed != 0u ? timeSeed : 0x9E3779B9u;
 
     std::string backgroundMap;
-    for (const std::string& p : mapPool.all) {
-        if (p.size() >= 9 && p.compare(p.size() - 9, 9, "arena.tmj") == 0) {
-            backgroundMap = p;
-            break;
-        }
-    }
-    if (backgroundMap.empty() && !mapPool.all.empty()) {
-        backgroundMap = mapPool.all.front();
+    if (!mapPool.all.empty()) {
+        const size_t index = static_cast<size_t>(mapPool.NextRandom32() % static_cast<uint32_t>(mapPool.all.size()));
+        backgroundMap = mapPool.all[index];
     }
 
     RenderTexture2D bgTexture{};
