@@ -505,8 +505,9 @@ bool FindPistolSkillEntityHit(const World& world, const SkillEntity& entity, int
         if (other.active == 0 || other.ownerIndex == entity.ownerIndex) {
             continue;
         }
-        if (other.kind == SKILL_ENTITY_POISON_PUDDLE || other.kind == SKILL_ENTITY_POISON_CLOUD) {
-            continue; // 毒液滩/毒物气团是区域效果，不阻挡子弹与射线
+        if (other.kind == SKILL_ENTITY_POISON_PUDDLE || other.kind == SKILL_ENTITY_POISON_CLOUD ||
+            other.kind == SKILL_ENTITY_MAGIC_WAND_STARS) {
+            continue; // 毒液滩/毒物气团/星光场是区域效果，不阻挡子弹与射线
         }
         const bool spinningBlade = other.kind == SKILL_ENTITY_THROWN_WEAPON;
         const bool thrownShield = other.kind == SKILL_ENTITY_SHIELD_THROWN;
@@ -1101,6 +1102,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 if (skill::ActivateRuyiStaffSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 金箍棒专属小技能冷却
                 }
+            } else if (actor.weaponKind == WeaponKind::MagicWand && actor.skillCooldown == 0) {
+                if (skill::ActivateMagicWandSmall(world, i, skel)) {
+                    actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 魔法棒专属小技能冷却（3 秒）
+                }
             } else if (actor.weaponKind == WeaponKind::Pistol && actor.skillCooldown == 0) {
                 if (skill::ActivatePistolSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 手枪专属小技能冷却
@@ -1155,6 +1160,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 } else if (actor.weaponKind == WeaponKind::RuyiStaff) {
                     if (skill::ActivateRuyiStaffUltimate(world, i, skel)) {
                         actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 金箍棒刀剑通用大招冷却
+                    }
+                } else if (actor.weaponKind == WeaponKind::MagicWand) {
+                    if (skill::ActivateMagicWandUltimate(world, i, skel)) {
+                        actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 魔法棒专属大招冷却（13 秒）
                     }
                 } else if (actor.weaponKind == WeaponKind::Pistol) {
                     if (skill::ActivatePistolUltimate(world, i, skel)) {
@@ -1275,6 +1284,12 @@ void StepSkillEntities(World& world) {
             entity.kind == SKILL_ENTITY_POISON_PUDDLE || entity.kind == SKILL_ENTITY_POISON_JAR ||
             entity.kind == SKILL_ENTITY_POISON_CLOUD) {
             skill::UpdatePoisonJarSkillEntity(world, ei);
+            continue;
+        }
+
+        // 魔法棒小技能：星光场（一定范围内的星光点点，每目标一次碰撞伤害）。
+        if (entity.kind == SKILL_ENTITY_MAGIC_WAND_STARS) {
+            skill::UpdateMagicWandSkillEntity(world, ei);
             continue;
         }
 

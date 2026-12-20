@@ -16,6 +16,7 @@ enum HitEffectStyle : uint8_t {
     HIT_FX_SPARK = 0,  // 短亮线火花（光剑白色火花）
     HIT_FX_THREAD = 1, // 细长弯曲血丝（刀剑红色丝线）
     HIT_FX_SMOKE = 2,  // 通用白色小烟雾爆炸
+    HIT_FX_STAR = 3,   // 银白色四角星点（魔法棒星点特效）
 };
 
 // 单个命中特效粒子（仅存在于 front，不进入 sim/World）。
@@ -65,6 +66,7 @@ struct Rng {
 void SpawnKatana(const HitEvent& event);
 void SpawnLightsaber(const HitEvent& event);
 void SpawnRuyiStaff(const HitEvent& event);
+void SpawnMagicWand(const HitEvent& event);
 void SpawnPistol(const HitEvent& event);
 void SpawnLaser(const HitEvent& event);
 void SpawnPoisonJar(const HitEvent& event);

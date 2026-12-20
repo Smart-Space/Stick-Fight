@@ -379,6 +379,9 @@ bool FindLaserSkillEntityHit(const World& world, const SkillEntity& entity, int 
         if (other.kind == SKILL_ENTITY_LASER_ULT && other.phase == 0) {
             continue; // 激光大招预警箭头不参与碰撞
         }
+        if (other.kind == SKILL_ENTITY_MAGIC_WAND_STARS) {
+            continue; // 魔法棒星光场是区域效果，不作为反射面
+        }
 
         if (other.kind == SKILL_ENTITY_LASER_THIN) {
             // 其他持续激光按整条折线路径近似为连续胶囊采样。

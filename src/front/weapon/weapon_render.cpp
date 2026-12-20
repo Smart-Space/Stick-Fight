@@ -151,6 +151,10 @@ WeaponPreviewBounds PreviewBoundsFor(WeaponKind kind, float length) {
     }
     case WeaponKind::RuyiStaff:
         return {-0.5f, -3.0f, L + 0.5f, 3.0f};
+    case WeaponKind::MagicWand: {
+        const float sc = L / 40.0f;
+        return {-5.6f * sc, -8.6f * sc, L + 0.8f * sc, 8.6f * sc};
+    }
     case WeaponKind::ThrowingKnife: {
         const float hilt = std::min(5.0f, L * 0.24f);
         return {-hilt - 3.2f, -2.2f, L + 0.5f, 2.2f};
@@ -204,6 +208,9 @@ void DispatchWeaponDraw(WeaponKind kind, const WeaponRenderContext& ctx) {
         break;
     case WeaponKind::RuyiStaff:
         weapon::DrawRuyiStaff(ctx);
+        break;
+    case WeaponKind::MagicWand:
+        weapon::DrawMagicWand(ctx);
         break;
     case WeaponKind::ThrowingKnife:
         weapon::DrawThrowingKnife(ctx);

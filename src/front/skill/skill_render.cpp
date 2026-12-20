@@ -951,6 +951,92 @@ void DrawPoisonCloud(const World& world, const SkillEntity& entity, Vec2 pos, co
     }
 }
 
+// 魔法棒小技能：若干个“星光点点团”环绕触发时自身一周；每个团保留原来
+// 星点散布在圆团内的形态，整体范围更大。星点使用持有者颜色偏白叠加。
+void DrawMagicWandStars(const World& world, const SkillEntity& entity, Vec2 pos,
+                        const Camera& cam, const WorldRenderStyle* style) {
+    const Color holder = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
+    const Color starGlowBase = LerpColor(holder, Color{255, 255, 255, 255}, 0.34f); // 偏白叠加光晕
+    const Color starMain = LerpColor(holder, Color{255, 255, 255, 255}, 0.62f);     // 偏白叠加星芒
+    const Color starCore = LerpColor(holder, Color{255, 255, 255, 255}, 0.86f);     // 中心亮点更偏白
+    const float zoom = cam.zoom;
+    const float life = static_cast<float>(std::max(1, entity.lifeTicks));
+    const float age = static_cast<float>(entity.ageTicks);
+    const float t = Clamp(age / life, 0.0f, 1.0f);
+    const float fadeIn = Clamp(age / 5.0f, 0.0f, 1.0f);
+    const float fadeOut = Clamp((1.0f - t) * 2.4f, 0.0f, 1.0f);
+    const float opacity = fadeIn * fadeOut;
+    if (opacity <= 0.002f) {
+        return;
+    }
+    const float radius = std::max(8.0f, entity.radius);
+
+    uint32_t seed = static_cast<uint32_t>(entity.spawnTick) * 0x9E3779B9u ^
+                    (static_cast<uint32_t>(entity.ownerIndex) * 0x85EBCA6Bu) ^ 0x6C8E9CF5u;
+    if (seed == 0u) {
+        seed = 1u;
+    }
+    auto next01 = [&seed]() {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        return static_cast<float>(seed >> 8) * (1.0f / 16777216.0f);
+    };
+
+    constexpr int kClusterCount = 8;      // 环绕自身一周的星团数量
+    constexpr int kStarsPerCluster = 6;   // 每个“星点团”内的星点数量
+    const float ringRadius = radius * 0.60f;  // 星团中心所在圆周半径
+    const float clusterRadius = radius * 0.33f; // 单个星团内星点散布半径
+    const float ringRotation = age * 0.010f; // 整圈星团缓慢绕自身旋转（rad）
+    for (int c = 0; c < kClusterCount; ++c) {
+        const float clusterAngle = kTwoPi *
+                                   (static_cast<float>(c) + next01() * 0.35f) / static_cast<float>(kClusterCount) +
+                                   ringRotation; // 星团中心方位角（rad）
+        const float clusterRadial = ringRadius * (0.92f + 0.12f * next01()); // 星团中心距自身距离
+        const float clusterPhase = next01() * kTwoPi;                        // 星团漂移相位（rad）
+        const Vec2 clusterCenter{
+            pos.x + std::cos(clusterAngle) * clusterRadial,
+            pos.y + std::sin(clusterAngle) * clusterRadial * 0.94f};
+        const float localClusterRadius = clusterRadius * (0.78f + 0.35f * next01());
+
+        for (int s = 0; s < kStarsPerCluster; ++s) {
+            const float localAngle = next01() * kTwoPi;          // 团内星点初始方位角（rad）
+            const float localDist = std::sqrt(next01()) * localClusterRadius; // 团内星点散布距离
+            const float phase = next01() * kTwoPi;               // 闪烁/漂移相位（rad）
+            const float twinkleSpeed = 0.16f + next01() * 0.16f; // 闪烁角速度（rad/tick）
+            const float sizeWorld = 2.0f + next01() * 3.0f;      // 星点基准大小（世界单位）
+            const float spinDir = ((c + s) & 1) == 0 ? 1.0f : -1.0f; // 星芒旋转方向
+
+            // 团内星点围绕星团中心缓慢漂移，整体仍保持“一团星光”的形态。
+            const float driftAngle = localAngle + 0.12f * std::sin(age * 0.045f + clusterPhase + phase);
+            const float driftDist = localDist + 1.4f * std::sin(age * 0.08f + phase * 1.7f);
+            const Vec2 starPos{
+                clusterCenter.x + std::cos(driftAngle) * driftDist,
+                clusterCenter.y + std::sin(driftAngle) * driftDist * 0.90f};
+
+            const float pulse = 0.35f + 0.65f * (0.5f + 0.5f * std::sin(age * twinkleSpeed + phase));
+            const float size = sizeWorld * (0.72f + 0.34f * pulse);
+            const unsigned char coreAlpha = static_cast<unsigned char>(Clamp(235.0f * opacity * pulse, 0.0f, 255.0f));
+            const unsigned char glowAlpha = static_cast<unsigned char>(Clamp(58.0f * opacity * pulse, 0.0f, 255.0f));
+            const Vector2 center = cam.ToScreen(starPos);
+
+            // 持有者颜色偏白叠加的光晕 + 四角星芒。
+            DrawFilledCircle(center, std::max(1.4f, size * 1.45f * zoom),
+                             Color{starGlowBase.r, starGlowBase.g, starGlowBase.b, glowAlpha});
+            const float rot = phase + age * 0.055f * spinDir;
+            const Vec2 axis{std::cos(rot), std::sin(rot)};
+            const Vec2 perp{-axis.y, axis.x};
+            const float arm = size * zoom;
+            const float armWidth = std::max(0.9f, ((c + s) % 3 == 0 ? 1.25f : 0.9f) * zoom);
+            const Color core{starMain.r, starMain.g, starMain.b, coreAlpha};
+            DrawLineEx(cam.ToScreen(starPos - axis * arm), cam.ToScreen(starPos + axis * arm), armWidth, core);
+            DrawLineEx(cam.ToScreen(starPos - perp * arm), cam.ToScreen(starPos + perp * arm), armWidth, core);
+            DrawFilledCircle(center, std::max(0.9f, size * 0.38f * zoom),
+                             Color{starCore.r, starCore.g, starCore.b, coreAlpha});
+        }
+    }
+}
+
 } // namespace
 
 void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
@@ -1034,6 +1120,9 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
             break;
         case SKILL_ENTITY_POISON_CLOUD:
             DrawPoisonCloud(world, entity, pos, cam, style);
+            break;
+        case SKILL_ENTITY_MAGIC_WAND_STARS:
+            DrawMagicWandStars(world, entity, pos, cam, style);
             break;
         case SKILL_ENTITY_NONE:
         default:

@@ -30,6 +30,8 @@ WeaponPhysicsProfile ResolveWeaponPhysics(WeaponKind kind, const WeaponTuning& t
         return weapon_physics::LightsaberPhysics(tuning);
     case WeaponKind::RuyiStaff:
         return weapon_physics::RuyiStaffPhysics(tuning);
+    case WeaponKind::MagicWand:
+        return weapon_physics::MagicWandPhysics(tuning);
     case WeaponKind::ThrowingKnife:
         return weapon_physics::ThrowingKnifePhysics(tuning);
     case WeaponKind::Boomerang:

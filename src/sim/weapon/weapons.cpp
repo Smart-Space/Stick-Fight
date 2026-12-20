@@ -189,6 +189,9 @@ WeaponKind WeaponKindFromId(std::string_view id) {
     if (id == "ruyi_staff") {
         return WeaponKind::RuyiStaff;
     }
+    if (id == "magic_wand") {
+        return WeaponKind::MagicWand;
+    }
     if (id == "throwing_knife") {
         return WeaponKind::ThrowingKnife;
     }

@@ -53,6 +53,7 @@ void DrawGeneric(const WeaponRenderContext& ctx);
 void DrawKatana(const WeaponRenderContext& ctx);
 void DrawLightsaber(const WeaponRenderContext& ctx);
 void DrawRuyiStaff(const WeaponRenderContext& ctx);
+void DrawMagicWand(const WeaponRenderContext& ctx);
 void DrawThrowingKnife(const WeaponRenderContext& ctx);
 void DrawBoomerang(const WeaponRenderContext& ctx);
 void DrawPistol(const WeaponRenderContext& ctx);

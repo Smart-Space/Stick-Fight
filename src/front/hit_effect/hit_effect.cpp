@@ -55,6 +55,9 @@ void SpawnHitEffect(const HitEvent& event) {
     case WeaponKind::RuyiStaff:
         hit_effect::SpawnRuyiStaff(event);
         break;
+    case WeaponKind::MagicWand:
+        hit_effect::SpawnMagicWand(event); // 魔法棒银白色星点特效（普通攻击与小技能共用）
+        break;
     case WeaponKind::ThrowingKnife:
         hit_effect::SpawnThrowingKnife(event);
         break;
@@ -195,6 +198,20 @@ void DrawHitEffects(const Camera& cam) {
         } else if (p.style == HIT_FX_SMOKE) {
             const float radius = std::max(1.0f, (p.width + t * p.tail) * zoom);
             DrawFilledCircle(ToScreen(p.pos), radius, color);
+        } else if (p.style == HIT_FX_STAR) {
+            // 银白色星点：两条交叉短星芒 + 中心亮点，随时间淡出并缓慢旋转。
+            const float arm = p.tail * (1.0f - 0.25f * t);
+            const float angle = p.curve + p.age * 4.2f;
+            const Vec2 axis{std::cos(angle), std::sin(angle)};
+            const Vec2 perp{-axis.y, axis.x};
+            const Vector2 center = ToScreen(p.pos);
+            const Vector2 axisA = ToScreen(p.pos - axis * arm);
+            const Vector2 axisB = ToScreen(p.pos + axis * arm);
+            const Vector2 perpA = ToScreen(p.pos - perp * arm);
+            const Vector2 perpB = ToScreen(p.pos + perp * arm);
+            DrawLineEx(axisA, axisB, lineW, color);
+            DrawLineEx(perpA, perpB, lineW, color);
+            DrawFilledCircle(center, std::max(0.8f, lineW * 0.62f), color);
         }
     }
 }

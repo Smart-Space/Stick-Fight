@@ -57,6 +57,9 @@ bool ActivateRuyiStaffSmall(World& world, int actorIndex, const StickSkeleton& s
 bool ActivateRuyiStaffUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
 void UpdateRuyiStaffExtension(World& world, int actorIndex);
 void CancelRuyiStaffExtension(Actor& actor);
+bool ActivateMagicWandSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivateMagicWandUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
+void UpdateMagicWandSkillEntity(World& world, int entityIndex);
 bool ActivatePistolSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivatePistolUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivateAk47Small(World& world, int actorIndex, const StickSkeleton& skeleton);

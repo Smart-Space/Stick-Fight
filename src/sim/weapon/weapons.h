@@ -22,6 +22,7 @@ enum class WeaponKind : uint8_t {
     Katana,
     Lightsaber,
     RuyiStaff,
+    MagicWand,
     ThrowingKnife,
     Boomerang,
     Pistol,
