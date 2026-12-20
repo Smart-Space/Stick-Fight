@@ -74,6 +74,8 @@ bool ActivateHammerSmall(World& world, int actorIndex, const StickSkeleton& skel
 bool ActivateHammerUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivateMeteorHammerSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivateMeteorHammerUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivatePoisonJarSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivatePoisonJarUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
 
 // 回旋镖抛掷实体逐 tick 推进与碰撞结算（实现位于 sim/skill/飞刀/boomerang.cpp）。
 void UpdateBoomerangThrown(World& world, int entityIndex);
@@ -87,6 +89,9 @@ void UpdateHammerUlt(World& world, int entityIndex);
 
 // 流星锤远掷/定身实体推进（实现位于 sim/skill/飞刀/meteor_hammer.cpp）。
 void UpdateMeteorHammerThrown(World& world, int entityIndex);
+
+// 毒药罐技能实体推进（毒液滴/射线毒液/毒液滩/毒气罐/毒物气团，位于 sim/skill/手枪/poison_jar.cpp）。
+void UpdatePoisonJarSkillEntity(World& world, int entityIndex);
 
 } // namespace skill
 

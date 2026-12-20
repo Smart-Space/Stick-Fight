@@ -1,0 +1,40 @@
+{
+  "id": "poison_jar",
+  "name": "毒药罐",
+  "class": "hitscan",
+  "dmg": 0,
+  "range": 0,
+  "arc": 0.0,
+  "windup": 3,
+  "active": 1,
+  "recovery": 12,
+  "knock": 200,
+  "weight": 1.2,
+  "moveMul": 1.0,
+  "pierce": 0,
+  "skills": [
+    {
+      "probability": 70.0,
+      "dmg": 15
+    },
+    {
+      "probability": 30.0,
+      "dmg": 7
+    }
+  ],
+  "ultimate_dmg": 28,
+  "skill_cooldown_sec": 4.0,
+  "ultimate_cooldown_sec": 16.0,
+  "pendulum": {
+    "length": 32.0,
+    "weight": 1.2,
+    "force": 0.8,
+    "followStiffness": 130000.0,
+    "followDamping": 6000.0,
+    "aimFollowMul": 4.0,
+    "gravityScale": 1.0,
+    "accelCoupling": 1.0,
+    "collisionRadius": 5.5,
+    "restitution": 0.2
+  }
+}

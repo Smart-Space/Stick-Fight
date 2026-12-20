@@ -338,7 +338,7 @@ void ResolveBoomerangVsThrownEntities(World& world, SkillEntity& entity, int sel
             continue;
         }
         if (other.kind != SKILL_ENTITY_THROWN_WEAPON && other.kind != SKILL_ENTITY_SHIELD_THROWN &&
-            other.kind != SKILL_ENTITY_PISTOL_GRENADE &&
+            other.kind != SKILL_ENTITY_PISTOL_GRENADE && other.kind != SKILL_ENTITY_POISON_JAR &&
             other.kind != SKILL_ENTITY_BOOMERANG_THROWN && other.kind != SKILL_ENTITY_BOOMERANG_WAVE &&
             other.kind != SKILL_ENTITY_METEOR_HAMMER_FAR &&
             other.kind != SKILL_ENTITY_METEOR_HAMMER_ANCHOR &&

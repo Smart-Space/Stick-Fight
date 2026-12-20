@@ -70,6 +70,9 @@ void SpawnHitEffect(const HitEvent& event) {
     case WeaponKind::Laser:
         hit_effect::SpawnLaser(event); // 激光枪蓝白/亮黄电火花
         break;
+    case WeaponKind::PoisonJar:
+        hit_effect::SpawnPoisonJar(event); // 毒药罐绿色毒液飞溅与毒雾
+        break;
     case WeaponKind::Shield:
         hit_effect::SpawnShield(event);
         break;

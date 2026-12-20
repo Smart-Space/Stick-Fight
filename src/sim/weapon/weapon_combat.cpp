@@ -36,6 +36,7 @@ WeaponStrikeProfile ResolveWeaponStrike(WeaponKind kind, const WeaponTuning& tun
     case WeaponKind::Pistol:
     case WeaponKind::AK47:
     case WeaponKind::Laser:
+    case WeaponKind::PoisonJar:
     case WeaponKind::Generic:
     default:
         return DefaultStrike();

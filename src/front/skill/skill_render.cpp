@@ -748,6 +748,209 @@ void DrawMeteorHammerFan(const World& world, const SkillEntity& entity, Vec2 pos
     weapon::DrawMeteorHammerBall(cam, pos, ballR, spinAngle, base, true);
 }
 
+// 毒药罐技能统一配色：毒液绿与持有者颜色混合（绿色为主），再按需叠加白色高光与透明度。
+Color PoisonMixColor(Color holder, float greenWeight, float whiteMix, float alpha) {
+    constexpr Color kPoisonGreen{64, 198, 96, 255}; // 毒液主绿色
+    Color color = LerpColor(holder, kPoisonGreen, greenWeight);
+    color = LerpColor(color, Color{255, 255, 255, 255}, whiteMix);
+    color.a = static_cast<unsigned char>(Clamp(alpha, 0.0f, 255.0f));
+    return color;
+}
+
+Vec2 PoisonNormalizeOr(Vec2 v, Vec2 fallback) {
+    if (LengthSq(v) > 1e-8f) {
+        return Normalize(v);
+    }
+    return fallback;
+}
+
+// 抛物线毒液滴：绿色+持有者色混合的液滴与短拖尾。
+void DrawPoisonDrop(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam,
+                    const WorldRenderStyle* style) {
+    const Color holder = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
+    const float zoom = cam.zoom;
+    const Vec2 dir = PoisonNormalizeOr(entity.vel, PoisonNormalizeOr(entity.dir, {1.0f, 0.0f}));
+    const float r = std::max(2.8f, entity.radius);
+
+    DrawFilledCircle(cam.ToScreen(pos), std::max(2.4f, r * 1.7f * zoom),
+                     PoisonMixColor(holder, 0.58f, 0.05f, 62.0f));
+    DrawLineEx(cam.ToScreen(pos - dir * (r * 2.9f)), cam.ToScreen(pos),
+               std::max(2.0f, r * 1.35f * zoom), PoisonMixColor(holder, 0.56f, 0.12f, 170.0f));
+    DrawFilledCircle(cam.ToScreen(pos), std::max(1.8f, r * zoom),
+                     PoisonMixColor(holder, 0.52f, 0.10f, 245.0f));
+    DrawFilledCircle(cam.ToScreen(pos - dir * (r * 0.20f)), std::max(1.0f, r * 0.42f * zoom),
+                     PoisonMixColor(holder, 0.22f, 0.72f, 238.0f));
+}
+
+// 射线毒液：绿色+持有者色混合的细长光束，带短拖尾与前端亮点。
+void DrawPoisonRay(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam,
+                   const WorldRenderStyle* style) {
+    const Color holder = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
+    const float zoom = cam.zoom;
+    const Vector2 from = cam.ToScreen(entity.prevPos);
+    const Vector2 to = cam.ToScreen(pos);
+    const float width = std::max(2.0f, entity.radius * 2.0f * zoom);
+
+    DrawLineEx(from, to, width * 2.35f, PoisonMixColor(holder, 0.60f, 0.06f, 82.0f));
+    DrawLineEx(from, to, width * 1.12f, PoisonMixColor(holder, 0.48f, 0.16f, 225.0f));
+    DrawLineEx(from, to, width * 0.55f, PoisonMixColor(holder, 0.26f, 0.56f, 246.0f));
+    DrawLineEx(from, to, std::max(1.0f, width * 0.22f),
+                PoisonMixColor(holder, 0.10f, 0.86f, 242.0f));
+    DrawFilledCircle(to, std::max(2.0f, entity.radius * 1.55f * zoom),
+                     PoisonMixColor(holder, 0.56f, 0.08f, 95.0f));
+    DrawFilledCircle(to, std::max(1.4f, entity.radius * zoom),
+                     PoisonMixColor(holder, 0.46f, 0.20f, 240.0f));
+    DrawFilledCircle(to, std::max(0.9f, entity.radius * 0.48f * zoom),
+                     PoisonMixColor(holder, 0.12f, 0.84f, 245.0f));
+}
+
+// 毒液滩：不规则的绿色+持有者色毒液团，带外层光晕、表面高光与气泡，存续期间逐渐淡出。
+void DrawPoisonPuddle(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam,
+                      const WorldRenderStyle* style) {
+    const Color holder = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
+    const float zoom = cam.zoom;
+    const float life = static_cast<float>(std::max(1, entity.lifeTicks));
+    const float t = Clamp(static_cast<float>(entity.ageTicks) / life, 0.0f, 1.0f);
+    const float fadeOut = Clamp(1.0f - t * t * t, 0.0f, 1.0f);
+    const float fadeIn = Clamp(0.35f + static_cast<float>(entity.ageTicks) * 0.12f, 0.35f, 1.0f);
+    const float opacity = fadeOut * fadeIn;
+    if (opacity <= 0.002f) {
+        return;
+    }
+    const float radius = std::max(10.0f, entity.radius);
+    const float seed = static_cast<float>(entity.spawnTick) * 0.37f +
+                       static_cast<float>(entity.ownerIndex) * 1.71f;
+    constexpr int kBlobSegments = 18; // 毒液滩边缘分段数
+
+    auto buildBlob = [&](Vec2* points, float scale) {
+        for (int i = 0; i < kBlobSegments; ++i) {
+            const float angle = kTwoPi * static_cast<float>(i) / static_cast<float>(kBlobSegments);
+            const float wobble = 1.0f + 0.09f * std::sin(angle * 3.0f + seed) +
+                                 0.055f * std::sin(angle * 5.0f - seed * 0.7f);
+            points[i] = {pos.x + std::cos(angle) * radius * wobble * scale,
+                         pos.y + std::sin(angle) * radius * wobble * scale * 0.80f};
+        }
+    };
+
+    Vec2 outer[kBlobSegments];
+    Vec2 mainBlob[kBlobSegments];
+    Vec2 inner[kBlobSegments];
+    buildBlob(outer, 1.14f);
+    buildBlob(mainBlob, 1.0f);
+    buildBlob(inner, 0.62f);
+    weapon::DrawPolygon(cam, outer, kBlobSegments, PoisonMixColor(holder, 0.62f, 0.04f, 48.0f * opacity));
+    weapon::DrawPolygon(cam, mainBlob, kBlobSegments,
+                        PoisonMixColor(holder, 0.52f, 0.06f, 188.0f * opacity));
+    weapon::DrawPolygon(cam, inner, kBlobSegments,
+                        PoisonMixColor(holder, 0.34f, 0.30f, 72.0f * opacity));
+
+    // 表面气泡与亮斑（位置/大小由实体种子与存活 tick 决定）。
+    constexpr int kBubbleCount = 5; // 毒液滩气泡数量
+    for (int i = 0; i < kBubbleCount; ++i) {
+        const float angle = seed * 1.3f + kTwoPi * static_cast<float>(i) /
+                                             static_cast<float>(kBubbleCount);
+        const float radial = radius * (0.22f + 0.09f * static_cast<float>(i % 3));
+        const float wave = 0.5f + 0.5f * std::sin(static_cast<float>(entity.ageTicks) * 0.11f +
+                                                   static_cast<float>(i) * 1.9f);
+        const float bubbleR = (0.8f + 0.9f * wave) * 1.6f;
+        const Vec2 bubblePos{pos.x + std::cos(angle) * radial,
+                             pos.y + std::sin(angle) * radial * 0.68f};
+        DrawFilledCircle(cam.ToScreen(bubblePos), std::max(1.0f, bubbleR * zoom),
+                         PoisonMixColor(holder, 0.20f, 0.68f, 195.0f * opacity));
+    }
+    const Vec2 shinePos{pos.x - radius * 0.34f, pos.y + radius * 0.28f};
+    DrawFilledCircle(cam.ToScreen(shinePos), std::max(1.2f, radius * 0.16f * zoom),
+                     PoisonMixColor(holder, 0.16f, 0.76f, 120.0f * opacity));
+}
+
+// 毒气罐投掷物：复用毒药罐小瓶造型，飞行中轻微翻滚并带淡绿色+持有者色拖尾。
+void DrawPoisonJarProjectile(const World& world, const SkillEntity& entity, Vec2 pos, float alpha,
+                             const Camera& cam, const WorldRenderStyle* style) {
+    const float a = Clamp(alpha, 0.0f, 1.0f);
+    const float angle = WrapAngle(entity.prevAngle + WrapAngle(entity.angle - entity.prevAngle) * a);
+    const Color holder = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
+    const float zoom = cam.zoom;
+    const Vec2 velDir =
+        PoisonNormalizeOr(entity.vel, PoisonNormalizeOr(entity.dir, {1.0f, 0.0f}));
+    constexpr int kTrailDots = 3; // 毒气罐拖尾圆点数量
+    for (int i = 0; i < kTrailDots; ++i) {
+        const Vec2 trailPos = pos - velDir * (11.0f + static_cast<float>(i) * 7.0f);
+        const float trailR = std::max(1.2f, (3.8f - static_cast<float>(i) * 0.9f) * zoom);
+        DrawFilledCircle(cam.ToScreen(trailPos), trailR,
+                         PoisonMixColor(holder, 0.56f, 0.10f, 78.0f / static_cast<float>(i + 1)));
+    }
+    weapon::DrawPoisonJarBottle(cam, pos, 9.0f, angle, holder, 1.0f);
+}
+
+// 毒物气团：绿色+持有者色的多层半透明烟团，持续 4 秒；边缘烟团缓慢漂移、内部亮雾脉动。
+void DrawPoisonCloud(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam,
+                     const WorldRenderStyle* style) {
+    const Color holder = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
+    const float zoom = cam.zoom;
+    const float life = static_cast<float>(std::max(1, entity.lifeTicks));
+    const float age = static_cast<float>(entity.ageTicks);
+    const float t = Clamp(age / life, 0.0f, 1.0f);
+    const float fadeIn = Clamp(age / 12.0f, 0.0f, 1.0f);
+    const float fadeOut = Clamp((1.0f - t) * 3.0f, 0.0f, 1.0f);
+    const float opacity = fadeIn * fadeOut;
+    if (opacity <= 0.002f) {
+        return;
+    }
+    const float radius = std::max(24.0f, entity.radius);
+    const float grow = 0.84f + 0.16f * Clamp(t * 7.0f, 0.0f, 1.0f);
+    const float seed = static_cast<float>(entity.spawnTick) * 0.613f +
+                       static_cast<float>(entity.ownerIndex) * 2.17f;
+
+    // 外层薄雾。
+    DrawFilledCircle(cam.ToScreen(pos), radius * 1.03f * grow * zoom,
+                     PoisonMixColor(holder, 0.64f, 0.03f, 40.0f * opacity));
+
+    // 环状分布的大烟团：缓慢漂移并轻微呼吸。
+    constexpr int kRingPuffs = 8; // 外环大烟团数量
+    const float ringRadius = radius * 0.43f * grow;
+    for (int i = 0; i < kRingPuffs; ++i) {
+        const float phase = static_cast<float>(i) * 1.31f;
+        const float angle = kTwoPi * static_cast<float>(i) / static_cast<float>(kRingPuffs) +
+                            seed + 0.12f * std::sin(age * 0.028f + phase);
+        const float breathe = 1.0f + 0.07f * std::sin(age * 0.052f + phase * 1.7f);
+        const Vec2 offset{std::cos(angle) * ringRadius * breathe,
+                          std::sin(angle) * ringRadius * 0.82f * breathe};
+        const float puffR = radius * (0.39f + 0.045f * static_cast<float>(i & 1)) * breathe;
+        const Color puffColor = ((i & 1) == 0)
+                                    ? PoisonMixColor(holder, 0.58f, 0.02f, 66.0f * opacity)
+                                    : PoisonMixColor(holder, 0.46f, 0.10f, 58.0f * opacity);
+        DrawFilledCircle(cam.ToScreen(pos + offset), std::max(2.0f, puffR * zoom), puffColor);
+    }
+
+    // 内部亮雾：绿色偏白并混入持有者颜色，缓慢反向旋转。
+    constexpr int kInnerWisps = 5; // 内部亮雾团数量
+    for (int i = 0; i < kInnerWisps; ++i) {
+        const float angle = -seed * 1.27f + kTwoPi * static_cast<float>(i) /
+                                                static_cast<float>(kInnerWisps) +
+                            age * 0.012f * ((i & 1) ? 1.0f : -1.0f);
+        const float radial = radius * (0.18f + 0.035f * static_cast<float>(i));
+        const Vec2 offset{std::cos(angle) * radial, std::sin(angle) * radial * 0.78f};
+        const float breathe = 1.0f + 0.10f * std::sin(age * 0.07f + static_cast<float>(i) * 2.1f);
+        const float wispR = radius * (0.115f + 0.022f * static_cast<float>(i % 2)) * breathe;
+        DrawFilledCircle(cam.ToScreen(pos + offset), std::max(1.6f, wispR * zoom),
+                         PoisonMixColor(holder, 0.30f, 0.42f, 56.0f * opacity));
+    }
+
+    // 飘浮的亮色毒泡。
+    constexpr int kCloudBubbles = 6; // 毒气团内部亮点数量
+    for (int i = 0; i < kCloudBubbles; ++i) {
+        const float phase = static_cast<float>(i) * 1.73f;
+        const float orbit = seed + phase + age * (0.018f + 0.004f * static_cast<float>(i % 3));
+        const float radial = radius * (0.28f + 0.07f * static_cast<float>(i % 4));
+        const Vec2 offset{std::cos(orbit) * radial,
+                          std::sin(orbit * 1.11f + phase) * radial * 0.76f};
+        const float pulse = 0.65f + 0.35f * std::sin(age * 0.09f + phase);
+        const float bubbleR = radius * 0.035f * (0.8f + 0.4f * pulse);
+        DrawFilledCircle(cam.ToScreen(pos + offset), std::max(1.0f, bubbleR * zoom),
+                         PoisonMixColor(holder, 0.16f, 0.76f, 150.0f * opacity));
+    }
+}
+
 } // namespace
 
 void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
@@ -816,6 +1019,21 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
             break;
         case SKILL_ENTITY_METEOR_HAMMER_FAN:
             DrawMeteorHammerFan(world, entity, pos, a, cam, style);
+            break;
+        case SKILL_ENTITY_POISON_DROP:
+            DrawPoisonDrop(world, entity, pos, cam, style);
+            break;
+        case SKILL_ENTITY_POISON_RAY:
+            DrawPoisonRay(world, entity, pos, cam, style);
+            break;
+        case SKILL_ENTITY_POISON_PUDDLE:
+            DrawPoisonPuddle(world, entity, pos, cam, style);
+            break;
+        case SKILL_ENTITY_POISON_JAR:
+            DrawPoisonJarProjectile(world, entity, pos, a, cam, style);
+            break;
+        case SKILL_ENTITY_POISON_CLOUD:
+            DrawPoisonCloud(world, entity, pos, cam, style);
             break;
         case SKILL_ENTITY_NONE:
         default:

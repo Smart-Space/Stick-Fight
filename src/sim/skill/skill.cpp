@@ -505,6 +505,9 @@ bool FindPistolSkillEntityHit(const World& world, const SkillEntity& entity, int
         if (other.active == 0 || other.ownerIndex == entity.ownerIndex) {
             continue;
         }
+        if (other.kind == SKILL_ENTITY_POISON_PUDDLE || other.kind == SKILL_ENTITY_POISON_CLOUD) {
+            continue; // 毒液滩/毒物气团是区域效果，不阻挡子弹与射线
+        }
         const bool spinningBlade = other.kind == SKILL_ENTITY_THROWN_WEAPON;
         const bool thrownShield = other.kind == SKILL_ENTITY_SHIELD_THROWN;
         const bool thrownMeteor = other.kind == SKILL_ENTITY_METEOR_HAMMER_FAR ||
@@ -1130,6 +1133,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 if (skill::ActivateMeteorHammerSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 流星锤专属小技能冷却
                 }
+            } else if (actor.weaponKind == WeaponKind::PoisonJar && actor.skillCooldown == 0) {
+                if (skill::ActivatePoisonJarSmall(world, i, skel)) {
+                    actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 毒药罐专属小技能冷却（4 秒）
+                }
             }
             actor.skillInputBufferTicks = 0; // 本次尝试后消费缓冲
         }
@@ -1180,6 +1187,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 } else if (actor.weaponKind == WeaponKind::MeteorHammer) {
                     if (skill::ActivateMeteorHammerUltimate(world, i, skel)) {
                         actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 流星锤专属大招冷却
+                    }
+                } else if (actor.weaponKind == WeaponKind::PoisonJar) {
+                    if (skill::ActivatePoisonJarUltimate(world, i, skel)) {
+                        actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 毒药罐专属大招冷却（16 秒）
                     }
                 }
             }
@@ -1256,6 +1267,14 @@ void StepSkillEntities(World& world) {
         if (entity.kind == SKILL_ENTITY_METEOR_HAMMER_FAR ||
             entity.kind == SKILL_ENTITY_METEOR_HAMMER_ANCHOR) {
             skill::UpdateMeteorHammerThrown(world, ei);
+            continue;
+        }
+
+        // 毒药罐专属技能实体：抛物线毒液滴 / 射线毒液 / 毒液滩 / 毒气罐 / 毒物气团。
+        if (entity.kind == SKILL_ENTITY_POISON_DROP || entity.kind == SKILL_ENTITY_POISON_RAY ||
+            entity.kind == SKILL_ENTITY_POISON_PUDDLE || entity.kind == SKILL_ENTITY_POISON_JAR ||
+            entity.kind == SKILL_ENTITY_POISON_CLOUD) {
+            skill::UpdatePoisonJarSkillEntity(world, ei);
             continue;
         }
 

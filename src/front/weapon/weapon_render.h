@@ -59,11 +59,15 @@ void DrawPistol(const WeaponRenderContext& ctx);
 void DrawShield(const WeaponRenderContext& ctx);
 void DrawAk47(const WeaponRenderContext& ctx);
 void DrawLaser(const WeaponRenderContext& ctx);
+void DrawPoisonJar(const WeaponRenderContext& ctx);
 void DrawHammer(const WeaponRenderContext& ctx);
 void DrawMeteorHammer(const WeaponRenderContext& ctx);
 // 流星锤球头（供手持、技能抛掷与纯拟色大招共用）。
 void DrawMeteorHammerBall(const Camera& cam, Vec2 center, float radius, float angle,
                           Color actorColor, bool pureColor);
+// 毒药罐小瓶（供手持预览与技能抛掷毒气罐共用）：球心 bulbCenter、球体视觉半径 bulbRadius。
+void DrawPoisonJarBottle(const Camera& cam, Vec2 bulbCenter, float bulbRadius, float angle,
+                         Color actorColor, float alpha);
 
 } // namespace weapon
 

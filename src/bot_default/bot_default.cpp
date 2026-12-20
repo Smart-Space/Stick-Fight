@@ -85,6 +85,7 @@ float PreferredRange(const sf::Actor& actor) {
     case sf::WeaponKind::Pistol:
     case sf::WeaponKind::AK47:
     case sf::WeaponKind::Laser:
+    case sf::WeaponKind::PoisonJar:
         return 120.0f;
     case sf::WeaponKind::ThrowingKnife:
     case sf::WeaponKind::Boomerang:
