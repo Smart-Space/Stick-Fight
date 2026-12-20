@@ -147,6 +147,17 @@ bool ResolveNodeTiles(const World& world, RagdollNode& node, Vec2& outNormal) {
             bestDepth = platformDepth;
             bestNormal = platformNormal;
         }
+        // 旋转板对布娃娃是完整实体（不可穿过）。
+        Vec2 boardNormal{};
+        float boardDepth = 0.0f;
+        int boardIndex = -1;
+        if (CircleRotatingBoardContact(world, node.pos, r, node.vel * DT, false, boardNormal,
+                                       boardDepth, boardIndex) &&
+            (!found || boardDepth > bestDepth)) {
+            found = true;
+            bestDepth = boardDepth;
+            bestNormal = boardNormal;
+        }
         if (!found) {
             break;
         }

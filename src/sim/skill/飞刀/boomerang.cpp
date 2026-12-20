@@ -183,6 +183,14 @@ bool ResolveBoomerangTerrainBounce(const World& world, SkillEntity& entity, floa
             }
         }
     }
+    // 旋转板对武器技能按单向平台处理：正面反弹，背面穿过。
+    Vec2 boardNormal{};
+    float boardDepth = 0.0f;
+    int boardIndex = -1;
+    if (CircleRotatingBoardContact(world, entity.pos, radius, entity.vel * DT, true, boardNormal,
+                                   boardDepth, boardIndex)) {
+        consider(boardNormal, boardDepth);
+    }
 
     if (!found) {
         return false;

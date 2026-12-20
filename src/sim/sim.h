@@ -38,6 +38,11 @@ bool CircleAABBContact(Vec2 center, float radius, Vec2 min, Vec2 max, Vec2& outN
 // 圆 vs 所有移动平台中最深的接触；outEntityIndex 返回实体下标。
 bool CircleMovingPlatformContact(const World& world, Vec2 center, float radius, Vec2& outNormal,
                                  float& outDepth, int& outEntityIndex);
+// 圆 vs 旋转板。oneWay=true 时只碰撞正面（单向平台语义，供武器技能使用）：
+// motion 为本 tick 位移，朝正面外法向运动时可穿过。oneWay=false 时整块板不可穿过（角色/布娃娃）。
+bool CircleRotatingBoardContact(const World& world, Vec2 center, float radius, Vec2 motion,
+                                bool oneWay, Vec2& outNormal, float& outDepth,
+                                int& outEntityIndex);
 
 // ragdoll.cpp (D7)
 void StepRagdoll(World& world, int actorIndex);

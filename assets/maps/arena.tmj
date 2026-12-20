@@ -2088,6 +2088,45 @@
        "value": "horizontal"
       }
      ]
+    },
+    {
+     "id": 15,
+     "name": "rotating_board",
+     "type": "",
+     "point": false,
+     "x": 160.0,
+     "y": 521.0,
+     "width": 96.0,
+     "height": 14.0,
+     "rotation": 0,
+     "visible": true,
+     "properties": [
+      {
+       "name": "pivotX",
+       "type": "float",
+       "value": 48.0
+      },
+      {
+       "name": "pivotY",
+       "type": "float",
+       "value": 7.0
+      },
+      {
+       "name": "angle",
+       "type": "float",
+       "value": 0.0
+      },
+      {
+       "name": "speed",
+       "type": "float",
+       "value": 60.0
+      },
+      {
+       "name": "direction",
+       "type": "string",
+       "value": "ccw"
+      }
+     ]
     }
    ],
    "opacity": 1,
@@ -2098,7 +2137,7 @@
   }
  ],
  "nextlayerid": 4,
- "nextobjectid": 15,
+ "nextobjectid": 16,
  "orientation": "orthogonal",
  "properties": [],
  "renderorder": "right-down",

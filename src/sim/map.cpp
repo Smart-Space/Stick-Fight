@@ -38,6 +38,7 @@ constexpr int kSpikeHitCooldownTicks = 45;
 constexpr float kDefaultPlatformSpeed = 60.0f;
 constexpr float kDefaultAccelPower = 5200.0f;
 constexpr float kDefaultAccelMaxSpeed = 520.0f;
+constexpr float kDefaultRotatingBoardSpeed = 60.0f; // 度/秒
 // 风扇式通道：顺风向全功率加速；逆风向时风力减弱到低于空中加速度，
 // 玩家仍能进入/逆行穿过通道，只是速度变慢。
 constexpr float kAccelReverseScale = 0.25f;
@@ -440,6 +441,101 @@ void ApplyEntityMoveOffset(MapEntity& entity) {
     entity.max = entity.baseMax + offset;
 }
 
+Vec2 EntityInitialCenter(const MapEntity& entity) {
+    return {(entity.baseMin.x + entity.baseMax.x) * 0.5f,
+            (entity.baseMin.y + entity.baseMax.y) * 0.5f};
+}
+
+// 旋转板仍是 POD：baseMin/baseMax 保存未旋转矩形，pivot/angle 决定当前姿态；
+// min/max 只作为当前旋转后 AABB（广相、渲染边界与通用显示使用）。
+void UpdateRotatingBoardGeometry(MapEntity& entity) {
+    const Vec2 initialCenter = EntityInitialCenter(entity);
+    const Vec2 center = entity.pivot + Rotate(initialCenter - entity.pivot, entity.angle);
+    const float c = std::cos(entity.angle);
+    const float s = std::sin(entity.angle);
+    const Vec2 axisX{c, s};
+    const Vec2 axisY{-s, c};
+    const Vec2 extent{
+        std::fabs(axisX.x) * entity.halfExtents.x + std::fabs(axisY.x) * entity.halfExtents.y,
+        std::fabs(axisX.y) * entity.halfExtents.x + std::fabs(axisY.y) * entity.halfExtents.y,
+    };
+    entity.min = center - extent;
+    entity.max = center + extent;
+}
+
+void TranslateAliveActorPose(Actor& actor, Vec2 delta) {
+    actor.pos += delta;
+    actor.prevPos += delta;
+    actor.pose.hip += delta;
+    actor.pose.prevHip += delta;
+    actor.pose.footL += delta;
+    actor.pose.footR += delta;
+    actor.pose.prevFootL += delta;
+    actor.pose.prevFootR += delta;
+    actor.pose.stepFrom += delta;
+    actor.pose.stepTarget += delta;
+    actor.weaponPose.grip += delta;
+    actor.weaponPose.prevGrip += delta;
+}
+
+// 旋转板携带贴在其表面的角色/布娃娃节点。轴心固定，因此只需把接触点绕轴心
+// 旋转本 tick 的角度差；活人整体平移（保持直立），布娃娃节点逐个刚体旋转。
+void CarryActorsWithRotatingBoard(World& world, const MapEntity& board, float deltaAngle) {
+    if (std::fabs(deltaAngle) < 1e-6f) {
+        return;
+    }
+    const Vec2 initialCenter = EntityInitialCenter(board);
+    const Vec2 prevCenter = board.pivot + Rotate(initialCenter - board.pivot, board.prevAngle);
+    const float c = std::cos(board.prevAngle);
+    const float s = std::sin(board.prevAngle);
+    const Vec2 axisX{c, s};
+    const Vec2 axisY{-s, c};
+    auto nearSurface = [&](Vec2 point, float margin) {
+        const Vec2 rel = point - prevCenter;
+        const float localX = Dot(rel, axisX);
+        const float localY = Dot(rel, axisY);
+        if (std::fabs(localX) > board.halfExtents.x + margin ||
+            std::fabs(localY) > board.halfExtents.y + margin) {
+            return false;
+        }
+        const float distX = board.halfExtents.x - std::fabs(localX);
+        const float distY = board.halfExtents.y - std::fabs(localY);
+        return std::min(distX, distY) <= margin;
+    };
+
+    for (int ai = 0; ai < MAX_ACTORS; ++ai) {
+        Actor& actor = world.actors[ai];
+        if (actor.active == 0) {
+            continue;
+        }
+        if (actor.dead == 0) {
+            if (actor.onGround == 0) {
+                continue;
+            }
+            const Vec2 feet{actor.pos.x, actor.pos.y - ACTOR_HALF_H};
+            if (!nearSurface(feet, 10.0f)) {
+                continue;
+            }
+            const Vec2 newFeet = board.pivot + Rotate(feet - board.pivot, deltaAngle);
+            TranslateAliveActorPose(actor, newFeet - feet);
+        } else if (actor.ragdoll.active != 0) {
+            for (int ni = 0; ni < RAGDOLL_NODE_COUNT; ++ni) {
+                RagdollNode& node = actor.ragdoll.nodes[ni];
+                if (!nearSurface(node.pos, node.radius + 6.0f)) {
+                    continue;
+                }
+                const Vec2 newPos = board.pivot + Rotate(node.pos - board.pivot, deltaAngle);
+                const Vec2 delta = newPos - node.pos;
+                node.pos = newPos;
+                node.prevPos += delta;
+                node.vel = Rotate(node.vel, deltaAngle);
+            }
+            actor.pos = actor.ragdoll.nodes[RAGDOLL_HIP].pos;
+            actor.prevPos = actor.ragdoll.nodes[RAGDOLL_HIP].prevPos;
+        }
+    }
+}
+
 MapEntity& AllocateEntity(TileMap& map, uint8_t type) {
     if (map.entityCount < 0 || map.entityCount >= MAX_MAP_ENTITIES) {
         throw std::runtime_error("too many Tiled map entities (max 32)");
@@ -627,6 +723,62 @@ void ParseObjectLayer(const Json& layer, TileMap& map) {
             entity.prevMax = entity.max;
             continue;
         }
+
+        if (nameKey == "rotatingboard" || nameKey == "rotatingplatform" ||
+            nameKey == "rotationplatform" || nameKey == "rotator" ||
+            nameKey == "spinner" || nameKey == "spinplatform") {
+            MapEntity& entity = AllocateEntity(map, MAP_ENTITY_ROTATING_BOARD);
+            Vec2 facing{};
+            const bool hasFacing = TryParseFourWayFacing(PropertyString(object, "orientation", ""), facing);
+            const bool vertical = hasFacing ? (facing.x != 0.0f) : IsVerticalObject(object);
+            const float defaultW = vertical ? 14.0f : 3.0f * static_cast<float>(TILE_SIZE);
+            const float defaultH = vertical ? 3.0f * static_cast<float>(TILE_SIZE) : 14.0f;
+            ObjectToSimRect(object, mapPixelH, defaultW, defaultH, entity.min, entity.max);
+            entity.baseMin = entity.min;
+            entity.baseMax = entity.max;
+            const float w = entity.baseMax.x - entity.baseMin.x;
+            const float h = entity.baseMax.y - entity.baseMin.y;
+            float pivotX = w * 0.5f;
+            float pivotY = h * 0.5f;
+            (void)PropertyNumberAny(object, {"pivotx", "originx", "pivotpointx"}, pivotX);
+            (void)PropertyNumberAny(object, {"pivoty", "originy", "pivotpointy"}, pivotY);
+            if (!std::isfinite(pivotX)) {
+                pivotX = w * 0.5f;
+            }
+            if (!std::isfinite(pivotY)) {
+                pivotY = h * 0.5f;
+            }
+            // pivotX/pivotY 相对对象左上角（Tiled 坐标，Y 向下）。
+            entity.pivot = {entity.baseMin.x + pivotX, entity.baseMax.y - pivotY};
+            entity.halfExtents = {w * 0.5f, h * 0.5f};
+            float angleDeg = 0.0f;
+            (void)PropertyNumberAny(object, {"angle", "startangle"}, angleDeg);
+            if (!std::isfinite(angleDeg)) {
+                angleDeg = 0.0f;
+            }
+            entity.angle = angleDeg * kPi / 180.0f;
+            entity.prevAngle = entity.angle;
+            float speed = PropertyNumberOr(object, "speed", kDefaultRotatingBoardSpeed);
+            if (FindProperty(object, "angularspeed") != nullptr) {
+                speed = PropertyNumberOr(object, "angularspeed", speed);
+            }
+            if (!std::isfinite(speed)) {
+                speed = kDefaultRotatingBoardSpeed;
+            }
+            const std::string direction = CompactKey(PropertyString(object, "direction", ""));
+            if (direction == "cw" || direction == "clockwise") {
+                speed = -std::fabs(speed);
+            } else if (direction == "ccw" || direction == "counterclockwise" ||
+                       direction == "anticlockwise") {
+                speed = std::fabs(speed);
+            }
+            speed = Clamp(speed, -720.0f, 720.0f);
+            entity.angularSpeed = speed * kPi / 180.0f;
+            UpdateRotatingBoardGeometry(entity);
+            entity.prevMin = entity.min;
+            entity.prevMax = entity.max;
+            continue;
+        }
     }
 }
 
@@ -809,10 +961,13 @@ void RebuildTileCaches(TileMap& map) {
         }
     }
     map.movingPlatformMask = 0u;
+    map.rotatingBoardMask = 0u;
     const int entityCount = std::clamp(map.entityCount, 0, MAX_MAP_ENTITIES);
     for (int i = 0; i < entityCount; ++i) {
         if (map.entities[i].type == MAP_ENTITY_MOVING_PLATFORM) {
             map.movingPlatformMask |= 1u << static_cast<unsigned>(i);
+        } else if (map.entities[i].type == MAP_ENTITY_ROTATING_BOARD) {
+            map.rotatingBoardMask |= 1u << static_cast<unsigned>(i);
         }
     }
 }
@@ -1002,7 +1157,118 @@ bool CircleMovingPlatformContact(const World& world, Vec2 center, float radius, 
     return true;
 }
 
+bool CircleRotatingBoardContact(const World& world, Vec2 center, float radius, Vec2 motion,
+                                bool oneWay, Vec2& outNormal, float& outDepth,
+                                int& outEntityIndex) {
+    bool found = false;
+    float bestDepth = 0.0f;
+    Vec2 bestNormal{};
+    int bestIndex = -1;
+    uint32_t mask = world.map.rotatingBoardMask;
+    while (mask != 0u) {
+        const int i = std::countr_zero(mask);
+        mask &= mask - 1u;
+        const MapEntity& entity = world.map.entities[i];
+        if (entity.active == 0) {
+            continue;
+        }
+        const Vec2 boardCenter{(entity.min.x + entity.max.x) * 0.5f,
+                               (entity.min.y + entity.max.y) * 0.5f};
+        const float c = std::cos(entity.angle);
+        const float s = std::sin(entity.angle);
+        const Vec2 axisX{c, s};
+        const Vec2 axisY{-s, c}; // 板局部 +Y：单向平台的正面
+        const Vec2 rel = center - boardCenter;
+        const float localX = Dot(rel, axisX);
+        const float localY = Dot(rel, axisY);
+        const float hx = entity.halfExtents.x;
+        const float hy = entity.halfExtents.y;
+
+        float localNormalX = 0.0f;
+        float localNormalY = 0.0f;
+        float depth = 0.0f;
+        if (oneWay) {
+            if (std::fabs(localX) > hx + radius || localY < 0.0f || localY > hy + radius) {
+                continue;
+            }
+            // 低于正面平面且横向已在板外：属于侧面擦碰，单向平台不阻挡。
+            if (localY < hy && std::fabs(localX) > hx) {
+                continue;
+            }
+            // 朝正面外法向运动时直接穿过（从背面跳上正面、或从正面离开）。
+            // 反向运动（落向正面）和静止接触才参与碰撞。
+            if (Dot(motion, axisY) > 0.1f) {
+                continue;
+            }
+            localNormalY = 1.0f;
+            depth = hy + radius - localY;
+        } else {
+            const float qx = Clamp(localX, -hx, hx);
+            const float qy = Clamp(localY, -hy, hy);
+            const float dx = localX - qx;
+            const float dy = localY - qy;
+            const float distSq = dx * dx + dy * dy;
+            if (distSq >= radius * radius) {
+                continue;
+            }
+            if (distSq > 1e-10f) {
+                const float dist = std::sqrt(distSq);
+                localNormalX = dx / dist;
+                localNormalY = dy / dist;
+                depth = radius - dist;
+            } else {
+                const float dl = localX + hx;
+                const float dr = hx - localX;
+                const float db = localY + hy;
+                const float dt = hy - localY;
+                const float m = std::min(std::min(dl, dr), std::min(db, dt));
+                if (m == dt) {
+                    localNormalY = 1.0f;
+                    depth = radius + dt;
+                } else if (m == db) {
+                    localNormalY = -1.0f;
+                    depth = radius + db;
+                } else if (m == dl) {
+                    localNormalX = -1.0f;
+                    depth = radius + dl;
+                } else {
+                    localNormalX = 1.0f;
+                    depth = radius + dr;
+                }
+            }
+        }
+        const Vec2 normal = axisX * localNormalX + axisY * localNormalY;
+        if (!found || depth > bestDepth) {
+            found = true;
+            bestDepth = depth;
+            bestNormal = normal;
+            bestIndex = i;
+        }
+    }
+    if (!found) {
+        return false;
+    }
+    outNormal = bestNormal;
+    outDepth = bestDepth;
+    outEntityIndex = bestIndex;
+    return true;
+}
+
 void StepMapEntities(World& world) {
+    // 旋转板先推进角度并携带贴在其表面的角色（板身对角色是实体，不可穿过）。
+    for (int i = 0; i < world.map.entityCount && i < MAX_MAP_ENTITIES; ++i) {
+        MapEntity& entity = world.map.entities[i];
+        if (entity.active == 0 || entity.type != MAP_ENTITY_ROTATING_BOARD) {
+            continue;
+        }
+        entity.prevMin = entity.min;
+        entity.prevMax = entity.max;
+        entity.prevAngle = entity.angle;
+        entity.angle += entity.angularSpeed * DT;
+        UpdateRotatingBoardGeometry(entity);
+        CarryActorsWithRotatingBoard(world, entity, entity.angle - entity.prevAngle);
+    }
+
     for (int i = 0; i < world.map.entityCount && i < MAX_MAP_ENTITIES; ++i) {
         MapEntity& entity = world.map.entities[i];
         if (entity.active == 0 || entity.type != MAP_ENTITY_MOVING_PLATFORM) {

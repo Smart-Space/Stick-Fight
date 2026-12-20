@@ -444,6 +444,13 @@ bool BodyTouchingSolidTiles(const World& world, const StickBody& body, float pad
                                         platformIndex)) {
             return true;
         }
+        Vec2 boardNormal{};
+        float boardDepth = 0.0f;
+        int boardIndex = -1;
+        if (CircleRotatingBoardContact(world, n.center, r, Vec2{}, false, boardNormal,
+                                       boardDepth, boardIndex)) {
+            return true;
+        }
     }
     return false;
 }
@@ -543,6 +550,39 @@ bool CollectActorSupportContacts(const World& world, const Actor& actor, Vec2 of
                 maxX = std::max(maxX, hi);
             }
         }
+        // 旋转板表面也提供支撑（板身对角色是完整实体）。
+        uint32_t boardMask = world.map.rotatingBoardMask;
+        while (boardMask != 0u) {
+            const int ei = std::countr_zero(boardMask);
+            boardMask &= boardMask - 1u;
+            const MapEntity& entity = world.map.entities[ei];
+            if (entity.active == 0) {
+                continue;
+            }
+            Vec2 normal{};
+            float depth = 0.0f;
+            int boardIndex = -1;
+            if (!CircleRotatingBoardContact(world, n.center, r, Vec2{}, false, normal, depth,
+                                            boardIndex)) {
+                continue;
+            }
+            if (normal.y <= 0.45f) {
+                continue;
+            }
+            const float halfPatch = n.radius * 0.85f;
+            const float cMin = std::max(n.center.x - halfPatch, entity.min.x);
+            const float cMax = std::min(n.center.x + halfPatch, entity.max.x);
+            const float lo = (cMin <= cMax) ? cMin : n.center.x;
+            const float hi = (cMin <= cMax) ? cMax : n.center.x;
+            if (!found) {
+                found = true;
+                minX = lo;
+                maxX = hi;
+            } else {
+                minX = std::min(minX, lo);
+                maxX = std::max(maxX, hi);
+            }
+        }
     }
     if (found) {
         outMinX = minX;
@@ -588,6 +628,42 @@ bool HasGroundSupportAtX(const World& world, float x, float surfaceY) {
         if (x >= entity.min.x && x <= entity.max.x &&
             std::fabs(entity.max.y - surfaceY) <= 6.0f) {
             return true;
+        }
+    }
+    // 旋转板：把探测点变换到板局部坐标，贴近任意朝上的面时视为实地。
+    uint32_t boardMask = world.map.rotatingBoardMask;
+    while (boardMask != 0u) {
+        const int ei = std::countr_zero(boardMask);
+        boardMask &= boardMask - 1u;
+        const MapEntity& entity = world.map.entities[ei];
+        if (entity.active == 0) {
+            continue;
+        }
+        const Vec2 boardCenter{(entity.min.x + entity.max.x) * 0.5f,
+                               (entity.min.y + entity.max.y) * 0.5f};
+        const float c = std::cos(entity.angle);
+        const float s = std::sin(entity.angle);
+        const Vec2 axisX{c, s};
+        const Vec2 axisY{-s, c};
+        const Vec2 rel = Vec2{x, surfaceY} - boardCenter;
+        const float localX = Dot(rel, axisX);
+        const float localY = Dot(rel, axisY);
+        const float hx = entity.halfExtents.x;
+        const float hy = entity.halfExtents.y;
+        // 板是实体：正面/背面/侧面只要法向朝上且探测点贴近该面，都算实地。
+        const float distX = hx - std::fabs(localX);
+        const float distY = hy - std::fabs(localY);
+        if (std::fabs(localX) <= hx + 6.0f && std::fabs(distY) <= 6.0f) {
+            const Vec2 normal = axisY * (localY >= 0.0f ? 1.0f : -1.0f);
+            if (normal.y > 0.45f) {
+                return true;
+            }
+        }
+        if (std::fabs(localY) <= hy + 6.0f && std::fabs(distX) <= 6.0f) {
+            const Vec2 normal = axisX * (localX >= 0.0f ? 1.0f : -1.0f);
+            if (normal.y > 0.45f) {
+                return true;
+            }
         }
     }
     return false;
@@ -679,6 +755,24 @@ static BodyTileResult ResolveAliveBodyTilesInternal(World& world, Actor& actor, 
                 bestAlong = n.along;
                 bestMinX = world.map.entities[entityIndex].min.x;
                 bestMaxX = world.map.entities[entityIndex].max.x;
+            }
+            // 旋转板：对角色按完整实体处理，不可穿过。
+            Vec2 boardNormal{};
+            float boardDepth = 0.0f;
+            int boardIndex = -1;
+            if (CircleRotatingBoardContact(world, n.center, r, actor.vel * DT, false, boardNormal,
+                                           boardDepth, boardIndex) &&
+                (!found || boardDepth > bestDepth)) {
+                found = true;
+                bestDepth = boardDepth;
+                bestNormal = boardNormal;
+                bestCenter = n.center;
+                bestPart = n.part;
+                bestLimb = n.limb;
+                bestSide = n.side;
+                bestAlong = n.along;
+                bestMinX = world.map.entities[boardIndex].min.x;
+                bestMaxX = world.map.entities[boardIndex].max.x;
             }
         }
         if (!found) {
@@ -911,6 +1005,16 @@ Vec2 TranslateActorWithBodyCache(World& world, Actor& actor, StickBodyCache& cac
                     found = true;
                     bestDepth = platformDepth;
                     bestNormal = platformNormal;
+                }
+                Vec2 boardNormal{};
+                float boardDepth = 0.0f;
+                int boardIndex = -1;
+                if (CircleRotatingBoardContact(world, n.center, r, actor.vel * DT, false,
+                                               boardNormal, boardDepth, boardIndex) &&
+                    (!found || boardDepth > bestDepth)) {
+                    found = true;
+                    bestDepth = boardDepth;
+                    bestNormal = boardNormal;
                 }
             }
             if (!found) {

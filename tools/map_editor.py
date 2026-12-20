@@ -7,10 +7,13 @@
     缩小/放大时保持左下角对齐（底边与左边不变）。
   - 绘制实心块（solid）/单向平台（one_way）瓦片，支持拖动连续绘制与橡皮擦。
   - 放置/选择/拖动/删除 spawn1..4、弹簧板（spring）、尖刺（spike）、
-    加速通道（accel）、虫洞对（wormhole）、移动平台（moving_platform），并编辑其属性。
-  - 特殊地形与移动平台支持上/下/左/右四向摆放（兼容旧 horizontal/vertical 地图）；
-    虫洞自动成对（两端同 pair id，删除时成对删除）。
-  - 对象可复制（选中后点“复制”或 Ctrl+D）：特殊地形与移动平台均可复制，保留自身属性；
+    加速通道（accel）、虫洞对（wormhole）、移动平台（moving_platform）、
+    旋转板（rotating_board），并编辑其属性。
+  - 特殊地形、移动平台与旋转板支持上/下/左/右四向输入（兼容旧 horizontal/vertical 地图）；
+    旋转板朝向决定初始正面角度。虫洞自动成对（两端同 pair id，删除时成对删除）。
+  - 旋转板可设置轴心偏移（相对对象左上角）、初始角度、角速度与顺时针/逆时针方向，
+    画布会画出旋转后的板身、正面高亮、轴心与转向标记；角色不可穿过，武器技能按单向平台。
+  - 对象可复制（选中后点“复制”或 Ctrl+D）：特殊地形、移动平台与旋转板均可复制，保留自身属性；
     虫洞按对复制并换新 pair id。**不复制对象绑定**：特殊地形副本放到就近的未绑定位置，
     复制移动平台时不会连同绑定在它上面的特殊地形一起复制。出生点不参与复制。
   - 弹簧板/尖刺/加速通道/虫洞可贴在移动平台任意一边（6px 内）并随平台移动；
@@ -58,6 +61,9 @@ DEFAULT_SPIKE_H = 10.0
 DEFAULT_PLATFORM_W = 3.0 * TILE_SIZE
 DEFAULT_PLATFORM_H = 14.0
 DEFAULT_PLATFORM_SPEED = 60.0
+DEFAULT_ROTATING_BOARD_W = 3.0 * TILE_SIZE
+DEFAULT_ROTATING_BOARD_H = 14.0
+DEFAULT_ROTATING_BOARD_SPEED = 60.0
 DEFAULT_ACCEL_LANE_LENGTH = 3.0 * TILE_SIZE
 DEFAULT_ACCEL_LANE_THICKNESS = 16.0
 DEFAULT_ACCEL_POWER = 5200.0
@@ -109,7 +115,16 @@ PLATFORM_KEYS = {
     "platformmoving",
     "moveplatform",
 }
+ROTATING_BOARD_KEYS = {
+    "rotatingboard",
+    "rotatingplatform",
+    "rotationplatform",
+    "rotator",
+    "spinner",
+    "spinplatform",
+}
 SPECIAL_KINDS = {"spring", "spike", "accel_lane", "wormhole"}
+KINEMATIC_KINDS = {"moving_platform", "rotating_board"}
 
 # 配色与游戏内渲染（src/front/render.cpp）及亮色编辑器主题一致。
 COLOR_BG = "#f7faff"
@@ -127,6 +142,10 @@ COLOR_SPIKE_BASE = "#9e3442"
 COLOR_PLATFORM = "#f6aa58"
 COLOR_PLATFORM_TOP = "#ffe0a8"
 COLOR_PLATFORM_PATH = "#c28032"
+COLOR_ROTATING_BOARD = "#8b78d6"
+COLOR_ROTATING_BOARD_OUTLINE = "#6d5bb8"
+COLOR_ROTATING_BOARD_TOP = "#e8dcff"
+COLOR_ROTATING_BOARD_PIVOT = "#5b21b6"
 COLOR_SPAWN = "#d6453d"
 COLOR_SPAWN_TEXT = "#ffffff"
 COLOR_ACCEL_HEAD = "#9ef0be"
@@ -336,6 +355,91 @@ def object_facing(obj: dict, kind: str) -> str:
     return "up" if dy_tiled < 0.0 else "down"
 
 
+def normalize_rotation_direction(value: object) -> str | None:
+    key = compact_key(value)
+    if key in ("cw", "clockwise", "顺时针", "顺"):
+        return "cw"
+    if key in ("ccw", "counterclockwise", "anticlockwise", "逆时针", "逆"):
+        return "ccw"
+    return None
+
+
+def rotating_board_pivot(obj: dict) -> tuple[float, float]:
+    """轴心相对对象左上角的偏移（Tiled 像素，Y 向下）。"""
+    w = _finite(obj.get("width", DEFAULT_ROTATING_BOARD_W), DEFAULT_ROTATING_BOARD_W)
+    h = _finite(obj.get("height", DEFAULT_ROTATING_BOARD_H), DEFAULT_ROTATING_BOARD_H)
+    px = property_number_any(obj, ("pivotx", "originx", "pivotpointx"), w * 0.5)
+    py = property_number_any(obj, ("pivoty", "originy", "pivotpointy"), h * 0.5)
+    return px, py
+
+
+def rotating_board_angle(obj: dict) -> float:
+    """初始角度（度，游戏世界逆时针为正）。"""
+    return property_number_any(obj, ("angle", "startangle"), 0.0)
+
+
+def rotating_board_speed(obj: dict) -> float:
+    return abs(property_number_any(obj, ("speed", "angularspeed"), DEFAULT_ROTATING_BOARD_SPEED))
+
+
+def rotating_board_direction(obj: dict) -> str:
+    explicit = normalize_rotation_direction(property_string(obj, "direction", ""))
+    if explicit is not None:
+        return explicit
+    return "cw" if property_number_any(obj, ("speed", "angularspeed"), DEFAULT_ROTATING_BOARD_SPEED) < 0 else "ccw"
+
+
+def rotating_board_geometry(
+    obj: dict,
+) -> tuple[tuple[float, float], tuple[float, float], list[tuple[float, float]], tuple[float, float]]:
+    """返回 (轴心, 板中心, 四角, 正面外法向)，均为 Tiled 像素坐标（Y 向下）。
+
+    游戏世界为 Y 向上，正面是对象矩形的上边（局部 +Y）；编辑器屏幕 Y 向下，
+    因此屏幕旋转角取 -angle，正面初始朝上。
+    """
+    x = _finite(obj.get("x", 0.0))
+    y = _finite(obj.get("y", 0.0))
+    w = max(1.0, _finite(obj.get("width", DEFAULT_ROTATING_BOARD_W), DEFAULT_ROTATING_BOARD_W))
+    h = max(1.0, _finite(obj.get("height", DEFAULT_ROTATING_BOARD_H), DEFAULT_ROTATING_BOARD_H))
+    pivot_x, pivot_y = rotating_board_pivot(obj)
+    pivot = (x + pivot_x, y + pivot_y)
+    center0 = (x + w * 0.5, y + h * 0.5)
+    screen_angle = -math.radians(rotating_board_angle(obj))
+    c = math.cos(screen_angle)
+    s = math.sin(screen_angle)
+
+    def rotate(point: tuple[float, float]) -> tuple[float, float]:
+        return (point[0] * c - point[1] * s, point[0] * s + point[1] * c)
+
+    center_delta = rotate((center0[0] - pivot[0], center0[1] - pivot[1]))
+    center = (pivot[0] + center_delta[0], pivot[1] + center_delta[1])
+    axis_x = rotate((1.0, 0.0))
+    normal = rotate((0.0, -1.0))  # 世界正面 +Y 在屏幕坐标中初始朝上
+    hw = w * 0.5
+    hh = h * 0.5
+    corners = [
+        (
+            center[0] + axis_x[0] * sx * hw + normal[0] * sy * hh,
+            center[1] + axis_x[1] * sx * hw + normal[1] * sy * hh,
+        )
+        for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+    ]
+    return pivot, center, corners, normal
+
+
+def point_in_polygon(x: float, y: float, points: list[tuple[float, float]]) -> bool:
+    inside = False
+    count = len(points)
+    for i in range(count):
+        x0, y0 = points[i]
+        x1, y1 = points[(i + 1) % count]
+        if (y0 > y) != (y1 > y):
+            cross_x = x0 + (y - y0) * (x1 - x0) / (y1 - y0)
+            if x < cross_x:
+                inside = not inside
+    return inside
+
+
 def wormhole_pair_id(obj: dict) -> int:
     prop = find_property_any(obj, ("pair", "pairid", "pairindex", "channel", "link", "group"))
     if prop is None or "value" not in prop:
@@ -457,6 +561,8 @@ def classify_object(obj: dict) -> str:
         return "wormhole"
     if key in PLATFORM_KEYS:
         return "moving_platform"
+    if key in ROTATING_BOARD_KEYS:
+        return "rotating_board"
     return "unknown"
 
 
@@ -1155,6 +1261,25 @@ class MapDocument:
         set_property(obj, "phase", "float", 0.0)
         return obj
 
+    def add_rotating_board(self, col: int, trow: int, orientation: str = "up") -> dict:
+        if col < 0 or col >= self.width or trow < 0 or trow >= self.height:
+            raise ValueError("旋转板格子超出地图范围")
+        facing = coerce_facing("rotating_board", orientation)
+        w, h = DEFAULT_ROTATING_BOARD_W, DEFAULT_ROTATING_BOARD_H
+        # 朝向决定初始正面方向：上 0°、左 90°、下 180°、右 -90°。
+        initial_angle = {"up": 0.0, "down": 180.0, "left": 90.0, "right": -90.0}[facing]
+        # 以点击格中心放置，轴心默认在板中心，之后可在属性面板任意调整。
+        x = (col + 0.5) * TILE_SIZE - w * 0.5
+        y = (trow + 0.5) * TILE_SIZE - h * 0.5
+        x, y = self._clamp_object_pos(x, y, w, h)
+        obj = self._new_rect_object("rotating_board", x, y, w, h)
+        set_property(obj, "pivotX", "float", w * 0.5)
+        set_property(obj, "pivotY", "float", h * 0.5)
+        set_property(obj, "angle", "float", initial_angle)
+        set_property(obj, "speed", "float", DEFAULT_ROTATING_BOARD_SPEED)
+        set_property(obj, "direction", "string", "ccw")
+        return obj
+
     def delete_object(self, obj: dict) -> bool:
         try:
             self.objects.remove(obj)
@@ -1198,17 +1323,17 @@ class MapDocument:
         return fallback if fallback is not None else candidates[0]
 
     def duplicate_object(self, obj: dict) -> list[dict]:
-        """复制可放置对象：特殊地形（弹簧/尖刺/加速通道/虫洞对）与移动平台。
+        """复制可放置对象：特殊地形（弹簧/尖刺/加速通道/虫洞对）、移动平台与旋转板。
 
-        副本保留自身属性（power/damage/accel/方向/移动参数等），分配新 id；
+        副本保留自身属性（power/damage/accel/方向/移动/旋转参数等），分配新 id；
         不复制对象绑定关系：
           - 特殊地形副本会被放到不再贴合移动平台的就近位置；
           - 复制移动平台时不会连同绑定在它上面的特殊地形一起复制。
         虫洞按对复制并使用新的 pair id，保证仍然成对。
         """
         kind = classify_object(obj)
-        if kind not in SPECIAL_KINDS and kind != "moving_platform":
-            raise ValueError("只能复制特殊地形或移动平台")
+        if kind not in SPECIAL_KINDS and kind not in KINEMATIC_KINDS:
+            raise ValueError("只能复制特殊地形、移动平台或旋转板")
         sources = [obj]
         new_pair_id: int | None = None
         if kind == "wormhole":
@@ -1423,6 +1548,7 @@ class MapEditorApp:
             ("尖刺 (spike)", "place_spike"),
             ("加速通道 (accel)", "place_accel"),
             ("移动平台", "place_platform"),
+            ("旋转板", "place_rotating_board"),
             ("虫洞对 (wormhole)", "place_wormhole"),
         ):
             self._add_tool_button(entity_box, text, value)
@@ -1794,7 +1920,7 @@ class MapEditorApp:
         facing = normalize_facing(self.orientation_var.get()) or "up"
         label = FACING_LABELS[facing]
         self._set_status(
-            f"特殊地形/移动平台朝向：{label} ({facing})（弹簧/尖刺/加速通道/虫洞对/移动平台）"
+            f"特殊地形/移动平台/旋转板朝向：{label} ({facing})（弹簧/尖刺/加速通道/虫洞对/移动平台/旋转板）"
         )
 
     def _on_mode_changed(self) -> None:
@@ -1814,6 +1940,7 @@ class MapEditorApp:
             "place_spike": "放置尖刺（按所选上/下/左/右朝向贴格边摆放，可贴在移动平台任意边）",
             "place_accel": "放置加速通道（长条渐变，按所选上/下/左/右朝向摆放）",
             "place_platform": "放置移动平台（按所选上/下/左/右朝向贴格边摆放，横 96×14 / 竖 14×96）",
+            "place_rotating_board": "放置旋转板（朝向设为初始正面方向，默认轴心在板中心）",
             "place_wormhole": "放置虫洞对：依次点击两个格子，自动配对为一对（上/下为横放，左/右为竖放）",
         }
         self._set_status(descriptions.get(mode, ""))
@@ -1940,6 +2067,15 @@ class MapEditorApp:
                 f"虫洞对#{pair_id}[{orient}] ({format_number(x)}, {format_number(y)})"
                 + self._binding_suffix(obj)
             )
+        if kind == "rotating_board":
+            px, py = rotating_board_pivot(obj)
+            arrow = "CCW" if rotating_board_direction(obj) == "ccw" else "CW"
+            return (
+                f"旋转板[{arrow}] ({format_number(x)}, {format_number(y)}) "
+                f"{format_number(rotating_board_angle(obj))}° "
+                f"{format_number(rotating_board_speed(obj))}°/s "
+                f"轴心+({format_number(px)}, {format_number(py)})"
+            )
         if kind == "moving_platform":
             dx = property_number(obj, "dx", 0.0)
             dy = property_number(obj, "dy", 0.0)
@@ -2057,6 +2193,18 @@ class MapEditorApp:
                 ("height", "高 (px)"),
                 ("orientation", "摆放 orientation (up/down/left/right)"),
             ]
+        elif kind == "rotating_board":
+            fields = [
+                ("x", "X (px)"),
+                ("y", "Y (px)"),
+                ("width", "宽 (px)"),
+                ("height", "高 (px)"),
+                ("pivotX", "轴心 X（相对左上角, px）"),
+                ("pivotY", "轴心 Y（相对左上角, px）"),
+                ("angle", "初始角度 angle (°, 逆时针为正)"),
+                ("speed", "角速度 speed (°/s, 绝对值)"),
+                ("direction", "旋转方向 direction (cw/ccw)"),
+            ]
         else:  # moving_platform
             fields = [
                 ("x", "X (px)"),
@@ -2112,6 +2260,14 @@ class MapEditorApp:
                 foreground=COLOR_BINDING,
             ).grid(row=info_row, column=0, columnspan=2, sticky="w", pady=(round(self._px(4)), 0))
             info_row += 1
+        if kind == "rotating_board":
+            direction = "逆时针 (ccw)" if rotating_board_direction(self.selected) == "ccw" else "顺时针 (cw)"
+            ttk.Label(
+                self.prop_frame,
+                text=f"旋转方向：{direction}",
+                foreground=COLOR_ROTATING_BOARD_PIVOT,
+            ).grid(row=info_row, column=0, columnspan=2, sticky="w", pady=(round(self._px(4)), 0))
+            info_row += 1
         if kind == "moving_platform":
             bound = self._bound_specials(self.selected)
             if bound:
@@ -2138,13 +2294,16 @@ class MapEditorApp:
             self.prop_vars["spawn_index"].set(str(index + 1 if index >= 0 else 1))
         self.prop_vars["x"].set(format_number(obj.get("x", 0.0)))
         self.prop_vars["y"].set(format_number(obj.get("y", 0.0)))
-        if kind in ("spring", "spike", "moving_platform", "accel_lane", "wormhole"):
+        if kind in ("spring", "spike", "moving_platform", "rotating_board", "accel_lane", "wormhole"):
             vertical_axis = (
                 object_vertical_axis(obj, kind)
-                if kind in SPECIAL_KINDS or kind == "moving_platform"
+                if kind in SPECIAL_KINDS or kind in KINEMATIC_KINDS
                 else False
             )
-            if kind == "moving_platform":
+            if kind == "rotating_board":
+                default_w = DEFAULT_ROTATING_BOARD_H if vertical_axis else DEFAULT_ROTATING_BOARD_W
+                default_h = DEFAULT_ROTATING_BOARD_W if vertical_axis else DEFAULT_ROTATING_BOARD_H
+            elif kind == "moving_platform":
                 if vertical_axis:
                     default_w, default_h = DEFAULT_PLATFORM_H, DEFAULT_PLATFORM_W
                 else:
@@ -2207,6 +2366,13 @@ class MapEditorApp:
                 format_number(property_number(obj, "speed", DEFAULT_PLATFORM_SPEED))
             )
             self.prop_vars["phase"].set(format_number(property_number(obj, "phase", 0.0)))
+        elif kind == "rotating_board":
+            px, py = rotating_board_pivot(obj)
+            self.prop_vars["pivotX"].set(format_number(px))
+            self.prop_vars["pivotY"].set(format_number(py))
+            self.prop_vars["angle"].set(format_number(rotating_board_angle(obj)))
+            self.prop_vars["speed"].set(format_number(rotating_board_speed(obj)))
+            self.prop_vars["direction"].set(rotating_board_direction(obj))
 
     # --- Property commit / delete ------------------------------------------
 
@@ -2266,6 +2432,27 @@ class MapEditorApp:
                 set_property(obj, "dy", "float", dy)
             self._after_property_change(
                 f"已更新朝向为 {FACING_LABELS[facing]} ({facing})"
+            )
+            return
+        if key == "direction":
+            direction = normalize_rotation_direction(raw)
+            if direction is None:
+                self._prop_error("旋转方向必须是 cw / ccw（顺时针 / 逆时针）")
+                return
+            speed = property_number_any(obj, ("speed", "angularspeed"), DEFAULT_ROTATING_BOARD_SPEED)
+            if (
+                rotating_board_direction(obj) == direction
+                and speed >= 0.0
+                and find_property(obj, "direction") is not None
+            ):
+                self._load_property_values()
+                return
+            self._push_undo()
+            set_property(obj, "direction", "string", direction)
+            if speed < 0.0:
+                set_property(obj, "speed", "float", abs(speed))
+            self._after_property_change(
+                f"已更新旋转方向为 {'逆时针' if direction == 'ccw' else '顺时针'} ({direction})"
             )
             return
         try:
@@ -2425,6 +2612,43 @@ class MapEditorApp:
                 return
             return
 
+        if kind == "rotating_board":
+            if key in ("pivotX", "pivotY", "angle"):
+                rounded = round(value, 4)
+                old = property_number_any(
+                    obj,
+                    (key,),
+                    rotating_board_pivot(obj)[0 if key == "pivotX" else 1]
+                    if key != "angle"
+                    else rotating_board_angle(obj),
+                )
+                if abs(rounded - old) < 1e-6:
+                    self._load_property_values()
+                    return
+                self._push_undo()
+                set_property(obj, key, "float", rounded)
+                self._after_property_change(f"已更新 {key} = {format_number(rounded)}")
+                return
+            if key == "speed":
+                magnitude = abs(value)
+                if magnitude > 720.0:
+                    self._prop_error("角速度绝对值不能超过 720°/s（与模拟层上限一致）")
+                    return
+                rounded = round(magnitude, 4)
+                old = rotating_board_speed(obj)
+                old_direction = rotating_board_direction(obj)
+                new_direction = "cw" if value < 0.0 else old_direction
+                if abs(rounded - old) < 1e-6 and new_direction == old_direction:
+                    self._load_property_values()
+                    return
+                self._push_undo()
+                set_property(obj, "speed", "float", rounded)
+                if new_direction != old_direction or find_property(obj, "direction") is None:
+                    set_property(obj, "direction", "string", new_direction)
+                self._after_property_change(f"已更新 speed = {format_number(rounded)}°/s")
+                return
+            return
+
         if kind == "wormhole":
             return
 
@@ -2468,11 +2692,11 @@ class MapEditorApp:
 
     def duplicate_selected(self) -> None:
         if self.selected is None:
-            self._set_status("请先选中要复制的特殊地形")
+            self._set_status("请先选中要复制的对象")
             return
         kind = classify_object(self.selected)
-        if kind not in SPECIAL_KINDS and kind != "moving_platform":
-            self._set_status("只能复制特殊地形（弹簧/尖刺/加速通道/虫洞）或移动平台")
+        if kind not in SPECIAL_KINDS and kind not in KINEMATIC_KINDS:
+            self._set_status("只能复制特殊地形（弹簧/尖刺/加速通道/虫洞）、移动平台或旋转板")
             return
         extra = 2 if kind == "wormhole" else 1
         if self.mapdoc.count_entities() + extra > MAX_MAP_ENTITIES:
@@ -2495,10 +2719,14 @@ class MapEditorApp:
             if kind == "wormhole"
             else "移动平台"
             if kind == "moving_platform"
+            else "旋转板"
+            if kind == "rotating_board"
             else "特殊地形"
         )
         if kind == "moving_platform":
             suffix = "（不复制绑定在其上的特殊地形）"
+        elif kind == "rotating_board":
+            suffix = ""
         else:
             still_bound = any(self._bound_platform(clone) is not None for clone in clones)
             suffix = (
@@ -2900,6 +3128,83 @@ class MapEditorApp:
                     fill=frame,
                     font=self._canvas_font(8, "bold"),
                 )
+        elif kind == "rotating_board":
+            cell_px = self._cell_phys()
+            pivot, center, corners, _normal = rotating_board_geometry(obj)
+            points = [(px * scale, py * scale) for px, py in corners]
+            flat = [coord for point in points for coord in point]
+            canvas.create_polygon(
+                *flat,
+                fill=COLOR_ROTATING_BOARD,
+                outline=COLOR_ROTATING_BOARD_OUTLINE,
+                width=max(1, round(self._px(1.0))),
+            )
+            # 正面（局部 +Y 边，Tiled 中为对象上边）高亮。
+            canvas.create_line(
+                points[3][0],
+                points[3][1],
+                points[2][0],
+                points[2][1],
+                fill=COLOR_ROTATING_BOARD_TOP,
+                width=max(2, round(self._px(3.0))),
+            )
+            pivot_px = (pivot[0] * scale, pivot[1] * scale)
+            center_px = (center[0] * scale, center[1] * scale)
+            canvas.create_line(
+                pivot_px[0],
+                pivot_px[1],
+                center_px[0],
+                center_px[1],
+                fill=COLOR_ROTATING_BOARD_PIVOT,
+                dash=(max(1, round(self._px(2.0))), max(1, round(self._px(2.0)))),
+            )
+            cross = max(self._px(4.0), cell_px * 0.18)
+            canvas.create_line(
+                pivot_px[0] - cross, pivot_px[1], pivot_px[0] + cross, pivot_px[1],
+                fill=COLOR_ROTATING_BOARD_PIVOT, width=max(1, round(self._px(1.5))),
+            )
+            canvas.create_line(
+                pivot_px[0], pivot_px[1] - cross, pivot_px[0], pivot_px[1] + cross,
+                fill=COLOR_ROTATING_BOARD_PIVOT, width=max(1, round(self._px(1.5))),
+            )
+            radius = max(self._px(10.0), cell_px * 0.55)
+            start_deg = 30.0
+            extent = 120.0 if rotating_board_direction(obj) == "ccw" else -120.0
+            canvas.create_arc(
+                pivot_px[0] - radius,
+                pivot_px[1] - radius,
+                pivot_px[0] + radius,
+                pivot_px[1] + radius,
+                start=start_deg,
+                extent=extent,
+                style=tk.ARC,
+                outline=COLOR_ROTATING_BOARD_PIVOT,
+                width=max(1, round(self._px(1.5))),
+            )
+            end_deg = math.radians(start_deg + extent)
+            ex = pivot_px[0] + radius * math.cos(end_deg)
+            ey = pivot_px[1] - radius * math.sin(end_deg)
+            sign = 1.0 if extent > 0.0 else -1.0
+            tangent = (-math.sin(end_deg) * sign, -math.cos(end_deg) * sign)
+            arrow_len = max(self._px(5.0), cell_px * 0.22)
+            arrow_w = arrow_len * 0.55
+            back = (ex - tangent[0] * arrow_len, ey - tangent[1] * arrow_len)
+            perp = (-tangent[1] * arrow_w, tangent[0] * arrow_w)
+            canvas.create_polygon(
+                ex,
+                ey,
+                back[0] + perp[0],
+                back[1] + perp[1],
+                back[0] - perp[0],
+                back[1] - perp[1],
+                fill=COLOR_ROTATING_BOARD_PIVOT,
+                outline="",
+            )
+            # 选中框使用旋转后多边形的包围盒，而不是未旋转的原始矩形。
+            x0 = min(point[0] for point in points)
+            y0 = min(point[1] for point in points)
+            x1 = max(point[0] for point in points)
+            y1 = max(point[1] for point in points)
         elif kind == "moving_platform":
             canvas.create_rectangle(
                 x0, y0, x1, y1, fill=COLOR_PLATFORM, outline=COLOR_PLATFORM_PATH
@@ -2985,6 +3290,10 @@ class MapEditorApp:
             y = _finite(obj.get("y", 0.0))
             if kind == "spawn":
                 if math.hypot(mx - x, my - y) <= max(12.0, TILE_SIZE * 0.45):
+                    return obj
+            elif kind == "rotating_board":
+                _pivot, _center, corners, _normal = rotating_board_geometry(obj)
+                if point_in_polygon(mx, my, corners):
                     return obj
             else:
                 w = _finite(obj.get("width", 0.0))
@@ -3144,6 +3453,12 @@ class MapEditorApp:
                 return
             self._push_undo()
             obj = self.mapdoc.add_moving_platform(col, trow, orientation)
+        elif mode == "place_rotating_board":
+            if self.mapdoc.count_entities() >= MAX_MAP_ENTITIES:
+                messagebox.showwarning("对象过多", f"地图实体数量已达上限 {MAX_MAP_ENTITIES} 个。")
+                return
+            self._push_undo()
+            obj = self.mapdoc.add_rotating_board(col, trow, orientation)
         else:
             return
         self._set_dirty(True)

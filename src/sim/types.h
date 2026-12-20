@@ -203,6 +203,7 @@ enum MapEntityType : uint8_t {
     MAP_ENTITY_MOVING_PLATFORM = 3,
     MAP_ENTITY_ACCEL_LANE = 4,
     MAP_ENTITY_WORMHOLE = 5,
+    MAP_ENTITY_ROTATING_BOARD = 6,
 };
 
 struct MapEntity {
@@ -250,6 +251,15 @@ struct MapEntity {
     // 在仍与出口重叠时立刻反向传送，离开出口后清除。
     int16_t wormholeLink = -1;
     int16_t wormholePair = 0;
+
+    // 旋转板：绕固定轴心持续旋转。pivot 为世界坐标轴心，halfExtents 为板半尺寸；
+    // angle 为当前角度（弧度，逆时针为正，不折返以支持连续多圈），angularSpeed 为
+    // 带符号角速度（rad/s，正 = 逆时针 / 顺时针为负）。
+    Vec2 pivot{};
+    Vec2 halfExtents{};
+    float angle = 0.0f;
+    float prevAngle = 0.0f;
+    float angularSpeed = 0.0f;
 };
 static_assert(std::is_trivially_copyable_v<MapEntity>, "MapEntity must stay trivially copyable");
 
@@ -266,11 +276,12 @@ struct TileMap {
     int entityCount = 0;
 
     // 由 RebuildTileCaches 生成的只读派生索引（POD，随 World 快照复制）：
-    // 每列实体/单向平台所在行位图（MAP_MAX_H <= 32）与移动平台实体位掩码，
+    // 每列实体/单向平台所在行位图（MAP_MAX_H <= 32）与移动平台/旋转板实体位掩码，
     // 让子弹/身体碰撞不再逐格或遍历全部实体扫描空行/无关实体。
     uint32_t solidRowsByColumn[MAP_MAX_W] = {};
     uint32_t oneWayRowsByColumn[MAP_MAX_W] = {};
     uint32_t movingPlatformMask = 0;
+    uint32_t rotatingBoardMask = 0;
 };
 static_assert(MAP_MAX_H <= 32, "TileMap row masks assume MAP_MAX_H <= 32");
 static_assert(std::is_trivially_copyable_v<TileMap>, "TileMap must stay trivially copyable");

@@ -392,6 +392,12 @@ bool FindPistolTerrainHit(const World& world, const SkillEntity& entity, Vec2 st
         const float fraction = static_cast<float>(step) / static_cast<float>(steps);
         const Vec2 pos = start + (end - start) * fraction;
         bool hit = CircleTouchesPistolTerrain(world, pos, entity.radius, platformsSolid);
+        Vec2 boardNormal{};
+        float boardDepth = 0.0f;
+        int boardIndex = -1;
+        const Vec2 stepMotion = (end - start) / static_cast<float>(steps);
+        const bool boardHit = CircleRotatingBoardContact(world, pos, entity.radius, stepMotion, true, boardNormal,
+                                                         boardDepth, boardIndex);
         if (!hit && !platformsSolid) {
             // 普通子弹/射线：单向平台只在从上方越过时挡下（下方可穿过）。
             const int tx0 = std::max(0, static_cast<int>(std::floor((pos.x - entity.radius) / TILE_SIZE)));
@@ -416,11 +422,16 @@ bool FindPistolTerrainHit(const World& world, const SkillEntity& entity, Vec2 st
                 }
             }
         }
-        if (hit) {
+        if (hit || boardHit) {
             result.kind = PISTOL_COLLISION_TERRAIN;
             result.fraction = fraction;
             result.point = pos;
-            SolveTerrainContactNormal(world, pos, entity.radius, platformsSolid, result.normal);
+            if (hit) {
+                SolveTerrainContactNormal(world, pos, entity.radius, platformsSolid,
+                                          result.normal);
+            } else {
+                result.normal = boardNormal;
+            }
             return true;
         }
     }

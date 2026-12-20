@@ -207,8 +207,8 @@ bool LaserCircleTileContact(Vec2 center, float radius, int tx, int ty, Vec2& out
 }
 
 // 圆与当前地图地形/边界接触：返回最深接触法向与深度（左/右/下边界为墙，上方开放）。
-bool LaserTerrainContactAt(const World& world, Vec2 center, float radius, Vec2& outNormal,
-                           float& outDepth) {
+bool LaserTerrainContactAt(const World& world, Vec2 center, float radius, Vec2 motion,
+                           Vec2& outNormal, float& outDepth) {
     bool found = false;
     float bestDepth = 0.0f;
     auto consider = [&](Vec2 normal, float depth) {
@@ -252,6 +252,14 @@ bool LaserTerrainContactAt(const World& world, Vec2 center, float radius, Vec2& 
             }
         }
     }
+    // 旋转板对武器技能按单向平台处理：正面反射，背面穿过。
+    Vec2 boardNormal{};
+    float boardDepth = 0.0f;
+    int boardIndex = -1;
+    if (CircleRotatingBoardContact(world, center, radius, motion, true, boardNormal, boardDepth,
+                                   boardIndex)) {
+        consider(boardNormal, boardDepth);
+    }
     if (!found) {
         return false;
     }
@@ -269,7 +277,8 @@ bool FindLaserTerrainHit(const World& world, Vec2 start, Vec2 end, float radius,
         const Vec2 pos = start + (end - start) * fraction;
         Vec2 normal{};
         float depth = 0.0f;
-        if (!LaserTerrainContactAt(world, pos, radius, normal, depth)) {
+        const Vec2 stepMotion = (end - start) / static_cast<float>(steps);
+        if (!LaserTerrainContactAt(world, pos, radius, stepMotion, normal, depth)) {
             continue;
         }
         result.kind = LASER_COLLISION_TERRAIN;
@@ -485,7 +494,7 @@ float TraceLaserUltReach(const World& world, Vec2 origin, Vec2 dir, float maxRan
         const Vec2 pos = origin + dir * dist;
         Vec2 normal{};
         float depth = 0.0f;
-        if (LaserTerrainContactAt(world, pos, radius, normal, depth)) {
+        if (LaserTerrainContactAt(world, pos, radius, dir * kLaserUltTraceStep, normal, depth)) {
             return lastFree;
         }
         lastFree = dist;

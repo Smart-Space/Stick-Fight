@@ -39,6 +39,10 @@ constexpr Color kPlatformTile{92, 201, 176, 255};
 // D10 地图交互实体配色：移动平台（暖橙）、弹簧板（亮红橙）、尖刺（深红）。
 constexpr Color kMovingPlatform{246, 170, 88, 255};
 constexpr Color kMovingPlatformTop{255, 224, 168, 255};
+// 旋转板：紫色板身，正面（武器技能的单向面）用浅色高亮。
+constexpr Color kRotatingBoard{139, 120, 214, 255};
+constexpr Color kRotatingBoardTop{232, 220, 255, 255};
+constexpr Color kRotatingBoardPivot{91, 33, 182, 255};
 // 弹簧板上盖使用深红褐，与橙色主体、浅蓝背景都有明显明度对比。
 constexpr Color kSpringBody{230, 88, 48, 255};
 constexpr Color kSpringTop{96, 24, 20, 255};
@@ -324,6 +328,30 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
                     {r.x, faceUp ? r.y : r.y + r.height - surfaceW, r.width, surfaceW},
                     kMovingPlatformTop);
             }
+        } else if (entity.type == MAP_ENTITY_ROTATING_BOARD) {
+            const float angle = entity.prevAngle + (entity.angle - entity.prevAngle) * a;
+            const sf::Vec2 initialCenter{(entity.baseMin.x + entity.baseMax.x) * 0.5f,
+                                         (entity.baseMin.y + entity.baseMax.y) * 0.5f};
+            const sf::Vec2 boardCenter = entity.pivot + sf::Rotate(initialCenter - entity.pivot, angle);
+            const sf::Vec2 axisX{std::cos(angle), std::sin(angle)};
+            const sf::Vec2 axisY{-std::sin(angle), std::cos(angle)};
+            const sf::Vec2 hx = axisX * entity.halfExtents.x;
+            const sf::Vec2 hy = axisY * entity.halfExtents.y;
+            const sf::Vec2 corners[4] = {
+                boardCenter - hx - hy,
+                boardCenter + hx - hy,
+                boardCenter + hx + hy,
+                boardCenter - hx + hy,
+            };
+            Vector2 points[4];
+            for (int ci = 0; ci < 4; ++ci) {
+                points[ci] = cam.ToScreen(corners[ci]);
+            }
+            DrawTriangleVisible(points[0], points[1], points[2], kRotatingBoard);
+            DrawTriangleVisible(points[0], points[2], points[3], kRotatingBoard);
+            // 正面 = 局部 +Y 边（corners[3] -> corners[2]）。
+            DrawLineEx(points[3], points[2], std::max(1.0f, 3.0f * cam.zoom), kRotatingBoardTop);
+            DrawCircleV(cam.ToScreen(entity.pivot), std::max(2.0f, 2.5f * cam.zoom), kRotatingBoardPivot);
         } else if (entity.type == MAP_ENTITY_SPRING) {
             DrawRectangleRec(r, kSpringBody);
             const float capSize = std::max(1.0f, 3.0f * cam.zoom);

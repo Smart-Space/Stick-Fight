@@ -51,6 +51,13 @@ inline Vec2 Lerp(Vec2 a, Vec2 b, float t) {
     return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t};
 }
 
+// 逆时针旋转（模拟坐标 Y 向上，正角度为逆时针）。
+inline Vec2 Rotate(Vec2 v, float radians) {
+    const float c = std::cos(radians);
+    const float s = std::sin(radians);
+    return {v.x * c - v.y * s, v.x * s + v.y * c};
+}
+
 inline float Clamp(float v, float lo, float hi) {
     return v < lo ? lo : (v > hi ? hi : v);
 }
