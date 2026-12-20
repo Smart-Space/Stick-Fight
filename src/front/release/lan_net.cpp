@@ -119,7 +119,7 @@ bool ParseIpv4(const char* text, uint32_t& out) {
 }
 
 constexpr uint16_t kMagic = 0x5346; // 'SF' little-endian
-constexpr uint8_t kVersion = 1;
+constexpr uint8_t kVersion = 2;
 constexpr size_t kSnapshotChunkPayload = 1180;
 constexpr int kMaxSnapshotChunks = 80;
 constexpr int kSnapshotHistory = 32;
@@ -226,6 +226,7 @@ struct SnapshotPacket {
     int32_t kills[kMaxPlayers] = {};
     int32_t wins[kMaxPlayers] = {};
     uint8_t actorIndex[kMaxPlayers] = {0xFF, 0xFF, 0xFF, 0xFF};
+    char mapName[kMapNameBytes] = {};
     uint16_t chunkIndex = 0;
     uint16_t chunkCount = 0;
     uint16_t totalLen = 0;
@@ -828,6 +829,8 @@ struct LanNet::Impl {
                 std::memcpy(pkt.kills, meta.kills, sizeof(pkt.kills));
                 std::memcpy(pkt.wins, meta.wins, sizeof(pkt.wins));
                 std::memcpy(pkt.actorIndex, meta.actorIndex, sizeof(pkt.actorIndex));
+                std::memcpy(pkt.mapName, meta.mapName, sizeof(pkt.mapName));
+                pkt.mapName[kMapNameBytes - 1] = '\0';
                 pkt.chunkIndex = static_cast<uint16_t>(chunk);
                 pkt.chunkCount = static_cast<uint16_t>(chunkCount);
                 pkt.totalLen = static_cast<uint16_t>(totalLen);
@@ -1004,6 +1007,8 @@ struct LanNet::Impl {
             std::memcpy(slot->meta.kills, pkt.kills, sizeof(pkt.kills));
             std::memcpy(slot->meta.wins, pkt.wins, sizeof(pkt.wins));
             std::memcpy(slot->meta.actorIndex, pkt.actorIndex, sizeof(pkt.actorIndex));
+            std::memcpy(slot->meta.mapName, pkt.mapName, sizeof(pkt.mapName));
+            slot->meta.mapName[kMapNameBytes - 1] = '\0';
             slot->chunkCount = pkt.chunkCount;
             slot->totalLen = pkt.totalLen;
             slot->started = now;

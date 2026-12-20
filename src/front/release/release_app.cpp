@@ -102,9 +102,45 @@ std::string Utf8FromPath(const fs::path& p) {
     return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
 }
 
+std::string MapStemFromPath(const std::string& path) {
+    return path.empty() ? std::string() : Utf8FromPath(PathFromUtf8(path).stem());
+}
+
+std::string MapDisplayLabelFromName(const char* mapName) {
+    if (mapName == nullptr || mapName[0] == '\0') {
+        return "MAP: UNKNOWN";
+    }
+    return std::string("MAP: ") + mapName;
+}
+
 std::string MapDisplayLabel(const std::string& path) {
-    const std::string name = path.empty() ? std::string() : Utf8FromPath(PathFromUtf8(path).stem());
-    return name.empty() ? "MAP: UNKNOWN" : "MAP: " + name;
+    return MapDisplayLabelFromName(MapStemFromPath(path).c_str());
+}
+
+void CopyMapName(char* dst, size_t dstSize, const std::string& path) {
+    if (dst == nullptr || dstSize == 0) {
+        return;
+    }
+    dst[0] = '\0';
+    const std::string stem = MapStemFromPath(path);
+    std::string clean;
+    clean.reserve(stem.size());
+    for (unsigned char ch : stem) {
+        if (ch >= 32 && ch != 127) {
+            clean.push_back(static_cast<char>(ch));
+        }
+    }
+    size_t len = std::min(clean.size(), dstSize - 1);
+    if (len < clean.size()) {
+        // Do not cut a multi-byte UTF-8 sequence when truncating the wire name.
+        while (len > 0 && (static_cast<unsigned char>(clean[len]) & 0xC0u) == 0x80u) {
+            --len;
+        }
+    }
+    for (size_t i = 0; i < len; ++i) {
+        dst[i] = clean[i];
+    }
+    dst[len] = '\0';
 }
 
 std::string SanitizeName(const std::string& raw) {
@@ -1421,6 +1457,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                                      ? lanRoster.entries[slot].actorIndex
                                      : static_cast<uint8_t>(0xFF);
         }
+        CopyMapName(m.mapName, sizeof(m.mapName), currentMapPath);
         return m;
     };
 
@@ -1850,6 +1887,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                     clientHasSnapshot = false;
                     clientRoundSerial = 0;
                     clientSnapshotTime = now;
+                    currentMapLabel = "MAP: UNKNOWN";
                     world = World{};
                     processedHitSerial = 0;
                     ClearHitEffects();
@@ -1914,6 +1952,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 const bool newRound = (!clientHasSnapshot || meta.roundSerial != clientRoundSerial);
                 clientRoundSerial = meta.roundSerial;
                 clientMeta = meta;
+                currentMapLabel = MapDisplayLabelFromName(meta.mapName);
                 clientHasSnapshot = true;
                 clientSnapshotTime = now;
                 if (newRound) {

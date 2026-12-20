@@ -12,6 +12,7 @@ namespace sf::front::lan {
 constexpr int kMaxPlayers = 4;
 constexpr int kNameBytes = 13;      // 12 ASCII chars + NUL
 constexpr int kWeaponIdBytes = 24;  // 23 ASCII chars + NUL
+constexpr int kMapNameBytes = 32;   // map display name (UTF-8 bytes) + NUL
 
 #pragma pack(push, 1)
 struct Profile {
@@ -64,6 +65,7 @@ struct MatchMeta {
     int32_t kills[kMaxPlayers] = {};
     int32_t wins[kMaxPlayers] = {};
     uint8_t actorIndex[kMaxPlayers] = {0xFF, 0xFF, 0xFF, 0xFF};
+    char mapName[kMapNameBytes] = {}; // host-selected map label (empty = built-in fallback)
 };
 
 enum RejectReason : uint8_t {
