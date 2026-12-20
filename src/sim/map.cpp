@@ -743,7 +743,17 @@ void AttachEntitiesToPlatforms(TileMap& map) {
     }
 }
 
-void TranslateActorForTeleport(Actor& actor, Vec2 delta) {
+void TranslateActorForTeleport(const World& world, Actor& actor, Vec2 delta) {
+    // 保持相对位置不变，但把落点夹回地图有效范围：虫洞贴近边界时，
+    // 直接加 center 差值可能把角色放到 x<0 或地图外，下一 tick 再被硬拉回。
+    const float minX = ACTOR_HALF_W;
+    const float maxX = std::max(minX, static_cast<float>(world.map.width * TILE_SIZE) - ACTOR_HALF_W);
+    const float minY = ACTOR_HALF_H;
+    const float maxY = std::max(minY, static_cast<float>(world.map.height * TILE_SIZE) - ACTOR_HALF_H);
+    Vec2 desired = actor.pos + delta;
+    desired.x = Clamp(desired.x, minX, maxX);
+    desired.y = Clamp(desired.y, minY, maxY);
+    delta = desired - actor.pos;
     actor.pos += delta;
     actor.prevPos += delta;
     actor.pose.hip += delta;
@@ -762,6 +772,20 @@ void TranslateActorForTeleport(Actor& actor, Vec2 delta) {
 bool ActorOverlapsRect(const Actor& actor, Vec2 min, Vec2 max) {
     return actor.pos.x + ACTOR_HALF_W > min.x && actor.pos.x - ACTOR_HALF_W < max.x &&
            actor.pos.y + ACTOR_HALF_H > min.y && actor.pos.y - ACTOR_HALF_H < max.y;
+}
+
+// 检查人物真正进入虫洞范围。
+bool ActorEntersWormhole(const Actor& actor, Vec2 min, Vec2 max) {
+    constexpr float kWormholePad = 4.0f;
+    auto pointInside = [&](Vec2 p) {
+        return p.x > min.x - kWormholePad && p.x < max.x + kWormholePad &&
+               p.y > min.y - kWormholePad && p.y < max.y + kWormholePad;
+    };
+    if (pointInside(actor.pos)) {
+        return true;
+    }
+    const Vec2 feet{actor.pos.x, actor.pos.y - ACTOR_HALF_H};
+    return pointInside(feet);
 }
 
 } // namespace
@@ -1172,7 +1196,7 @@ void StepMapTriggers(World& world) {
                     entity.overlapMask = static_cast<uint8_t>(entity.overlapMask & ~bit);
                     continue;
                 }
-                if (!ActorOverlapsRect(actor, entity.min, entity.max)) {
+                if (!ActorEntersWormhole(actor, entity.min, entity.max)) {
                     entity.overlapMask = static_cast<uint8_t>(entity.overlapMask & ~bit);
                     continue;
                 }
@@ -1185,7 +1209,7 @@ void StepMapTriggers(World& world) {
                                         (entity.min.y + entity.max.y) * 0.5f};
                 const Vec2 targetCenter{(target.min.x + target.max.x) * 0.5f,
                                         (target.min.y + target.max.y) * 0.5f};
-                TranslateActorForTeleport(actor, targetCenter - sourceCenter);
+                TranslateActorForTeleport(world, actor, targetCenter - sourceCenter);
             }
         }
     }

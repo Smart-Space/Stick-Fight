@@ -86,6 +86,10 @@ bool HasGroundSupportAtX(const World& world, float x, float surfaceY);
 // Pushes the actor's body nodes out of solid tiles and cancels colliding velocity.
 BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor);
 
+// StepStickPose 之后的活人姿态地形修正：此时 pose 已在当前世界坐标，
+// 把被髋部/躯干弹簧压进墙角或平台的身体节点推回并同步平移姿态，返回根位移。
+Vec2 ResolveActorBodyTilesCurrentPose(World& world, Actor& actor);
+
 // 利用已建立的身体缓存把活人根节点按 delta 分段平移并解算地形碰撞
 // （撞墙时只保留切向分量），不解算骨架/姿态，适合武器与角色碰撞中的直接位置修正。
 // cache 会在 actor 移动后保持与 actor.pos 对应；返回实际生效的根位移。

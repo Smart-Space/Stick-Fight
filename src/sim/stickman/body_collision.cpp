@@ -110,8 +110,11 @@ void CorrectArmAngle(StickPose& pose, int side, const ArmContactInfo& info, floa
 // 当圆心已经进入格子内部时，若提供上一安全位置 prevCenter（hasPrev=true），
 // 优先从人物来向那一侧推出：强冲击把身体压过格子中线时，单纯取最近面会
 // 把人物从墙的另一侧弹出（穿墙）；按来向选面可把人物推回墙内侧。
+// 若上一位置本身已在格子里（姿态被弹簧压进墙角），再用 referenceCenter
+// （通常取角色根节点上一安全位置）选朝向角色身体的一侧，避免从远侧弹出。
 bool CircleTileContact(Vec2 center, float radius, int tx, int ty, Vec2& outNormal, float& outDepth,
-                       Vec2 prevCenter = {}, bool hasPrev = false) {
+                       Vec2 prevCenter = {}, bool hasPrev = false, Vec2 referenceCenter = {},
+                       bool hasReference = false) {
     const float minX = static_cast<float>(tx * TILE_SIZE);
     const float maxX = static_cast<float>((tx + 1) * TILE_SIZE);
     const float minY = static_cast<float>(ty * TILE_SIZE);
@@ -171,6 +174,40 @@ bool CircleTileContact(Vec2 center, float radius, int tx, int ty, Vec2& outNorma
             outNormal = chosenNormal;
             outDepth = chosenDepth;
             return true;
+        }
+        // 上一位置也已在格内：改为朝角色根节点所在的一侧推出。
+        if (hasReference) {
+            bestDist = 1e30f;
+            chosen = false;
+            if (referenceCenter.x <= minX && dl < bestDist) {
+                bestDist = dl;
+                chosenNormal = {-1.0f, 0.0f};
+                chosenDepth = radius + dl;
+                chosen = true;
+            }
+            if (referenceCenter.x >= maxX && dr < bestDist) {
+                bestDist = dr;
+                chosenNormal = {1.0f, 0.0f};
+                chosenDepth = radius + dr;
+                chosen = true;
+            }
+            if (referenceCenter.y <= minY && db < bestDist) {
+                bestDist = db;
+                chosenNormal = {0.0f, -1.0f};
+                chosenDepth = radius + db;
+                chosen = true;
+            }
+            if (referenceCenter.y >= maxY && dt < bestDist) {
+                bestDist = dt;
+                chosenNormal = {0.0f, 1.0f};
+                chosenDepth = radius + dt;
+                chosen = true;
+            }
+            if (chosen) {
+                outNormal = chosenNormal;
+                outDepth = chosenDepth;
+                return true;
+            }
         }
     }
 
@@ -574,7 +611,8 @@ bool BodyTouchingBody(const StickBody& a, const StickBody& b, float pad) {
 // 锚点为 actor.prevPos；StepStickPose 之后的即时位置修正阶段 pose 与当前位置同步，
 // 锚点取修正开始时的 actor.pos。每次推离后 actor.pos 变化，缓存节点会整体跟随。
 static BodyTileResult ResolveAliveBodyTilesInternal(World& world, Actor& actor, Vec2 poseAnchor,
-                                                    StickBodyCache& cache) {
+                                                    StickBodyCache& cache,
+                                                    bool useRootAsPrev = false) {
     BodyTileResult result{};
     for (int iter = 0; iter < 8; ++iter) {
         RefreshStickBodyCacheWithOffset(world, actor, actor.pos - poseAnchor, cache);
@@ -604,8 +642,9 @@ static BodyTileResult ResolveAliveBodyTilesInternal(World& world, Actor& actor, 
                     }
                     Vec2 normal{};
                     float depth = 0.0f;
-                    const Vec2 prevCenter = n.center - (actor.pos - poseAnchor);
-                    if (!CircleTileContact(n.center, r, tx, ty, normal, depth, prevCenter, true)) {
+                    const Vec2 prevCenter = useRootAsPrev ? poseAnchor : n.center - (actor.pos - poseAnchor);
+                    if (!CircleTileContact(n.center, r, tx, ty, normal, depth, prevCenter, true,
+                                           actor.prevPos, true)) {
                         continue;
                     }
                     // 平台/实体对任何身体节点都不可穿透。
@@ -775,6 +814,35 @@ BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
     return ResolveAliveBodyTilesInternal(world, actor, actor.prevPos, cache);
 }
 
+// StepStickPose 之后姿态已经是当前世界坐标：把被躯干弹簧/四肢甩进地形的
+// 活人身体推回可行走区域，并同步平移姿态（不能只改 actor.pos，否则下一 tick
+// 的 pose 与根节点会错位，且嵌入格内的节点会被按“最近面”从墙另一侧弹出）。
+Vec2 ResolveActorBodyTilesCurrentPose(World& world, Actor& actor) {
+    if (actor.active == 0 || actor.dead != 0) {
+        return {};
+    }
+    const Vec2 startPos = actor.pos;
+    StickBodyCache cache{};
+    const BodyTileResult result =
+        ResolveAliveBodyTilesInternal(world, actor, startPos, cache, true);
+    if (result.grounded) {
+        actor.onGround = 1;
+    }
+    if (result.landImpact > actor.landingImpact) {
+        actor.landingImpact = result.landImpact;
+    }
+    const Vec2 applied = actor.pos - startPos;
+    if (applied.x != 0.0f || applied.y != 0.0f) {
+        actor.pose.hip += applied;
+        actor.pose.footL += applied;
+        actor.pose.footR += applied;
+        actor.pose.stepFrom += applied;
+        actor.pose.stepTarget += applied;
+        actor.weaponPose.grip += applied;
+    }
+    return applied;
+}
+
 Vec2 TranslateActorWithBodyCache(World& world, Actor& actor, StickBodyCache& cache, Vec2 delta) {
     if (actor.active == 0 || actor.dead != 0) {
         return {};
@@ -824,7 +892,7 @@ Vec2 TranslateActorWithBodyCache(World& world, Actor& actor, StickBodyCache& cac
                         float depth = 0.0f;
                         const Vec2 prevCenter = n.center - (actor.pos - subStartPos);
                         if (!CircleTileContact(n.center, r, tx, ty, normal, depth, prevCenter,
-                                               true)) {
+                                               true, subStartPos, true)) {
                             continue;
                         }
                         if (!found || depth > bestDepth) {

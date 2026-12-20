@@ -2,6 +2,7 @@
 
 #include "sim/sim.h"
 #include "sim/skill/skill.h"
+#include "sim/stickman/body_collision.h"
 #include "sim/world.h"
 
 namespace sf {
@@ -158,6 +159,14 @@ void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
 
     for (int i = 0; i < MAX_ACTORS; ++i) {
         StepStickPose(world, i);
+    }
+    // 姿态更新后立即修正活人身体与地形的穿插（强击退把髋部弹簧压进墙角/低顶时，
+    // 若拖到下一 tick 才解算，节点会从格子内部按最近面弹出，可能穿墙）。
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        Actor& a = world.actors[i];
+        if (a.active != 0 && a.dead == 0) {
+            ResolveActorBodyTilesCurrentPose(world, a);
+        }
     }
     // 武器/角色碰撞后再次让布娃娃收敛到地形约束内。
     for (int i = 0; i < MAX_ACTORS; ++i) {
