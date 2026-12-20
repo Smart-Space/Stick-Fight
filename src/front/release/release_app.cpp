@@ -29,6 +29,13 @@
 #include "sim/weapon/weapons.h"
 #include "sim/world.h"
 
+#if defined(_WIN32)
+// Declared manually to avoid pulling <windows.h> into the unity build (raylib symbol clashes).
+extern "C" __declspec(dllimport) void* __stdcall ShellExecuteA(
+    void* hwnd, const char* operation, const char* file, const char* parameters,
+    const char* directory, int showCmd);
+#endif
+
 namespace sf::front {
 namespace release_detail {
 
@@ -57,7 +64,7 @@ struct ReleaseSettings {
 };
 
 // Configurable title-screen metadata: config/default/app_info.json.
-// `repository` is reserved; leave empty to show the reserved placeholder.
+// `repository` is shown as a clickable hyperlink when it is a valid http(s) URL.
 struct ReleaseAppInfo {
     std::string version = "v0.1.0";
     std::string author = "Smart-Space";
@@ -225,6 +232,65 @@ std::string SanitizeAppInfoText(const std::string& raw, size_t maxChars) {
         }
     }
     return out;
+}
+
+bool IsOpenableUrl(const std::string& url) {
+    const bool https = url.rfind("https://", 0) == 0;
+    const bool http = url.rfind("http://", 0) == 0;
+    const size_t prefixLen = https ? 8u : (http ? 7u : 0u);
+    if (prefixLen == 0u || url.size() <= prefixLen || url.size() > 64u) {
+        return false;
+    }
+    for (size_t i = 0; i < url.size(); ++i) {
+        const unsigned char ch = static_cast<unsigned char>(url[i]);
+        const bool alphaNum = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                              (ch >= '0' && ch <= '9');
+        bool allowed = alphaNum;
+        switch (ch) {
+        case '-':
+        case '.':
+        case '_':
+        case '~':
+        case ':':
+        case '/':
+        case '?':
+        case '#':
+        case '[':
+        case ']':
+        case '@':
+        case '!':
+        case '$':
+        case '&':
+        case '\'':
+        case '(':
+        case ')':
+        case '*':
+        case '+':
+        case ',':
+        case ';':
+        case '=':
+        case '%':
+            allowed = true;
+            break;
+        default:
+            break;
+        }
+        if (!allowed) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void OpenExternalUrl(const std::string& url) {
+    if (!IsOpenableUrl(url)) {
+        return;
+    }
+#if defined(_WIN32)
+    ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, 1);
+#else
+    OpenURL(url.c_str());
+#endif
 }
 
 bool LoadReleaseAppInfo(const std::string& path, ReleaseAppInfo& out) {
@@ -571,6 +637,35 @@ ReleaseMenuLayout ComputeMenuLayout(float lw, float lh, int weaponCount) {
     const float lanLabelY = botY + 3.0f * 54.0f + 14.0f;
     L.createLan = {rightX, lanLabelY + 24.0f, rightW, 46.0f};
     L.joinLan = {rightX, L.createLan.y + 56.0f, rightW, 46.0f};
+    return L;
+}
+
+struct ReleaseTitleLayout {
+    std::string versionAuthor;
+    std::string repoLabel;
+    std::string repoUrl;
+    Rectangle repoHit{};
+    bool repoClickable = false;
+};
+
+ReleaseTitleLayout ComputeReleaseTitleLayout(float lw, float lh, float s,
+                                             const ReleaseAppInfo& info) {
+    ReleaseTitleLayout L{};
+    const float centerX = lw * 0.5f;
+    const float iconLogical = std::min(184.0f, std::min(lw, lh) * 0.22f);
+    const float iconTop = lh * 0.235f;
+    const float titleY = iconTop + iconLogical + 20.0f;
+    L.versionAuthor = "VERSION " + info.version + "   |   AUTHOR " + info.author;
+    L.repoLabel = "REPOSITORY  ";
+    L.repoClickable = IsOpenableUrl(info.repository);
+    L.repoUrl = info.repository.empty() ? "(not set)" : info.repository;
+    const int fs = std::max(1, static_cast<int>(std::lround(12.0f * s)));
+    const int labelW = MeasureText(L.repoLabel.c_str(), fs);
+    const int urlW = MeasureText(L.repoUrl.c_str(), fs);
+    const float totalWLogical = static_cast<float>(labelW + urlW) / s;
+    const float x = centerX - totalWLogical * 0.5f;
+    const float y = titleY + 151.0f;
+    L.repoHit = {x - 4.0f, y - 3.0f, totalWLogical + 8.0f, 19.0f};
     return L;
 }
 
@@ -1995,9 +2090,13 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
 
         const int weaponCount = static_cast<int>(weapons.weapons.size());
         const ReleaseMenuLayout menuLayout = ComputeMenuLayout(lw, lh, weaponCount);
+        const ReleaseTitleLayout titleLayout = ComputeReleaseTitleLayout(lw, lh, s, appInfo);
+        bool repoHovered = false;
 
         if (phase == ReleasePhase::Menu) {
             const bool dialogOpen = menuModal != MenuModal::None;
+            repoHovered = !dialogOpen && titleLayout.repoClickable &&
+                          PointInRect(mouse, titleLayout.repoHit);
             if (dialogOpen) {
                 if (IsKeyPressed(KEY_ESCAPE)) {
                     CloseMenuModal();
@@ -2080,7 +2179,17 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                     }
                 }
 
-                if (menuCustomize.weaponPopupOpen) {
+                const bool repoClicked = leftClick && titleLayout.repoClickable &&
+                                         PointInRect(mouse, titleLayout.repoHit);
+                if (repoClicked) {
+                    if (nameEdit) {
+                        nameEdit = false;
+                        settings.name = SanitizeName(settings.name);
+                        SaveSettings();
+                    }
+                    release_ui::CloseWeaponPopup(menuCustomize);
+                    OpenExternalUrl(appInfo.repository);
+                } else if (menuCustomize.weaponPopupOpen) {
                     const release_ui::WeaponPopupUpdate ev = release_ui::UpdateWeaponPopup(
                         menuCustomize, menuLayout.weaponPopup, weaponCount, mouse, wheelMove,
                         leftClick, leftDown);
@@ -2434,6 +2543,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             }
         }
 
+        SetMouseCursor(repoHovered ? MOUSE_CURSOR_POINTING_HAND : MOUSE_CURSOR_DEFAULT);
         BeginDrawing();
         ClearBackground(Color{228, 239, 250, 255});
 
@@ -2460,10 +2570,28 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             DrawTextCentered("LAST STICKMAN STANDING", centerX, titleY + 98.0f, 18.0f,
                              Color{68, 98, 142, 235}, s);
             {
-                const std::string versionAuthor = "VERSION " + appInfo.version + "   |   AUTHOR " + appInfo.author;
-                DrawTextCentered(versionAuthor.c_str(), centerX, titleY + 130.0f, 13.0f, Color{84, 104, 134, 232}, s);
-                const std::string repoLine = std::string("REPOSITORY  ") + appInfo.repository;
-                DrawTextCentered(repoLine.c_str(), centerX, titleY + 151.0f, 12.0f, Color{112, 134, 166, 225}, s);
+                DrawTextCentered(titleLayout.versionAuthor.c_str(), centerX, titleY + 130.0f, 13.0f,
+                                 Color{84, 104, 134, 232}, s);
+                const int repoFs = std::max(1, static_cast<int>(std::lround(12.0f * s)));
+                const int labelW = MeasureText(titleLayout.repoLabel.c_str(), repoFs);
+                const int urlW = MeasureText(titleLayout.repoUrl.c_str(), repoFs);
+                const int startX =
+                    static_cast<int>(std::lround(centerX * s)) - (labelW + urlW) / 2;
+                const int repoY = static_cast<int>(std::lround((titleY + 151.0f) * s));
+                DrawText(titleLayout.repoLabel.c_str(), startX, repoY, repoFs,
+                         Color{112, 134, 166, 225});
+                const Color urlColor =
+                    titleLayout.repoClickable
+                        ? (repoHovered ? Color{26, 88, 196, 255} : Color{44, 108, 206, 240})
+                        : Color{112, 134, 166, 225};
+                DrawText(titleLayout.repoUrl.c_str(), startX + labelW, repoY, repoFs, urlColor);
+                if (titleLayout.repoClickable) {
+                    const float underlineH = std::max(1.0f, std::round(1.5f * s));
+                    DrawRectangleRec({static_cast<float>(startX + labelW),
+                                      static_cast<float>(repoY + repoFs + 2),
+                                      static_cast<float>(urlW), underlineH},
+                                     urlColor);
+                }
             }
 
             // Left panel: customization.
