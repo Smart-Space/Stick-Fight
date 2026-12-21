@@ -1372,6 +1372,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     uint32_t processedHitSerial = 0;
     double acc = 0.0;
     double prevTime = GetTime();
+    SmoothView dynamicView;
 
     bool nameEdit = false;
     release_ui::CustomizeUiState menuCustomize{};
@@ -1573,6 +1574,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         processedHitSerial = world.hitSerial;
         ClearHitEffects();
         ResetInputState();
+        dynamicView.Reset();
     };
 
     auto StartSession = [&](int botCount) {
@@ -1692,6 +1694,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         ClearHitEffects();
         ResetInputState();
         lan.HostClearInputs();
+        dynamicView.Reset();
     };
 
     auto StartLanMatch = [&]() {
@@ -2162,6 +2165,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 if (newRound) {
                     processedHitSerial = world.hitSerial;
                     ClearHitEffects();
+                    dynamicView.Reset();
                 }
                 if (meta.phase == 1u) {
                     phase = ReleasePhase::Countdown;
@@ -2822,13 +2826,15 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 alpha = Clamp(static_cast<float>(acc / kTickDt), 0.0f, 1.0f);
             }
 
-            Camera cam{};
-            cam.screenW = screenW;
-            cam.screenH = screenH;
+            float targetCx = 0.0f;
+            float targetCy = 0.0f;
+            float targetW = kDynamicViewWidth;
+            float targetH = kDynamicViewHeight;
             if (sessionMode == SessionMode::Bot) {
                 const Actor& player = world.actors[0];
                 const sf::Vec2 center = player.active != 0 ? sf::Lerp(player.prevPos, player.pos, alpha) : player.pos;
-                cam.FocusView(center.x, center.y, kDynamicViewWidth, kDynamicViewHeight);
+                targetCx = center.x;
+                targetCy = center.y;
             } else {
                 bool hasPlayer = false;
                 float minX = 0.0f;
@@ -2863,15 +2869,24 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                     minY -= kLanViewMargin;
                     maxX += kLanViewMargin;
                     maxY += kLanViewMargin;
-                    const float viewW = std::max(kDynamicViewWidth, maxX - minX);
-                    const float viewH = std::max(kDynamicViewHeight, maxY - minY);
-                    cam.FocusView((minX + maxX) * 0.5f, (minY + maxY) * 0.5f, viewW, viewH);
+                    targetCx = (minX + maxX) * 0.5f;
+                    targetCy = (minY + maxY) * 0.5f;
+                    targetW = std::max(kDynamicViewWidth, maxX - minX);
+                    targetH = std::max(kDynamicViewHeight, maxY - minY);
                 } else {
-                    cam.FitWorld(
-                        static_cast<float>(std::max(world.map.width, 1) * TILE_SIZE),
-                        static_cast<float>(std::max(world.map.height, 1) * TILE_SIZE), 1.0f);
+                    const float worldW = static_cast<float>(std::max(world.map.width, 1) * TILE_SIZE);
+                    const float worldH = static_cast<float>(std::max(world.map.height, 1) * TILE_SIZE);
+                    targetCx = worldW * 0.5f;
+                    targetCy = worldH * 0.5f;
+                    targetW = worldW;
+                    targetH = worldH;
                 }
             }
+            dynamicView.Update(targetCx, targetCy, targetW, targetH, static_cast<float>(frameDt));
+            Camera cam{};
+            cam.screenW = screenW;
+            cam.screenH = screenH;
+            cam.FocusView(dynamicView.centerX, dynamicView.centerY, dynamicView.viewW, dynamicView.viewH);
 
             WorldRenderStyle style{};
             if (sessionMode == SessionMode::Bot) {
