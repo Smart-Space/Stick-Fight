@@ -20,7 +20,7 @@
 
 #include "sim/types.h"
 
-constexpr uint32_t SF_BOT_API_VERSION = 1u;
+constexpr uint32_t SF_BOT_API_VERSION = 2u;
 
 #ifdef _WIN32
 #define SF_BOT_CALL __cdecl

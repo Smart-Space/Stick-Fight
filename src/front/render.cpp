@@ -319,8 +319,16 @@ void DrawSkillHud(const HudInfo& hud, const Camera& cam, float scale) {
                    scale);
 
     const float pillCenterY = screenH - margin - pillHeight * 0.5f;
-    DrawSkillKeyPill(smallCenterX, pillCenterY, "M", hud.smallSkillReady, scale);
-    DrawSkillKeyPill(ultCenterX, pillCenterY, "Space", hud.ultimateReady, scale);
+    const char* smallLabel =
+        (hud.smallSkillKeyLabel != nullptr && hud.smallSkillKeyLabel[0] != '\0')
+            ? hud.smallSkillKeyLabel
+            : "M";
+    const char* ultLabel =
+        (hud.ultimateKeyLabel != nullptr && hud.ultimateKeyLabel[0] != '\0')
+            ? hud.ultimateKeyLabel
+            : "Space";
+    DrawSkillKeyPill(smallCenterX, pillCenterY, smallLabel, hud.smallSkillReady, scale);
+    DrawSkillKeyPill(ultCenterX, pillCenterY, ultLabel, hud.ultimateReady, scale);
 }
 
 } // namespace

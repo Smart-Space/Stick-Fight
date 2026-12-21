@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -119,7 +120,7 @@ bool ParseIpv4(const char* text, uint32_t& out) {
 }
 
 constexpr uint16_t kMagic = 0x5346; // 'SF' little-endian
-constexpr uint8_t kVersion = 3;
+constexpr uint8_t kVersion = 4;
 constexpr size_t kSnapshotChunkPayload = 1180;
 constexpr int kMaxSnapshotChunks = 80;
 constexpr int kSnapshotHistory = 32;
@@ -209,7 +210,10 @@ struct HeartbeatPacket {
 struct InputPacket {
     PacketHeader h{};
     uint8_t buttons = 0;
-    uint8_t reserved[3] = {};
+    uint8_t aimActive = 0;
+    uint8_t aimIgnoreButtons = 0;
+    uint8_t reserved = 0;
+    float aimAngle = 0.0f;
 };
 
 struct SnapshotPacket {
@@ -421,6 +425,7 @@ struct HostPeer {
     uint8_t slot = 0;
     uint8_t inputButtons = 0;
     uint8_t inputPending = 0;
+    AimInput inputAim{};
     double lastHeard = 0.0;
     bool removePending = false;
     ReliableSender sender;
@@ -1312,6 +1317,9 @@ struct LanNet::Impl {
                 peer->lastHeard = now;
                 peer->inputButtons = static_cast<uint8_t>(in.buttons & 0x3Fu);
                 peer->inputPending = static_cast<uint8_t>(peer->inputPending | peer->inputButtons);
+                peer->inputAim.active = (in.aimActive != 0) ? 1 : 0;
+                peer->inputAim.ignoreButtons = (in.aimIgnoreButtons != 0) ? 1 : 0;
+                peer->inputAim.angle = std::isfinite(in.aimAngle) ? in.aimAngle : 0.0f;
             }
             break;
         }
@@ -1565,10 +1573,20 @@ uint8_t LanNet::HostInput(uint8_t slot) {
     return 0;
 }
 
+AimInput LanNet::HostAim(uint8_t slot) {
+    for (auto& peer : impl_->peers) {
+        if (!peer.removePending && peer.slot == slot) {
+            return peer.inputAim;
+        }
+    }
+    return AimInput{};
+}
+
 void LanNet::HostClearInputs() {
     for (auto& peer : impl_->peers) {
         peer.inputButtons = 0;
         peer.inputPending = 0;
+        peer.inputAim = AimInput{};
     }
 }
 
@@ -1681,6 +1699,10 @@ bool LanNet::StartClient(uint16_t port, const char* hostIpOrEmpty, const Profile
 }
 
 void LanNet::ClientSendInput(uint8_t buttons) {
+    ClientSendInput(buttons, AimInput{});
+}
+
+void LanNet::ClientSendInput(uint8_t buttons, const AimInput& aim) {
     if (impl_->role != Role::Client || !impl_->clientConnected || !impl_->haveHostAddr ||
         impl_->clientEnded || impl_->clientDisconnected) {
         return;
@@ -1690,6 +1712,9 @@ void LanNet::ClientSendInput(uint8_t buttons) {
     pkt.h.version = kVersion;
     pkt.h.type = PKT_INPUT;
     pkt.buttons = buttons;
+    pkt.aimActive = (aim.active != 0) ? 1 : 0;
+    pkt.aimIgnoreButtons = (aim.ignoreButtons != 0) ? 1 : 0;
+    pkt.aimAngle = std::isfinite(aim.angle) ? aim.angle : 0.0f;
     impl_->SendRaw(impl_->hostAddr, &pkt, static_cast<int>(sizeof(pkt)));
 }
 

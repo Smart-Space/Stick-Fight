@@ -26,7 +26,7 @@ constexpr float kHammerThrowAngularInherit = 1.0f;     // 出手角速度继承�
 constexpr float kHammerThrowSpinBias = 6.0f;           // 飞行基础自旋角速度（rad/s，仅视觉）
 constexpr float kHammerThrowAngularDamping = 0.30f;    // 飞行自旋阻尼（1/s）
 constexpr float kHammerThrowAngularSpeedLimit = 22.0f; // 飞行自旋角速度上限（rad/s）
-constexpr int kHammerThrowDamageFallback = 12;         // JSON 未配置时的抛掷伤害
+constexpr int kHammerThrowDamageFallback = 13;         // JSON 未配置时的抛掷伤害
 
 // 锤子小技能 2：闪电（M，50%）——参考激光枪闪电：短距离、无视地形与阻挡、贯穿沿途敌人。
 constexpr float kHammerLightningRange = 340.0f;      // 闪电最大射程（世界单位）

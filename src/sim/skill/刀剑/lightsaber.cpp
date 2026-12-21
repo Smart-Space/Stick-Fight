@@ -11,7 +11,7 @@ namespace {
 
 // 光剑小技能：40% 大光球（M）。
 constexpr float kLightsaberOrbProbabilityFallback = 40.0f; // JSON 未配置概率时的光球概率（%）
-constexpr int kLightsaberOrbDamageFallback = 10;           // JSON 未配置时的光球伤害
+constexpr int kLightsaberOrbDamageFallback = 14;           // JSON 未配置时的光球伤害
 constexpr float kLightsaberOrbSpeed = 430.0f;              // 光球飞行速度（世界单位/秒）
 constexpr float kLightsaberOrbMaxDistance = 240.0f;        // 光球飞行最大距离（世界单位）
 constexpr float kLightsaberOrbRadius = 17.0f;              // 大光球碰撞/渲染半径（世界单位）
@@ -19,7 +19,7 @@ constexpr int kLightsaberOrbMaxLifeTicks = 600;            // 光球安全存活
 constexpr float kLightsaberOrbKnockback = 1000.0f;          // 光球命中击退冲量
 
 // 光剑小技能：60% 掷出光剑并飞回（M）。
-constexpr int kLightsaberThrowDamageFallback = 7;       // JSON 未配置时的飞剑伤害
+constexpr int kLightsaberThrowDamageFallback = 10;      // JSON 未配置时的飞剑伤害
 constexpr float kLightsaberThrowSpeed = 520.0f;         // 掷出初速度（世界单位/秒）
 constexpr float kLightsaberThrowMaxDistance = 340.0f;   // 掷出最大距离（世界单位）
 constexpr float kLightsaberThrowReturnSpeed = 600.0f;   // 飞回速度（世界单位/秒）

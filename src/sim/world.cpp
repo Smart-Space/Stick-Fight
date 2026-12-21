@@ -125,7 +125,16 @@ void WorldInit(World& world, uint32_t seed, const Tuning& tune, const char* mapP
     }
 }
 
-void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
+void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS],
+             const AimInput (&aims)[MAX_ACTORS]) {
+    // 将本 tick 的可选模拟指向写入角色；aims 为全 0 时沿用按钮位八向指向。
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        Actor& a = world.actors[i];
+        a.aimAnalog = (aims[i].active != 0) ? 1 : 0;
+        a.aimIgnoreButtons = (aims[i].ignoreButtons != 0) ? 1 : 0;
+        a.aimAngle = aims[i].angle;
+    }
+
     // D10 地图元素：移动平台先推进并携带站立的角色，再处理角色控制与碰撞。
     StepMapEntities(world);
 
@@ -182,6 +191,11 @@ void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
     StepCombat(world);
     StepMapTriggers(world); // D10 弹簧板/尖刺触发（使用本 tick 更新后的姿态与位置）
     ++world.tick;
+}
+
+void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
+    AimInput noAim[MAX_ACTORS] = {};
+    SimStep(world, cmds, noAim);
 }
 
 } // namespace sf

@@ -117,16 +117,25 @@ void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p) {
     const bool down = Held(actor.prevButtons, BTN_DOWN);
     const int aimX = (right ? 1 : 0) - (left ? 1 : 0);
     const int aimY = (up ? 1 : 0) - (down ? 1 : 0);
-    const bool aiming = (aimX != 0 || aimY != 0);
+    const bool buttonAimAllowed = (actor.aimIgnoreButtons == 0);
+    const bool aiming = buttonAimAllowed && (aimX != 0 || aimY != 0);
+    const bool analogAim = (actor.aimAnalog != 0);
 
-    if (aiming) {
+    if (analogAim) {
+        // 鼠标指向或分离后的键盘指向：直接使用输入层给出的世界绝对角度。
+        p.armAimAngle = WrapAngle(actor.aimAngle);
+        p.armHold = MoveToward(p.armHold, 1.0f, dt / 0.08f); // ~80ms 上升
+    } else if (aiming) {
         p.armAimAngle = std::atan2(static_cast<float>(aimY), static_cast<float>(aimX));
         p.armHold = MoveToward(p.armHold, 1.0f, dt / 0.08f); // ~80ms 上升
     } else {
         p.armHold = MoveToward(p.armHold, 0.0f, dt / 0.20f); // ~200ms 衰减
     }
-    // 非持武器手臂只跟水平方向(A/D)联动，不响应 W/S 的上下指向。
-    if (aimX != 0) {
+    // 非持武器手臂只跟水平指向联动，不响应上下指向。
+    const bool horizontalAim =
+        analogAim ? (std::fabs(std::cos(actor.aimAngle)) > 0.35f)
+                  : (aiming && aimX != 0);
+    if (horizontalAim) {
         p.armOffhandHold = MoveToward(p.armOffhandHold, 1.0f, dt / 0.10f);
     } else {
         p.armOffhandHold = MoveToward(p.armOffhandHold, 0.0f, dt / 0.20f);

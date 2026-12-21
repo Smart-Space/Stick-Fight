@@ -29,5 +29,7 @@ void WorldInit(World& world, uint32_t seed, const Tuning& tune, const char* mapP
 
 // Advance the simulation by exactly one fixed tick.
 void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS]);
+void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS],
+             const AimInput (&aims)[MAX_ACTORS]);
 
 } // namespace sf

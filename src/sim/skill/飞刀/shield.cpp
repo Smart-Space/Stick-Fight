@@ -14,7 +14,7 @@ namespace sf {
 namespace {
 
 // 盾牌小技能 1：投掷盾牌（M，50%）。
-constexpr int kShieldThrowDamageFallback = 12;        // JSON 未配置时的飞盾投掷伤害
+constexpr int kShieldThrowDamageFallback = 13;        // JSON 未配置时的飞盾投掷伤害
 constexpr float kShieldThrowSpeed = 640.0f;           // 飞盾初速度（世界单位/秒）
 constexpr float kShieldThrowGravity = 360.0f;         // 飞盾飞行重力加速度（世界单位/秒²）
 constexpr float kShieldThrowOutboundDistance = 520.0f; // 飞出阶段最大路程（超过后进入返程）
@@ -34,12 +34,12 @@ constexpr float kShieldThrowAngularSpeedLimit = 22.0f; // 飞行自旋角速度�
 constexpr int kShieldThrowTerrainSubSteps = 4;        // 飞盾撞地形检测子步数（防高速穿墙）
 
 // 盾牌小技能 2：慢速新月冲击波（M，50%）。
-constexpr int kShieldWaveDamageFallback = 8;         // JSON 未配置时的慢速新月伤害
+constexpr int kShieldWaveDamageFallback = 9;         // JSON 未配置时的慢速新月伤害
 constexpr float kShieldWaveSpeed = 175.0f;           // 比刀剑大招更慢的新月速度（世界单位/秒）
 constexpr float kShieldWaveRadius = 36.0f;           // 新月碰撞半径（世界单位）
 
 // 盾牌大招：以盾为起点的隔离光圈（Space）。
-constexpr int kShieldRingDamageFallback = 5;         // JSON 未配置 ultimate_dmg 时的固定 5 点伤害
+constexpr int kShieldRingDamageFallback = 7;         // JSON 未配置 ultimate_dmg 时的固定 7 点伤害
 constexpr int kShieldRingLifeTicks = 52;             // 光圈从最小扩张到最大并消散的 tick（约 0.87 秒）
 constexpr float kShieldRingStartRadius = 10.0f;      // 光圈起始半径（世界单位）
 constexpr float kShieldRingMaxRadius = 240.0f;       // 光圈最大半径（世界单位）

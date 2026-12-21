@@ -22,7 +22,7 @@ constexpr int kMagicWandStarFieldLifeTicks = 42;           // 星光场持续 ti
 constexpr float kMagicWandLightningRange = 340.0f;         // 流星闪电最大射程（世界单位）
 constexpr float kMagicWandLightningRadius = 5.0f;          // 流星闪电命中判定半径（世界单位）
 constexpr int kMagicWandLightningLifeTicks = 12;           // 闪电特效存活 tick
-constexpr int kMagicWandLightningDamageFallback = 13;      // JSON 未配置时流星闪电伤害
+constexpr int kMagicWandLightningDamageFallback = 10;      // JSON 未配置时流星闪电伤害
 constexpr float kMagicWandLightningKnockback = 520.0f;     // 流星闪电命中击退冲量
 constexpr float kMagicWandWeaponLengthMin = 4.0f;          // 魔杖长度下限（世界单位）
 

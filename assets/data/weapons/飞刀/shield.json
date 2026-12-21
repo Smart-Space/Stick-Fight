@@ -14,14 +14,14 @@
   "skills": [
     {
       "probability": 50.0,
-      "dmg": 12
+      "dmg": 13
     },
     {
       "probability": 50.0,
-      "dmg": 8
+      "dmg": 9
     }
   ],
-  "ultimate_dmg": 5,
+  "ultimate_dmg": 7,
   "skill_cooldown_sec": 5.0,
   "ultimate_cooldown_sec": 15.0,
   "pendulum": {

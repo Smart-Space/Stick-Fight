@@ -14,11 +14,11 @@
   "skills": [
     {
       "probability": 70.0,
-      "dmg": 15
+      "dmg": 12
     },
     {
       "probability": 30.0,
-      "dmg": 10
+      "dmg": 8
     }
   ],
   "ultimate_dmg": 20,

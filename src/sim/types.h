@@ -112,6 +112,17 @@ struct InputCmd {
 };
 static_assert(sizeof(InputCmd) == 1, "InputCmd must stay a single byte");
 
+// 可选的模拟指向输入（鼠标指向 / 与跳跃键分离的键盘八向指向）。
+// 与 1 字节 InputCmd 分开传递，避免改变 InputCmd 布局；active=0 时模拟沿用
+// 按钮位中的八向指向（Bot / 旧路径）。
+struct AimInput {
+    float angle = 0.0f; // world-space angle, radians, sim Y up
+    uint8_t active = 0;
+    uint8_t ignoreButtons = 0; // active=0 时也忽略按钮位中的八向指向
+    uint8_t reserved[2] = {};
+};
+static_assert(std::is_trivially_copyable_v<AimInput>, "AimInput must stay trivially copyable");
+
 // Tunable movement parameters. Kept in the World so snapshots include them;
 // edited live by the debug ImGui panel.
 struct Tuning {
@@ -329,6 +340,12 @@ struct Actor {
     int8_t facing = 1;
     uint8_t onGround = 0;
     uint8_t prevButtons = 0;
+
+    // 本 tick 的模拟指向（鼠标指向或分离出的键盘指向）；aimAnalog=0 时沿用 prevButtons，
+    // aimIgnoreButtons=1 时忽略按钮位（避免独立跳跃键的 BTN_UP 被当成向上瞄准）。
+    uint8_t aimAnalog = 0;
+    uint8_t aimIgnoreButtons = 0;
+    float aimAngle = 0.0f; // world-space aim angle (radians, sim Y up)
 
     // 武器握持信息（供手臂指向使用）：0 = 单手 / 1 = 双手；weaponHand 0 = 左 / 1 = 右。
     uint8_t weaponGrip = WEAPON_GRIP_ONE_HAND;

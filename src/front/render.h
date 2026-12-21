@@ -20,6 +20,8 @@ struct HudInfo {
     int smallCooldownTotal = 1;      // M 完整冷却 tick（绘制扇形比例）
     int ultimateCooldown = 0;        // Space 剩余冷却 tick
     int ultimateCooldownTotal = 1;   // Space 完整冷却 tick（绘制扇形比例）
+    const char* smallSkillKeyLabel = "M";     // 小技能按键标签（Release 可自定义）
+    const char* ultimateKeyLabel = "Space";   // 大招按键标签（Release 可自定义）
 };
 
 // Optional render-only overrides (never touches simulation state).

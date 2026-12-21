@@ -1081,17 +1081,24 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
         if (trySmallSkill) {
             // 只有冷却归零才允许施放；成功施放后进入完整小技能冷却。
             if (actor.weaponKind == WeaponKind::Katana && actor.skillCooldown == 0) {
-                const bool left = Held(cmds[i].buttons, BTN_LEFT);
-                const bool right = Held(cmds[i].buttons, BTN_RIGHT);
-                const bool up = Held(cmds[i].buttons, BTN_UP);
-                const bool down = Held(cmds[i].buttons, BTN_DOWN);
-                const float aimX = static_cast<float>((right ? 1 : 0) - (left ? 1 : 0));
-                const float aimY = static_cast<float>((up ? 1 : 0) - (down ? 1 : 0));
                 Vec2 aimDir{};
-                if (aimX != 0.0f || aimY != 0.0f) {
-                    aimDir = Normalize(Vec2{aimX, aimY}); // WASD 八向指向方向（含斜向/竖直）
-                } else {
+                if (actor.aimAnalog != 0) {
+                    // 鼠标 / 分离后的指向：直接使用输入层给出的世界绝对角度。
+                    aimDir = {std::cos(actor.aimAngle), std::sin(actor.aimAngle)};
+                } else if (actor.aimIgnoreButtons != 0) {
                     aimDir = {static_cast<float>(actor.facing >= 0 ? 1 : -1), 0.0f};
+                } else {
+                    const bool left = Held(cmds[i].buttons, BTN_LEFT);
+                    const bool right = Held(cmds[i].buttons, BTN_RIGHT);
+                    const bool up = Held(cmds[i].buttons, BTN_UP);
+                    const bool down = Held(cmds[i].buttons, BTN_DOWN);
+                    const float aimX = static_cast<float>((right ? 1 : 0) - (left ? 1 : 0));
+                    const float aimY = static_cast<float>((up ? 1 : 0) - (down ? 1 : 0));
+                    if (aimX != 0.0f || aimY != 0.0f) {
+                        aimDir = Normalize(Vec2{aimX, aimY}); // WASD 八向指向方向（含斜向/竖直）
+                    } else {
+                        aimDir = {static_cast<float>(actor.facing >= 0 ? 1 : -1), 0.0f};
+                    }
                 }
                 if (skill::ActivateKatanaSmall(world, i, skel, aimDir)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 打刀专属小技能冷却

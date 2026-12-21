@@ -64,6 +64,10 @@ struct ReleaseSettings {
     std::string weaponId = "katana";
     bool botWeaponRandom = true;
     std::string botWeaponId = "katana";
+    int jumpBinding = KEY_W;
+    int skillBinding = KEY_M;
+    int ultBinding = KEY_SPACE;
+    bool mouseControl = false;
 };
 
 // Configurable title-screen metadata: config/default/app_info.json.
@@ -136,6 +140,152 @@ std::string LowerAscii(std::string s) {
 std::string NormalizeSlashes(std::string s) {
     std::replace(s.begin(), s.end(), '\\', '/');
     return s;
+}
+
+bool IsValidBinding(int binding) {
+    if (binding < 0) {
+        const int button = MouseButtonFromBinding(binding);
+        return button >= 0 && button <= MOUSE_BUTTON_BACK;
+    }
+    return binding > 0 && binding < 512 && binding != KEY_ESCAPE;
+}
+
+std::string BindingDisplayName(int binding) {
+    if (binding < 0) {
+        switch (MouseButtonFromBinding(binding)) {
+        case MOUSE_BUTTON_LEFT:
+            return "MOUSE LEFT";
+        case MOUSE_BUTTON_RIGHT:
+            return "MOUSE RIGHT";
+        case MOUSE_BUTTON_MIDDLE:
+            return "MOUSE MIDDLE";
+        case MOUSE_BUTTON_SIDE:
+            return "MOUSE SIDE";
+        case MOUSE_BUTTON_EXTRA:
+            return "MOUSE EXTRA";
+        case MOUSE_BUTTON_FORWARD:
+            return "MOUSE FORWARD";
+        case MOUSE_BUTTON_BACK:
+            return "MOUSE BACK";
+        default:
+            return "MOUSE";
+        }
+    }
+    switch (binding) {
+    case KEY_SPACE:
+        return "SPACE";
+    case KEY_ENTER:
+        return "ENTER";
+    case KEY_KP_ENTER:
+        return "KP ENTER";
+    case KEY_TAB:
+        return "TAB";
+    case KEY_BACKSPACE:
+        return "BACKSPACE";
+    case KEY_LEFT_SHIFT:
+        return "LEFT SHIFT";
+    case KEY_RIGHT_SHIFT:
+        return "RIGHT SHIFT";
+    case KEY_LEFT_CONTROL:
+        return "LEFT CTRL";
+    case KEY_RIGHT_CONTROL:
+        return "RIGHT CTRL";
+    case KEY_LEFT_ALT:
+        return "LEFT ALT";
+    case KEY_RIGHT_ALT:
+        return "RIGHT ALT";
+    case KEY_UP:
+        return "UP";
+    case KEY_DOWN:
+        return "DOWN";
+    case KEY_LEFT:
+        return "LEFT";
+    case KEY_RIGHT:
+        return "RIGHT";
+    case KEY_INSERT:
+        return "INSERT";
+    case KEY_DELETE:
+        return "DELETE";
+    case KEY_HOME:
+        return "HOME";
+    case KEY_END:
+        return "END";
+    case KEY_PAGE_UP:
+        return "PAGE UP";
+    case KEY_PAGE_DOWN:
+        return "PAGE DOWN";
+    case KEY_MINUS:
+        return "-";
+    case KEY_EQUAL:
+        return "=";
+    case KEY_LEFT_BRACKET:
+        return "[";
+    case KEY_RIGHT_BRACKET:
+        return "]";
+    case KEY_BACKSLASH:
+        return "\\";
+    case KEY_SEMICOLON:
+        return ";";
+    case KEY_APOSTROPHE:
+        return "'";
+    case KEY_GRAVE:
+        return "`";
+    case KEY_COMMA:
+        return ",";
+    case KEY_PERIOD:
+        return ".";
+    case KEY_SLASH:
+        return "/";
+    default:
+        break;
+    }
+    if (binding >= KEY_A && binding <= KEY_Z) {
+        return std::string(1, static_cast<char>('A' + (binding - KEY_A)));
+    }
+    if (binding >= KEY_ZERO && binding <= KEY_NINE) {
+        return std::string(1, static_cast<char>('0' + (binding - KEY_ZERO)));
+    }
+    if (binding >= KEY_F1 && binding <= KEY_F12) {
+        return "F" + std::to_string(binding - KEY_F1 + 1);
+    }
+    if (binding >= KEY_KP_0 && binding <= KEY_KP_9) {
+        return "KP " + std::to_string(binding - KEY_KP_0);
+    }
+    return "KEY " + std::to_string(binding);
+}
+
+std::string ShortBindingLabel(int binding) {
+    if (binding < 0) {
+        switch (MouseButtonFromBinding(binding)) {
+        case MOUSE_BUTTON_LEFT:
+            return "LMB";
+        case MOUSE_BUTTON_RIGHT:
+            return "RMB";
+        case MOUSE_BUTTON_MIDDLE:
+            return "MMB";
+        default:
+            return "MOUSE";
+        }
+    }
+    return BindingDisplayName(binding);
+}
+
+// 将一个动作绑定到新输入；若与其他动作冲突则交换，保持三个动作互不重复。
+void AssignBinding(ReleaseSettings& settings, int slot, int code) {
+    if (slot < 0 || slot > 2 || !IsValidBinding(code)) {
+        return;
+    }
+    int* slots[3] = {&settings.jumpBinding, &settings.skillBinding, &settings.ultBinding};
+    const int old = *slots[slot];
+    if (old == code) {
+        return;
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (i != slot && *slots[i] == code) {
+            *slots[i] = old;
+        }
+    }
+    *slots[slot] = code;
 }
 
 // 解析 CLI `map <name>`：支持绝对/相对路径、assets/maps 下相对路径、文件名或地图名（忽略大小写）。
@@ -275,6 +425,20 @@ bool LoadReleaseSettings(const std::string& path, ReleaseSettings& out) {
         if (j.contains("botWeaponId") && j["botWeaponId"].is_string()) {
             out.botWeaponId = j["botWeaponId"].get<std::string>();
         }
+        auto readBinding = [&](const char* key, int& target) {
+            if (j.contains(key) && j[key].is_number_integer()) {
+                const int value = j[key].get<int>();
+                if (IsValidBinding(value)) {
+                    target = value;
+                }
+            }
+        };
+        readBinding("jumpBinding", out.jumpBinding);
+        readBinding("skillBinding", out.skillBinding);
+        readBinding("ultBinding", out.ultBinding);
+        if (j.contains("mouseControl") && j["mouseControl"].is_boolean()) {
+            out.mouseControl = j["mouseControl"].get<bool>();
+        }
         return true;
     } catch (...) {
         return false;
@@ -294,6 +458,10 @@ bool SaveReleaseSettings(const std::string& path, const ReleaseSettings& setting
         j["weaponId"] = settings.weaponId;
         j["botWeaponRandom"] = settings.botWeaponRandom;
         j["botWeaponId"] = settings.botWeaponId;
+        j["jumpBinding"] = settings.jumpBinding;
+        j["skillBinding"] = settings.skillBinding;
+        j["ultBinding"] = settings.ultBinding;
+        j["mouseControl"] = settings.mouseControl;
         std::ofstream file(p, std::ios::trunc);
         if (!file) {
             return false;
@@ -684,6 +852,8 @@ struct ReleaseMenuLayout {
     Rectangle botWeaponPopup{};
     Rectangle createLan{};
     Rectangle joinLan{};
+    Rectangle keyBindingsDivider{};
+    Rectangle keyBindingsButton{};
 };
 
 ReleaseMenuLayout ComputeMenuLayout(float lw, float lh, int weaponCount, bool botWeaponRandom) {
@@ -739,6 +909,9 @@ ReleaseMenuLayout ComputeMenuLayout(float lw, float lh, int weaponCount, bool bo
                                 : L.botWeaponButton.y + L.botWeaponButton.height + 14.0f;
     L.createLan = {rightX, lanLabelY + 24.0f, rightW, 46.0f};
     L.joinLan = {rightX, L.createLan.y + 56.0f, rightW, 46.0f};
+    L.keyBindingsDivider = {L.rightCard.x + 14.0f, L.joinLan.y + L.joinLan.height + 18.0f,
+                            sideW - 28.0f, 2.0f};
+    L.keyBindingsButton = {rightX, L.keyBindingsDivider.y + 12.0f, rightW, 44.0f};
     return L;
 }
 
@@ -1068,6 +1241,107 @@ void DrawLanDialog(const LanDialogLayout& D, bool join, const std::string& portT
     DrawButton(D.cancelBtn, "CANCEL", PointInRect(mouse, D.cancelBtn), false, false, s, 17.0f);
 }
 
+struct ControlsDialogLayout {
+    Rectangle card{};
+    float titleY = 0.0f;
+    float subtitleY = 0.0f;
+    float rowLabelY[3]{};
+    Rectangle bindingButtons[3]{};
+    float mouseLabelY = 0.0f;
+    Rectangle mouseToggle{};
+    float statusY = 0.0f;
+    Rectangle resetBtn{};
+    Rectangle doneBtn{};
+};
+
+ControlsDialogLayout ComputeControlsDialogLayout(float lw, float lh) {
+    ControlsDialogLayout L{};
+    constexpr float w = 520.0f;
+    constexpr float h = 448.0f;
+    L.card = {lw * 0.5f - w * 0.5f, lh * 0.5f - h * 0.5f, w, h};
+    L.titleY = L.card.y + 18.0f;
+    L.subtitleY = L.card.y + 54.0f;
+    constexpr float padX = 36.0f;
+    constexpr float btnW = 210.0f;
+    const float btnX = L.card.x + w - padX - btnW;
+    const float rowStart = L.card.y + 86.0f;
+    constexpr float rowStep = 52.0f;
+    for (int i = 0; i < 3; ++i) {
+        const float rowY = rowStart + static_cast<float>(i) * rowStep;
+        L.rowLabelY[i] = rowY + 10.0f;
+        L.bindingButtons[i] = {btnX, rowY, btnW, 38.0f};
+    }
+    const float mouseRowY = rowStart + 3.0f * rowStep + 6.0f;
+    L.mouseLabelY = mouseRowY + 10.0f;
+    L.mouseToggle = {btnX, mouseRowY, btnW, 38.0f};
+    L.statusY = mouseRowY + 64.0f;
+    const float bottomY = L.card.y + h - 62.0f;
+    L.resetBtn = {L.card.x + padX, bottomY, 190.0f, 42.0f};
+    L.doneBtn = {L.card.x + w - padX - 190.0f, bottomY, 190.0f, 42.0f};
+    return L;
+}
+
+void DrawBindingButton(Rectangle logical, const char* label, bool hover, bool active, float s) {
+    const Rectangle r = Px(logical, s);
+    Color fill = kPanelFill;
+    Color border = kPanelBorder;
+    Color text = kUiTextPrimary;
+    if (active) {
+        fill = kAccentBlue;
+        border = Color{44, 102, 198, 255};
+        text = kButtonText;
+    } else if (hover) {
+        fill = Color{224, 238, 255, 248};
+        border = Color{110, 158, 228, 255};
+    }
+    DrawRectangleRounded(r, 0.22f, 12, fill);
+    DrawRectangleRoundedLinesEx(r, 0.22f, 12, std::max(1.0f, 1.5f * s), border);
+    const int fs = std::max(1, static_cast<int>(std::lround(15.0f * s)));
+    const int tw = MeasureText(label, fs);
+    DrawText(label,
+             static_cast<int>(std::lround(r.x + r.width * 0.5f - static_cast<float>(tw) * 0.5f)),
+             static_cast<int>(std::lround(r.y + r.height * 0.5f - static_cast<float>(fs) * 0.52f)),
+             fs, text);
+}
+
+void DrawControlsDialog(const ControlsDialogLayout& D, const ReleaseSettings& settings,
+                        int captureSlot, Vector2 mouse, int screenW, int screenH, float s) {
+    DrawRectangle(0, 0, screenW, screenH, Color{8, 16, 30, 150});
+    DrawGlassPanel(D.card, s, Color{246, 251, 255, 252}, Color{126, 174, 234, 255}, 0.07f, 2.0f);
+    const float cx = D.card.x + D.card.width * 0.5f;
+    DrawTextCentered("KEY BINDINGS", cx, D.titleY, 26.0f, kUiTextPrimary, s);
+    DrawTextCentered("Click a binding, then press a key or mouse button", cx, D.subtitleY, 12.0f,
+                     kUiTextSecondary, s);
+
+    const char* labels[3] = {"CHARGE JUMP", "SMALL SKILL", "ULTIMATE"};
+    const int bindings[3] = {settings.jumpBinding, settings.skillBinding, settings.ultBinding};
+    for (int i = 0; i < 3; ++i) {
+        DrawTextLeft(labels[i], D.card.x + 36.0f, D.rowLabelY[i], 15.0f, kUiTextPrimary, s);
+        const bool capturing = (captureSlot == i);
+        const std::string label =
+            capturing ? std::string("PRESS KEY / MOUSE...") : BindingDisplayName(bindings[i]);
+        DrawBindingButton(D.bindingButtons[i], label.c_str(),
+                          captureSlot < 0 && PointInRect(mouse, D.bindingButtons[i]), capturing,
+                          s);
+    }
+
+    DrawTextLeft("MOUSE CONTROL", D.card.x + 36.0f, D.mouseLabelY, 15.0f, kUiTextPrimary, s);
+    DrawBindingButton(D.mouseToggle, settings.mouseControl ? "ON" : "OFF",
+                      captureSlot < 0 && PointInRect(mouse, D.mouseToggle),
+                      settings.mouseControl, s);
+
+    const char* hint = captureSlot >= 0
+                           ? "Press any key or mouse button... Esc cancels"
+                           : "Changes apply immediately and save automatically";
+    DrawTextCentered(hint, cx, D.statusY, 12.0f,
+                     captureSlot >= 0 ? kAccentBlue : kUiTextSecondary, s);
+
+    DrawButton(D.resetBtn, "RESET DEFAULTS",
+               captureSlot < 0 && PointInRect(mouse, D.resetBtn), false, false, s, 14.0f);
+    DrawButton(D.doneBtn, "DONE", captureSlot < 0 && PointInRect(mouse, D.doneBtn), true, false,
+               s, 16.0f);
+}
+
 struct LanRoomLayout {
     Rectangle card{};
     Rectangle slots[lan::kMaxPlayers]{};
@@ -1299,6 +1573,26 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     LoadReleaseSettings(settingsPath, settings);
     settings.colorIndex = std::clamp(settings.colorIndex, 0, kColorCount - 1);
     settings.name = SanitizeName(settings.name);
+    if (!IsValidBinding(settings.jumpBinding)) {
+        settings.jumpBinding = KEY_W;
+    }
+    if (!IsValidBinding(settings.skillBinding)) {
+        settings.skillBinding = KEY_M;
+    }
+    if (!IsValidBinding(settings.ultBinding)) {
+        settings.ultBinding = KEY_SPACE;
+    }
+    if (settings.skillBinding == settings.jumpBinding) {
+        settings.skillBinding = (settings.jumpBinding == KEY_M) ? KEY_W : KEY_M;
+    }
+    if (settings.ultBinding == settings.jumpBinding ||
+        settings.ultBinding == settings.skillBinding) {
+        settings.ultBinding = KEY_SPACE;
+        if (settings.ultBinding == settings.jumpBinding ||
+            settings.ultBinding == settings.skillBinding) {
+            settings.ultBinding = KEY_K;
+        }
+    }
     ReleaseAppInfo appInfo{};
     LoadReleaseAppInfo(root + "config/default/app_info.json", appInfo);
 
@@ -1388,6 +1682,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         None,
         CreateLan,
         JoinLan,
+        Controls,
     };
 
     World world{};
@@ -1409,11 +1704,14 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     double acc = 0.0;
     double prevTime = GetTime();
     SmoothView dynamicView;
+    Camera lastCam{};
+    int localActorIndex = 0;
 
     bool nameEdit = false;
     release_ui::CustomizeUiState menuCustomize{};
     release_ui::CustomizeUiState botWeaponCustomize{};
     release_ui::CustomizeUiState pauseCustomize{};
+    int bindingCapture = -1; // -1 none, 0 jump, 1 small skill, 2 ultimate
     float toastTimer = 0.0f;
     std::string toastText;
 
@@ -1778,6 +2076,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         pinnedMapPath.clear();
         lanConnecting = false;
         menuModal = MenuModal::None;
+        bindingCapture = -1;
         dialogStatus.clear();
         botHost.DestroyAll();
         paused = false;
@@ -1821,6 +2120,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             lanConnecting = false;
         }
         menuModal = MenuModal::None;
+        bindingCapture = -1;
         dialogStatus.clear();
         dialogFocus = 0;
     };
@@ -1877,7 +2177,9 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
 
     auto StepWorldTick = [&]() {
         InputCmd cmds[MAX_ACTORS] = {};
+        AimInput aims[MAX_ACTORS] = {};
         cmds[0] = ConsumeInput();
+        aims[0] = ConsumeAimInput();
         if (!mapTestMode) {
             const SfBotParams botParams = MakeReleaseBotParams();
             for (int i = 1; i < MAX_ACTORS; ++i) {
@@ -1892,14 +2194,16 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             }
         }
         world.tune = tune;
-        SimStep(world, cmds);
+        SimStep(world, cmds, aims);
     };
 
     auto StepLanHostTick = [&]() {
         InputCmd cmds[MAX_ACTORS] = {};
+        AimInput aims[MAX_ACTORS] = {};
         const int hostActor = HostActorForSlot(0);
         if (hostActor >= 0) {
             cmds[hostActor] = ConsumeInput();
+            aims[hostActor] = ConsumeAimInput();
         }
         for (int slot = 1; slot < lan::kMaxPlayers; ++slot) {
             if (lanRoster.entries[slot].connected == 0) {
@@ -1912,9 +2216,10 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             InputCmd cmd{};
             cmd.buttons = lan.HostInput(static_cast<uint8_t>(slot));
             cmds[actorIndex] = cmd;
+            aims[actorIndex] = lan.HostAim(static_cast<uint8_t>(slot));
         }
         world.tune = tune;
-        SimStep(world, cmds);
+        SimStep(world, cmds, aims);
     };
 
     auto ProcessLanDeaths = [&]() {
@@ -2189,6 +2494,41 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         if (frameDt > 0.25) {
             frameDt = 0.25;
         }
+
+        const int screenW = GetScreenWidth();
+        const int screenH = GetScreenHeight();
+        const float s = std::max(0.1f, std::min(static_cast<float>(screenW) / 1280.0f,
+                                                static_cast<float>(screenH) / 800.0f));
+        const float lw = static_cast<float>(screenW) / s;
+        const float lh = static_cast<float>(screenH) / s;
+        const Vector2 mousePx = GetMousePosition();
+        const Vector2 mouse{mousePx.x / s, mousePx.y / s};
+        const bool leftClick = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+        const bool leftDown = IsMouseButtonDown(MOUSE_BUTTON_LEFT);
+        const float wheelMove = GetMouseWheelMove();
+
+        InputBindings inputBindings{};
+        inputBindings.jump = settings.jumpBinding;
+        inputBindings.skill = settings.skillBinding;
+        inputBindings.ult = settings.ultBinding;
+        inputBindings.mouseAim = settings.mouseControl;
+        SetInputBindings(inputBindings);
+        if (settings.mouseControl) {
+            if (lastCam.zoom > 0.001f) {
+                const int aimIndex = std::clamp(localActorIndex, 0, MAX_ACTORS - 1);
+                const Actor& aimActor = world.actors[aimIndex];
+                const float worldMouseX =
+                    lastCam.centerX + (mousePx.x - static_cast<float>(lastCam.screenW) * 0.5f) /
+                                          lastCam.zoom;
+                const float worldMouseY =
+                    lastCam.centerY - (mousePx.y - static_cast<float>(lastCam.screenH) * 0.5f) /
+                                          lastCam.zoom;
+                SetMouseAimDirection(worldMouseX - aimActor.pos.x,
+                                     worldMouseY - aimActor.pos.y);
+            } else {
+                SetMouseAimDirection(0.0f, 0.0f);
+            }
+        }
         PollInput();
         lan.Poll();
         if (sessionMode == SessionMode::LanHost) {
@@ -2230,18 +2570,6 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         }
         SetImeSuppressed(phase != ReleasePhase::Menu);
 
-        const int screenW = GetScreenWidth();
-        const int screenH = GetScreenHeight();
-        const float s = std::max(0.1f, std::min(static_cast<float>(screenW) / 1280.0f,
-                                                static_cast<float>(screenH) / 800.0f));
-        const float lw = static_cast<float>(screenW) / s;
-        const float lh = static_cast<float>(screenH) / s;
-        const Vector2 mousePx = GetMousePosition();
-        const Vector2 mouse{mousePx.x / s, mousePx.y / s};
-        const bool leftClick = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
-        const bool leftDown = IsMouseButtonDown(MOUSE_BUTTON_LEFT);
-        const float wheelMove = GetMouseWheelMove();
-
         if (toastTimer > 0.0f) {
             toastTimer = std::max(0.0f, toastTimer - static_cast<float>(frameDt));
         }
@@ -2256,7 +2584,74 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             const bool dialogOpen = menuModal != MenuModal::None;
             repoHovered = !dialogOpen && titleLayout.repoClickable &&
                           PointInRect(mouse, titleLayout.repoHit);
-            if (dialogOpen) {
+            if (menuModal == MenuModal::Controls) {
+                const ControlsDialogLayout D = ComputeControlsDialogLayout(lw, lh);
+                if (bindingCapture >= 0) {
+                    if (IsKeyPressed(KEY_ESCAPE)) {
+                        bindingCapture = -1;
+                        while (GetKeyPressed() != 0) {
+                        }
+                    } else {
+                        int code = 0;
+                        for (int b = 0; b <= MOUSE_BUTTON_BACK; ++b) {
+                            if (IsMouseButtonPressed(b)) {
+                                code = MakeMouseBinding(b);
+                                break;
+                            }
+                        }
+                        if (code == 0) {
+                            int key = GetKeyPressed();
+                            while (key != 0) {
+                                if (IsValidBinding(key)) {
+                                    code = key;
+                                    break;
+                                }
+                                key = GetKeyPressed();
+                            }
+                        }
+                        if (code != 0) {
+                            AssignBinding(settings, bindingCapture, code);
+                            bindingCapture = -1;
+                            SaveSettings();
+                        }
+                    }
+                } else if (IsKeyPressed(KEY_ESCAPE)) {
+                    CloseMenuModal();
+                    ResetInputState();
+                } else if (leftClick) {
+                    bool handled = false;
+                    for (int i = 0; i < 3; ++i) {
+                        if (PointInRect(mouse, D.bindingButtons[i])) {
+                            bindingCapture = i;
+                            while (GetKeyPressed() != 0) {
+                            }
+                            handled = true;
+                            break;
+                        }
+                    }
+                    if (!handled && PointInRect(mouse, D.mouseToggle)) {
+                        settings.mouseControl = !settings.mouseControl;
+                        if (settings.mouseControl) {
+                            AssignBinding(settings, 0, MakeMouseBinding(MOUSE_BUTTON_LEFT));
+                        } else if (settings.jumpBinding == MakeMouseBinding(MOUSE_BUTTON_LEFT)) {
+                            AssignBinding(settings, 0, KEY_W);
+                        }
+                        SaveSettings();
+                        handled = true;
+                    }
+                    if (!handled && PointInRect(mouse, D.resetBtn)) {
+                        settings.jumpBinding = KEY_W;
+                        settings.skillBinding = KEY_M;
+                        settings.ultBinding = KEY_SPACE;
+                        settings.mouseControl = false;
+                        SaveSettings();
+                        handled = true;
+                    }
+                    if (!handled && PointInRect(mouse, D.doneBtn)) {
+                        CloseMenuModal();
+                    }
+                }
+            } else if (dialogOpen) {
                 if (IsKeyPressed(KEY_ESCAPE)) {
                     CloseMenuModal();
                     ResetInputState();
@@ -2416,6 +2811,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                             dialogHost.clear();
                             dialogFocus = 0;
                             dialogStatus.clear();
+                            bindingCapture = -1;
                             menuModal = MenuModal::CreateLan;
                             CloseMenuWeaponPopups();
                             handled = true;
@@ -2425,7 +2821,16 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                             dialogHost.clear();
                             dialogFocus = 0;
                             dialogStatus.clear();
+                            bindingCapture = -1;
                             menuModal = MenuModal::JoinLan;
+                            CloseMenuWeaponPopups();
+                            handled = true;
+                        }
+                        if (!handled && PointInRect(mouse, menuLayout.keyBindingsButton)) {
+                            bindingCapture = -1;
+                            while (GetKeyPressed() != 0) {
+                            }
+                            menuModal = MenuModal::Controls;
                             CloseMenuWeaponPopups();
                             handled = true;
                         }
@@ -2535,9 +2940,13 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 acc -= kTickDt;
                 ++steps;
                 const InputCmd cmd = ConsumeInput();
+                const AimInput aim = ConsumeAimInput();
                 const bool panel = PanelVisible();
-                lan.ClientSendInput((panel || lanHostPaused) ? static_cast<uint8_t>(0)
-                                                             : cmd.buttons);
+                if (panel || lanHostPaused) {
+                    lan.ClientSendInput(0, AimInput{});
+                } else {
+                    lan.ClientSendInput(cmd.buttons, aim);
+                }
             }
             if (acc < 0.0) {
                 acc = 0.0;
@@ -2865,6 +3274,9 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                        PointInRect(mouse, menuLayout.createLan), true, false, s, 16.0f);
             DrawButton(menuLayout.joinLan, "JOIN LAN", PointInRect(mouse, menuLayout.joinLan),
                        false, false, s, 16.0f);
+            DrawRectangleRec(Px(menuLayout.keyBindingsDivider, s), Color{122, 164, 220, 235});
+            DrawButton(menuLayout.keyBindingsButton, "KEY BINDINGS",
+                       PointInRect(mouse, menuLayout.keyBindingsButton), false, false, s, 16.0f);
 
             if (menuCustomize.weaponPopupOpen && weaponCount > 0 && !dialogOpen) {
                 release_ui::DrawWeaponPopup(menuCustomize, menuLayout.weaponPopup, weapons,
@@ -2886,11 +3298,16 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             }
 
             if (dialogOpen) {
-                const bool join = menuModal == MenuModal::JoinLan;
-                const LanDialogLayout D = ComputeLanDialogLayout(join, lw, lh);
-                DrawLanDialog(D, join, dialogPort, dialogHost, dialogFocus,
-                              lanConnecting ? std::string() : dialogStatus, lanConnecting, mouse,
-                              s);
+                if (menuModal == MenuModal::Controls) {
+                    DrawControlsDialog(ComputeControlsDialogLayout(lw, lh), settings,
+                                       bindingCapture, mouse, screenW, screenH, s);
+                } else {
+                    const bool join = menuModal == MenuModal::JoinLan;
+                    const LanDialogLayout D = ComputeLanDialogLayout(join, lw, lh);
+                    DrawLanDialog(D, join, dialogPort, dialogHost, dialogFocus,
+                                  lanConnecting ? std::string() : dialogStatus, lanConnecting,
+                                  mouse, s);
+                }
             }
         } else if (phase == ReleasePhase::LanRoom) {
             DrawBlurredBackground(bgTexture, screenW, screenH);
@@ -2979,18 +3396,24 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             cam.screenW = screenW;
             cam.screenH = screenH;
             cam.FocusView(dynamicView.centerX, dynamicView.centerY, dynamicView.viewW, dynamicView.viewH);
+            lastCam = cam;
 
-            int localActorIndex = 0;
             if (sessionMode == SessionMode::LanHost) {
                 const int actor = lanRoster.entries[0].actorIndex;
                 if (actor >= 0 && actor < MAX_ACTORS) {
                     localActorIndex = actor;
+                } else {
+                    localActorIndex = 0;
                 }
             } else if (sessionMode == SessionMode::LanClient && clientHasSnapshot) {
                 const int actor = clientMeta.actorIndex[localLobbySlot];
                 if (actor >= 0 && actor < MAX_ACTORS) {
                     localActorIndex = actor;
+                } else {
+                    localActorIndex = 0;
                 }
+            } else {
+                localActorIndex = 0;
             }
 
             WorldRenderStyle style{};
@@ -3054,6 +3477,10 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 hud.ultimateCooldown = std::max(0, player.ultimateCooldown);
                 hud.ultimateCooldownTotal = std::max(1, player.weaponSkills.ultimateCooldownTicks);
             }
+            const std::string smallKeyLabel = ShortBindingLabel(settings.skillBinding);
+            const std::string ultimateKeyLabel = ShortBindingLabel(settings.ultBinding);
+            hud.smallSkillKeyLabel = smallKeyLabel.c_str();
+            hud.ultimateKeyLabel = ultimateKeyLabel.c_str();
             DrawHud(hud, cam, s);
             if (sessionMode == SessionMode::Bot) {
                 DrawMatchStats(stats, settings, lw, lh, s);
@@ -3063,8 +3490,19 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 DrawLanStats(lanRoster, clientMeta.kills, clientMeta.wins, localLobbySlot, lh, s);
             }
 
-            DrawTextLeft("A/D move  W charge jump  S drop  M skill  Space ult  Esc pause",
-                         22.0f, 18.0f, 14.0f, Color{54, 78, 112, 235}, s);
+            std::string controlHint;
+            if (settings.mouseControl) {
+                controlHint = "Mouse aim/move  ";
+            } else {
+                controlHint = "A/D move  ";
+            }
+            controlHint += ShortBindingLabel(settings.jumpBinding) + " charge jump  ";
+            if (!settings.mouseControl) {
+                controlHint += "S drop  ";
+            }
+            controlHint += ShortBindingLabel(settings.skillBinding) + " skill  " +
+                           ShortBindingLabel(settings.ultBinding) + " ult  Esc pause";
+            DrawTextLeft(controlHint.c_str(), 22.0f, 18.0f, 14.0f, Color{54, 78, 112, 235}, s);
             DrawTextRight(currentMapLabel.c_str(), lw - 22.0f, 18.0f, 14.0f,
                           Color{54, 78, 112, 235}, s);
 

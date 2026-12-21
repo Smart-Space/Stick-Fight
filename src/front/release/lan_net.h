@@ -127,6 +127,7 @@ public:
     void HostReject(const NetAddr& addr, uint8_t reason);
     bool NextHostEvent(HostEvent& out);
     uint8_t HostInput(uint8_t slot);
+    AimInput HostAim(uint8_t slot);
     void HostClearInputs();
     void HostSendRoster(const Roster& roster);
     void HostSendPause(bool paused);
@@ -139,6 +140,7 @@ public:
     // --- Client ---
     bool StartClient(uint16_t port, const char* hostIpOrEmpty, const Profile& profile);
     void ClientSendInput(uint8_t buttons);
+    void ClientSendInput(uint8_t buttons, const AimInput& aim);
     void ClientSendProfile(const Profile& profile);
     void ClientLeave();
     bool NextClientEvent(ClientEvent& out);

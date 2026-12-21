@@ -2,7 +2,7 @@
   "id": "lightsaber",
   "name": "Lightsaber",
   "class": "swing",
-  "dmg": 5,
+  "dmg": 6,
   "range": 58,
   "arc": 1.6,
   "windup": 5,
@@ -14,11 +14,11 @@
   "skills": [
     {
       "probability": 40.0,
-      "dmg": 10
+      "dmg": 14
     },
     {
       "probability": 60.0,
-      "dmg": 7
+      "dmg": 10
     }
   ],
   "ultimate_dmg": 20,
