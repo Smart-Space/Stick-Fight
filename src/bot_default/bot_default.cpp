@@ -94,6 +94,8 @@ float PreferredRange(const sf::Actor& actor) {
         return 62.0f;
     case sf::WeaponKind::MagicWand:
         return 52.0f;
+    case sf::WeaponKind::IceCone:
+        return 46.0f;
     case sf::WeaponKind::Shield:
         return 42.0f;
     case sf::WeaponKind::Hammer:

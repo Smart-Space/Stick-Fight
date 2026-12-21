@@ -32,6 +32,7 @@ enum class WeaponKind : uint8_t {
     Hammer,
     MeteorHammer,
     PoisonJar,
+    IceCone,
 };
 
 WeaponKind WeaponKindFromId(std::string_view id);

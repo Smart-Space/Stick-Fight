@@ -1,0 +1,39 @@
+{
+  "id": "ice_cone",
+  "name": "冰锥",
+  "class": "swing",
+  "dmg": 5,
+  "range": 56,
+  "arc": 1.6,
+  "windup": 5,
+  "active": 4,
+  "recovery": 9,
+  "knock": 420,
+  "weight": 1.05,
+  "moveMul": 0.98,
+  "skills": [
+    {
+      "probability": 60.0,
+      "dmg": 8
+    },
+    {
+      "probability": 40.0,
+      "dmg": 14
+    }
+  ],
+  "ultimate_dmg": 20,
+  "skill_cooldown_sec": 4.0,
+  "ultimate_cooldown_sec": 14.0,
+  "pendulum": {
+    "length": 46.0,
+    "weight": 1.05,
+    "force": 1.05,
+    "followStiffness": 85000.0,
+    "followDamping": 2700.0,
+    "aimFollowMul": 4.0,
+    "gravityScale": 1.0,
+    "accelCoupling": 1.0,
+    "collisionRadius": 3.4,
+    "restitution": 0.35
+  }
+}

@@ -58,6 +58,9 @@ void SpawnHitEffect(const HitEvent& event) {
     case WeaponKind::MagicWand:
         hit_effect::SpawnMagicWand(event); // 魔法棒银白色星点特效（普通攻击与小技能共用）
         break;
+    case WeaponKind::IceCone:
+        hit_effect::SpawnIceCone(event); // 冰锥复用打刀红色血丝特效
+        break;
     case WeaponKind::ThrowingKnife:
         hit_effect::SpawnThrowingKnife(event);
         break;

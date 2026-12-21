@@ -1115,6 +1115,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 if (skill::ActivateMagicWandSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 魔法棒专属小技能冷却（3 秒）
                 }
+            } else if (actor.weaponKind == WeaponKind::IceCone && actor.skillCooldown == 0) {
+                if (skill::ActivateIceConeSmall(world, i, skel)) {
+                    actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 冰锥专属小技能冷却（4 秒）
+                }
             } else if (actor.weaponKind == WeaponKind::Pistol && actor.skillCooldown == 0) {
                 if (skill::ActivatePistolSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 手枪专属小技能冷却
@@ -1173,6 +1177,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 } else if (actor.weaponKind == WeaponKind::MagicWand) {
                     if (skill::ActivateMagicWandUltimate(world, i, skel)) {
                         actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 魔法棒专属大招冷却（13 秒）
+                    }
+                } else if (actor.weaponKind == WeaponKind::IceCone) {
+                    if (skill::ActivateIceConeUltimate(world, i, skel)) {
+                        actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 冰锥专属大招冷却（14 秒）
                     }
                 } else if (actor.weaponKind == WeaponKind::Pistol) {
                     if (skill::ActivatePistolUltimate(world, i, skel)) {
@@ -1299,6 +1307,13 @@ void StepSkillEntities(World& world) {
         // 魔法棒小技能：星光场（一定范围内的星光点点，同一连续接触每目标只结算一次伤害）。
         if (entity.kind == SKILL_ENTITY_MAGIC_WAND_STARS) {
             skill::UpdateMagicWandSkillEntity(world, ei);
+            continue;
+        }
+
+        // 冰锥小技能：细小冰刺带 / 可与其他技能实体物理碰撞的大冰锥。
+        if (entity.kind == SKILL_ENTITY_ICE_CONE_SHARD ||
+            entity.kind == SKILL_ENTITY_ICE_CONE_BIG) {
+            skill::UpdateIceConeSkillEntity(world, ei);
             continue;
         }
 

@@ -41,6 +41,8 @@ enum SkillEntityKind : uint8_t {
     SKILL_ENTITY_POISON_JAR = 26,            // 毒药罐大招：抛物线毒气罐（有限射程/撞障碍爆炸）
     SKILL_ENTITY_POISON_CLOUD = 27,          // 毒药罐大招后续：持续 4 秒的毒物气团
     SKILL_ENTITY_MAGIC_WAND_STARS = 28,      // 魔法棒小技能：一定范围内的星光点点（同一连续接触每目标一次碰撞伤害）
+    SKILL_ENTITY_ICE_CONE_SHARD = 29,        // 冰锥小技能 1：细小冰刺带（无视地形、无限射程、直线穿透）
+    SKILL_ENTITY_ICE_CONE_BIG = 30,          // 冰锥小技能 2：大冰锥（无视地形、有限射程、可与其他技能物理碰撞）
 };
 
 // 激光枪专属技能实体：闪电 / 持续反射细小激光 / 三箭头预警后发射的粗激光。

@@ -47,6 +47,7 @@ WeaponStrikeProfile BoomerangStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile ShieldStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile HammerStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile MeteorHammerStrike(const WeaponTuning& tuning);
+WeaponStrikeProfile IceConeStrike(const WeaponTuning& tuning);
 
 } // namespace weapon_combat
 

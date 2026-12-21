@@ -50,6 +50,8 @@ WeaponPhysicsProfile ResolveWeaponPhysics(WeaponKind kind, const WeaponTuning& t
         return weapon_physics::MeteorHammerPhysics(tuning);
     case WeaponKind::PoisonJar:
         return weapon_physics::PoisonJarPhysics(tuning);
+    case WeaponKind::IceCone:
+        return weapon_physics::IceConePhysics(tuning);
     case WeaponKind::Generic:
     default:
         return GenericPhysics(tuning);

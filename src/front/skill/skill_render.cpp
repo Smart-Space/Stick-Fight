@@ -1037,6 +1037,203 @@ void DrawMagicWandStars(const World& world, const SkillEntity& entity, Vec2 pos,
     }
 }
 
+// 冰锥技能统一配色：淡蓝冰体 + 白色高光；需要时混入持有者颜色形成碎冰。
+Color IceConeWithAlpha(Color color, unsigned char alpha) {
+    color.a = alpha;
+    return color;
+}
+
+Vec2 IceConeRenderDir(const SkillEntity& entity) {
+    if (LengthSq(entity.vel) > 1e-6f) {
+        return Normalize(entity.vel);
+    }
+    if (LengthSq(entity.dir) > 1e-6f) {
+        return Normalize(entity.dir);
+    }
+    return {1.0f, 0.0f};
+}
+
+// 冰锥小技能 1：细小冰刺带。沿指向拉长的冰刺带，带后掠冰刺与拖尾；
+// phase!=0 的冰刺带整体带有持有者颜色，其余为淡蓝色。
+void DrawIceConeShard(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam,
+                      const WorldRenderStyle* style) {
+    const Color holder = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
+    const bool holderTint = entity.phase != 0;
+    const Vec2 dir = IceConeRenderDir(entity);
+    const Vec2 side{-dir.y, dir.x};
+    const float zoom = cam.zoom;
+    constexpr Color kIceBlue{150, 214, 246, 255};  // 淡蓝冰体外层
+    constexpr Color kIceLight{224, 245, 255, 255}; // 冰体亮面/白芯
+    constexpr Color kIceDeep{88, 168, 222, 255};   // 冰体背光面
+    const Color main = holderTint ? LerpColor(holder, kIceLight, 0.22f) : kIceBlue;
+    const Color light = holderTint ? LerpColor(holder, Color{255, 255, 255, 255}, 0.58f)
+                                   : kIceLight;
+    const Color deep = holderTint ? LerpColor(holder, kIceDeep, 0.30f) : kIceDeep;
+
+    // 后方速度拖尾：半透明宽拖尾 + 内侧细亮线。
+    DrawLineEx(cam.ToScreen(pos - dir * 34.0f), cam.ToScreen(pos - dir * 2.0f),
+               std::max(2.2f, 7.0f * zoom), IceConeWithAlpha(main, 46));
+    DrawLineEx(cam.ToScreen(pos - dir * 30.0f), cam.ToScreen(pos - dir * 6.0f),
+               std::max(1.2f, 2.6f * zoom), IceConeWithAlpha(light, 105));
+
+    // 尾刺：向后收尖的细长尾迹。
+    const Vec2 tail[] = {
+        pos - dir * 8.0f + side * 2.8f,
+        pos - dir * 30.0f,
+        pos - dir * 8.0f - side * 2.8f,
+    };
+    weapon::DrawPolygon(cam, tail, 3, IceConeWithAlpha(deep, 195));
+
+    // 冰刺带主体：前方尖端 + 中段肩部构成的细长五边形。
+    const Vec2 body[] = {
+        pos + dir * 18.0f,
+        pos + dir * 6.0f + side * 3.4f,
+        pos - dir * 9.0f + side * 2.8f,
+        pos - dir * 9.0f - side * 2.8f,
+        pos + dir * 6.0f - side * 3.4f,
+    };
+    weapon::DrawPolygon(cam, body, 5, IceConeWithAlpha(main, 232));
+
+    // 内部亮面：从尖端向尾部收窄的浅色冰芯。
+    const Vec2 inner[] = {
+        pos + dir * 15.5f,
+        pos + dir * 4.0f + side * 0.95f,
+        pos - dir * 6.5f - side * 0.85f,
+    };
+    weapon::DrawPolygon(cam, inner, 3, IceConeWithAlpha(light, 190));
+
+    // 两侧后掠的小冰刺，强调“细碎冰刺带”。
+    const Vec2 barbUpper[] = {
+        pos + dir * 2.5f + side * 3.0f,
+        pos - dir * 2.0f + side * 3.0f,
+        pos - dir * 6.5f + side * 5.4f,
+    };
+    weapon::DrawPolygon(cam, barbUpper, 3, IceConeWithAlpha(main, 225));
+    const Vec2 barbLower[] = {
+        pos + dir * 4.5f - side * 2.8f,
+        pos + dir * 0.5f - side * 3.0f,
+        pos - dir * 4.0f - side * 5.1f,
+    };
+    weapon::DrawPolygon(cam, barbLower, 3, IceConeWithAlpha(deep, 215));
+
+    // 中心白色反光线与尾随碎冰点。
+    DrawLineEx(cam.ToScreen(pos + dir * 16.0f), cam.ToScreen(pos - dir * 8.0f),
+               std::max(1.0f, 1.35f * zoom), Color{246, 253, 255, 210});
+    const Vec2 chip[] = {
+        pos - dir * 20.0f + side * 2.4f,
+        pos - dir * 17.0f + side * 4.1f,
+        pos - dir * 14.0f + side * 2.4f,
+        pos - dir * 17.0f + side * 0.7f,
+    };
+    weapon::DrawPolygon(cam, chip, 4, IceConeWithAlpha(light, 170));
+}
+
+// 冰锥小技能 2：大冰锥。厚实的大号淡蓝三角冰锥，带亮暗棱面、
+// 白色冰芯与持有者颜色大块碎冰；随飞行方向旋转，碰到其他技能实体时由 sim 物理碰撞改变朝向。
+void DrawIceConeBig(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam,
+                    const WorldRenderStyle* style) {
+    const Color holder = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
+    const Vec2 dir = IceConeRenderDir(entity);
+    const Vec2 side{-dir.y, dir.x};
+    const float zoom = cam.zoom;
+    const float pulse =
+        0.98f + 0.02f * std::sin(static_cast<float>(entity.ageTicks) * 0.32f +
+                                static_cast<float>(entity.spawnTick) * 1.7f);
+    constexpr Color kIceBlue{150, 214, 246, 255};  // 淡蓝冰体外层
+    constexpr Color kIceLight{224, 245, 255, 255}; // 冰体亮面/白芯
+    constexpr Color kIceDeep{88, 168, 222, 255};   // 冰体背光面
+    const Color main = kIceBlue;
+    const Color deep = kIceDeep;
+    const Color shard = holder;
+    const Color shardLight = LerpColor(holder, Color{255, 255, 255, 255}, 0.30f);
+
+    // 1) 外层冰晕：比主体略大的半透明三角。
+    {
+        const Vec2 glow[] = {
+            pos + dir * (37.0f * pulse),
+            pos - dir * (27.0f * pulse) + side * (18.5f * pulse),
+            pos - dir * (27.0f * pulse) - side * (18.5f * pulse),
+        };
+        weapon::DrawPolygon(cam, glow, 3, IceConeWithAlpha(main, 42));
+    }
+
+    // 2) 后方寒气拖尾与零散碎冰拖尾。
+    for (int i = 0; i < 3; ++i) {
+        const float offset = (static_cast<float>(i) - 1.0f) * 6.5f;
+        const float length = 30.0f - static_cast<float>(i % 2) * 6.0f;
+        DrawLineEx(cam.ToScreen(pos - dir * 22.0f + side * offset),
+                   cam.ToScreen(pos - dir * (22.0f + length) + side * (offset * 1.25f)),
+                   std::max(1.8f, (5.5f - static_cast<float>(i)) * zoom),
+                   IceConeWithAlpha(i == 1 ? shardLight : main, static_cast<unsigned char>(72 - i * 14)));
+    }
+    const Vec2 chipLow[] = {
+        pos - dir * 36.0f - side * 10.0f,
+        pos - dir * 31.0f - side * 7.0f,
+        pos - dir * 27.0f - side * 10.0f,
+        pos - dir * 31.0f - side * 14.0f,
+    };
+    weapon::DrawPolygon(cam, chipLow, 4, IceConeWithAlpha(shard, 185));
+
+    // 3) 大冰锥主体：从后方宽基座向前收尖的大三角形。
+    const Vec2 body[] = {
+        pos + dir * (32.0f * pulse),
+        pos - dir * (22.0f * pulse) + side * (14.0f * pulse),
+        pos - dir * (22.0f * pulse) - side * (14.0f * pulse),
+    };
+    weapon::DrawPolygon(cam, body, 3, IceConeWithAlpha(main, 236));
+
+    // 4) 上下棱面：上侧浅白亮面、下侧较深蓝背光面。
+    const Vec2 upperFacet[] = {
+        pos + dir * (28.0f * pulse),
+        pos - dir * (20.0f * pulse) + side * (12.0f * pulse),
+        pos - dir * (20.0f * pulse) + side * (0.5f * pulse),
+    };
+    weapon::DrawPolygon(cam, upperFacet, 3, IceConeWithAlpha(kIceLight, 190));
+    const Vec2 lowerFacet[] = {
+        pos + dir * (26.0f * pulse),
+        pos - dir * (20.0f * pulse) - side * (12.5f * pulse),
+        pos - dir * (20.0f * pulse) - side * (0.5f * pulse),
+    };
+    weapon::DrawPolygon(cam, lowerFacet, 3, IceConeWithAlpha(deep, 165));
+
+    // 5) 持有者颜色大块碎冰：附着在锥体两侧与后部，部分提亮。
+    const Vec2 upperRear[] = {
+        pos - dir * 8.0f + side * 5.5f,
+        pos - dir * 20.0f + side * 8.0f,
+        pos - dir * 25.0f + side * 18.0f,
+    };
+    weapon::DrawPolygon(cam, upperRear, 3, shard);
+    const Vec2 lowerRear[] = {
+        pos - dir * 11.0f - side * 6.0f,
+        pos - dir * 20.0f - side * 9.0f,
+        pos - dir * 28.0f - side * 18.0f,
+    };
+    weapon::DrawPolygon(cam, lowerRear, 3, shardLight);
+    const Vec2 upperMid[] = {
+        pos - dir * 1.0f + side * 3.2f,
+        pos - dir * 7.0f + side * 5.4f,
+        pos - dir * 11.0f + side * 10.8f,
+    };
+    weapon::DrawPolygon(cam, upperMid, 3, shardLight);
+    const Vec2 lowerMid[] = {
+        pos + dir * 3.0f - side * 2.8f,
+        pos - dir * 3.0f - side * 4.5f,
+        pos - dir * 7.0f - side * 9.8f,
+    };
+    weapon::DrawPolygon(cam, lowerMid, 3, shard);
+
+    // 6) 冷蓝轮廓与白色冰芯反光线。
+    const Vec2 outline[] = {
+        pos - dir * (22.0f * pulse) - side * (14.0f * pulse),
+        pos + dir * (32.0f * pulse),
+        pos - dir * (22.0f * pulse) + side * (14.0f * pulse),
+    };
+    weapon::DrawPolyline(cam, outline, 3, std::max(1.0f, 0.6f * zoom),
+                         IceConeWithAlpha(deep, 225));
+    DrawLineEx(cam.ToScreen(pos + dir * 29.0f), cam.ToScreen(pos - dir * 18.0f),
+               std::max(1.2f, 1.7f * zoom), Color{246, 253, 255, 205});
+}
+
 } // namespace
 
 void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
@@ -1123,6 +1320,12 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
             break;
         case SKILL_ENTITY_MAGIC_WAND_STARS:
             DrawMagicWandStars(world, entity, pos, cam, style);
+            break;
+        case SKILL_ENTITY_ICE_CONE_SHARD:
+            DrawIceConeShard(world, entity, pos, cam, style);
+            break;
+        case SKILL_ENTITY_ICE_CONE_BIG:
+            DrawIceConeBig(world, entity, pos, cam, style);
             break;
         case SKILL_ENTITY_NONE:
         default:

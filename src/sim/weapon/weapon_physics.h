@@ -38,6 +38,7 @@ WeaponPhysicsProfile LaserPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile HammerPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile MeteorHammerPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile PoisonJarPhysics(const WeaponTuning& tuning);
+WeaponPhysicsProfile IceConePhysics(const WeaponTuning& tuning);
 
 } // namespace weapon_physics
 

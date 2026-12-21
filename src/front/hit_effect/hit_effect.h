@@ -67,6 +67,7 @@ void SpawnKatana(const HitEvent& event);
 void SpawnLightsaber(const HitEvent& event);
 void SpawnRuyiStaff(const HitEvent& event);
 void SpawnMagicWand(const HitEvent& event);
+void SpawnIceCone(const HitEvent& event);
 void SpawnPistol(const HitEvent& event);
 void SpawnLaser(const HitEvent& event);
 void SpawnPoisonJar(const HitEvent& event);
