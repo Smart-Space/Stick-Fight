@@ -31,6 +31,91 @@ void DrawTriangleVisible(Vector2 v1, Vector2 v2, Vector2 v3, Color color) {
     DrawTriangle(v1, v2, v3, color);
 }
 
+Color WithAlpha(Color color, float strength) {
+    const float a = sf::Clamp(strength, 0.0f, 1.0f) * static_cast<float>(color.a);
+    return {color.r, color.g, color.b, static_cast<unsigned char>(a)};
+}
+
+// 联机开局本地玩家高亮：角色身后的光晕与脚下光环。
+void DrawHighlightAura(const World& world, const Actor& actor, float alpha, const Camera& cam,
+                       Color color, float strength) {
+    StickSkeleton skel{};
+    SolveInterpolatedStickSkeleton(world, actor, alpha, skel);
+    const float pulse = 0.5f + 0.5f * static_cast<float>(std::sin(GetTime() * 6.0));
+    const float zoom = cam.zoom;
+    const Color glow = WithAlpha(color, strength * (0.35f + 0.15f * pulse));
+    const float bodyW = std::max(7.0f, 8.8f * zoom);
+    const float armW = std::max(6.0f, 7.6f * zoom);
+    auto Bone = [&](sf::Vec2 p0, sf::Vec2 p1, float width) {
+        const Vector2 s0 = cam.ToScreen(p0);
+        const Vector2 s1 = cam.ToScreen(p1);
+        DrawLineEx(s0, s1, width, glow);
+        DrawFilledCircle(s0, width * 0.5f, glow);
+        DrawFilledCircle(s1, width * 0.5f, glow);
+    };
+    Bone(skel.hip, skel.kneeL, bodyW);
+    Bone(skel.kneeL, skel.footL, bodyW);
+    Bone(skel.hip, skel.kneeR, bodyW);
+    Bone(skel.kneeR, skel.footR, bodyW);
+    Bone(skel.hip, skel.neck, bodyW);
+    Bone(skel.shoulderL, skel.elbowL, armW);
+    Bone(skel.elbowL, skel.handL, armW);
+    Bone(skel.shoulderR, skel.elbowR, armW);
+    Bone(skel.elbowR, skel.handR, armW);
+    const float headR = std::max(4.0f, (world.tune.headRadius + 3.5f) * zoom);
+    DrawFilledCircle(cam.ToScreen(skel.head), headR, glow);
+
+    const sf::Vec2 feet{(skel.footL.x + skel.footR.x) * 0.5f, std::min(skel.footL.y, skel.footR.y) - 1.0f};
+    const Vector2 fs = cam.ToScreen(feet);
+    const float rx = std::max(8.0f, (30.0f + 3.0f * pulse) * zoom);
+    const float ry = std::max(2.5f, 9.0f * zoom);
+    DrawEllipseLines(static_cast<int>(std::lround(fs.x)),
+                     static_cast<int>(std::lround(fs.y)), rx, ry,
+                     WithAlpha(color, strength * (0.75f + 0.25f * pulse)));
+}
+
+// 联机开局本地玩家高亮：头顶弹跳箭头与 "YOU" 标签。
+void DrawHighlightMarker(const World& world, const Actor& actor, float alpha, const Camera& cam,
+                         Color color, float strength) {
+    StickSkeleton skel{};
+    SolveInterpolatedStickSkeleton(world, actor, alpha, skel);
+    const float ui = std::max(
+        0.25f, std::min(static_cast<float>(cam.screenW) / 1280.0f,
+                        static_cast<float>(cam.screenH) / 800.0f));
+    const float pulse = 0.5f + 0.5f * static_cast<float>(std::sin(GetTime() * 5.0));
+    const float headX = cam.ToScreenX(skel.head.x);
+    const float headTopY = cam.ToScreenY(skel.head.y + world.tune.headRadius);
+    const float bounce = (2.0f + 2.5f * pulse) * ui;
+    const float arrowTipY = headTopY - 12.0f * ui - bounce;
+    const float arrowBaseY = arrowTipY - 16.0f * ui;
+    const float arrowHalfW = 7.0f * ui;
+    const Color outline{18, 30, 50, static_cast<unsigned char>(sf::Clamp(strength * 210.0f, 0.0f, 255.0f))};
+    const Color arrow = WithAlpha(Color{255, 214, 76, 255}, strength);
+    DrawTriangleVisible({headX, arrowTipY + 2.5f * ui},
+                        {headX - arrowHalfW - 2.0f * ui, arrowBaseY - 2.0f * ui},
+                        {headX + arrowHalfW + 2.0f * ui, arrowBaseY - 2.0f * ui}, outline);
+    DrawTriangleVisible({headX, arrowTipY}, {headX - arrowHalfW, arrowBaseY},
+                        {headX + arrowHalfW, arrowBaseY}, arrow);
+
+    const int fontSize = std::max(1, static_cast<int>(std::lround(13.0f * ui)));
+    const int textW = MeasureText("YOU", fontSize);
+    const float padX = 7.0f * ui;
+    const float padY = 4.0f * ui;
+    const float pillW = static_cast<float>(textW) + padX * 2.0f;
+    const float pillH = static_cast<float>(fontSize) + padY * 2.0f;
+    const float pillX = std::clamp(headX - pillW * 0.5f, 4.0f,
+                                   std::max(4.0f, static_cast<float>(cam.screenW) - pillW - 4.0f));
+    const float pillY = std::max(4.0f, arrowBaseY - 6.0f * ui - pillH);
+    DrawRectangleRounded({pillX, pillY, pillW, pillH}, 0.35f, 8,
+                         Color{18, 30, 50,
+                               static_cast<unsigned char>(sf::Clamp(strength * 225.0f, 0.0f, 255.0f))});
+    DrawRectangleRoundedLinesEx({pillX, pillY, pillW, pillH}, 0.35f, 8,
+                                std::max(1.0f, 1.5f * ui), WithAlpha(color, strength));
+    DrawText("YOU", static_cast<int>(std::lround(pillX + padX)),
+             static_cast<int>(std::lround(pillY + padY)), fontSize,
+             WithAlpha(Color{255, 255, 255, 255}, strength));
+}
+
 // 当前仅使用明亮配色
 constexpr Color kBackdrop{228, 239, 250, 255};
 constexpr Color kMapBoundary{112, 158, 212, 255};
@@ -455,6 +540,11 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
             continue;
         }
 
+        if (style != nullptr && style->highlightActor == i && style->highlightStrength > 0.0f &&
+            actor.dead == 0) {
+            DrawHighlightAura(world, actor, a, cam, style->highlightColor, style->highlightStrength);
+        }
+
         // Stickman body (IK legs / ragdoll after death).
         if (style != nullptr && style->overrideActorColor[i]) {
             StickmanLook look = MatchStickmanLook(world, i);
@@ -524,6 +614,14 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
             const Rectangle track = {barCenter.x - barW * 0.5f, barCenter.y - barH * 0.5f, barW, barH};
             DrawRectangleRec(track, Color{210, 220, 235, 255});
             DrawRectangleRec({track.x, track.y, track.width * ratio, track.height}, Color{255, 255, 255, 255});
+        }
+    }
+
+    if (style != nullptr && style->highlightActor >= 0 && style->highlightActor < MAX_ACTORS &&
+        style->highlightStrength > 0.0f) {
+        const Actor& actor = world.actors[style->highlightActor];
+        if (actor.active != 0 && actor.dead == 0) {
+            DrawHighlightMarker(world, actor, a, cam, style->highlightColor, style->highlightStrength);
         }
     }
 }

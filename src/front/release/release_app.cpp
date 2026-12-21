@@ -51,6 +51,7 @@ constexpr int kMaxNameChars = 12;
 constexpr float kDynamicViewWidth = 640.0f;
 constexpr float kDynamicViewHeight = 400.0f;
 constexpr float kLanViewMargin = 160.0f;
+constexpr int kLanIntroHighlightTicks = 2 * TICK_RATE;
 
 constexpr int kColorCount = release_ui::kColorCount;
 using release_ui::ColorChoice;
@@ -2888,6 +2889,19 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             cam.screenH = screenH;
             cam.FocusView(dynamicView.centerX, dynamicView.centerY, dynamicView.viewW, dynamicView.viewH);
 
+            int localActorIndex = 0;
+            if (sessionMode == SessionMode::LanHost) {
+                const int actor = lanRoster.entries[0].actorIndex;
+                if (actor >= 0 && actor < MAX_ACTORS) {
+                    localActorIndex = actor;
+                }
+            } else if (sessionMode == SessionMode::LanClient && clientHasSnapshot) {
+                const int actor = clientMeta.actorIndex[localLobbySlot];
+                if (actor >= 0 && actor < MAX_ACTORS) {
+                    localActorIndex = actor;
+                }
+            }
+
             WorldRenderStyle style{};
             if (sessionMode == SessionMode::Bot) {
                 style.overrideActorColor[0] = true;
@@ -2911,23 +2925,25 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                     }
                 }
             }
+            const bool lanSession = sessionMode == SessionMode::LanHost ||
+                                    (sessionMode == SessionMode::LanClient && clientHasSnapshot);
+            if (lanSession && (phase == ReleasePhase::Countdown ||
+                              (phase == ReleasePhase::Playing && world.tick < kLanIntroHighlightTicks))) {
+                float strength = 1.0f;
+                if (phase == ReleasePhase::Playing) {
+                    const int remain = kLanIntroHighlightTicks - world.tick;
+                    strength = std::clamp(static_cast<float>(remain) / static_cast<float>(TICK_RATE), 0.0f, 1.0f);
+                }
+                style.highlightActor = localActorIndex;
+                style.highlightColor = style.overrideActorColor[localActorIndex]
+                                        ? style.actorColors[localActorIndex]
+                                        : PlayerColor(settings.colorIndex);
+                style.highlightStrength = strength;
+            }
             DrawWorld(world, alpha, cam, &style);
             DrawHitEffects(cam);
             if (phase == ReleasePhase::RoundOver && roundWinner >= 0) {
                 DrawCrownOverhead(world, roundWinner, alpha, cam);
-            }
-
-            int localActorIndex = 0;
-            if (sessionMode == SessionMode::LanHost) {
-                const int actor = lanRoster.entries[0].actorIndex;
-                if (actor >= 0 && actor < MAX_ACTORS) {
-                    localActorIndex = actor;
-                }
-            } else if (sessionMode == SessionMode::LanClient && clientHasSnapshot) {
-                const int actor = clientMeta.actorIndex[localLobbySlot];
-                if (actor >= 0 && actor < MAX_ACTORS) {
-                    localActorIndex = actor;
-                }
             }
 
             HudInfo hud{};

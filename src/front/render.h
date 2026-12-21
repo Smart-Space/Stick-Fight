@@ -27,6 +27,10 @@ struct HudInfo {
 struct WorldRenderStyle {
     bool overrideActorColor[MAX_ACTORS] = {};
     Color actorColors[MAX_ACTORS] = {};
+    // 联机开局本地玩家高亮（仅渲染层，不参与模拟）。
+    int highlightActor = -1;
+    Color highlightColor{255, 255, 255, 255};
+    float highlightStrength = 0.0f;
 };
 
 // World-space drawing only (no ImGui, no simulation state mutation).
