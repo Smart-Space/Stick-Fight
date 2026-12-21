@@ -1344,12 +1344,12 @@
       {
        "name": "pivotX",
        "type": "float",
-       "value": 80.0
+       "value": 400.0
       },
       {
        "name": "pivotY",
        "type": "float",
-       "value": 7.0
+       "value": 319.0
       },
       {
        "name": "angle",

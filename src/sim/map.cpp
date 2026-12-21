@@ -738,18 +738,21 @@ void ParseObjectLayer(const Json& layer, TileMap& map) {
             entity.baseMax = entity.max;
             const float w = entity.baseMax.x - entity.baseMin.x;
             const float h = entity.baseMax.y - entity.baseMin.y;
-            float pivotX = w * 0.5f;
-            float pivotY = h * 0.5f;
+            const float objectX = entity.baseMin.x;
+            const float objectY = mapPixelH - entity.baseMax.y;
+            float pivotX = objectX + w * 0.5f;
+            float pivotY = objectY + h * 0.5f;
             (void)PropertyNumberAny(object, {"pivotx", "originx", "pivotpointx"}, pivotX);
             (void)PropertyNumberAny(object, {"pivoty", "originy", "pivotpointy"}, pivotY);
             if (!std::isfinite(pivotX)) {
-                pivotX = w * 0.5f;
+                pivotX = objectX + w * 0.5f;
             }
             if (!std::isfinite(pivotY)) {
-                pivotY = h * 0.5f;
+                pivotY = objectY + h * 0.5f;
             }
-            // pivotX/pivotY 相对对象左上角（Tiled 坐标，Y 向下）。
-            entity.pivot = {entity.baseMin.x + pivotX, entity.baseMax.y - pivotY};
+            // pivotX/pivotY 是绝对地图坐标（Tiled 原点左上，Y 向下）；
+            // 模拟坐标 Y 向上，因此只翻转 Y。
+            entity.pivot = {pivotX, mapPixelH - pivotY};
             entity.halfExtents = {w * 0.5f, h * 0.5f};
             float angleDeg = 0.0f;
             (void)PropertyNumberAny(object, {"angle", "startangle"}, angleDeg);

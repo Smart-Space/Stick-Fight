@@ -11,8 +11,9 @@
     旋转板（rotating_board），并编辑其属性。
   - 特殊地形、移动平台与旋转板支持上/下/左/右四向输入（兼容旧 horizontal/vertical 地图）；
     旋转板朝向决定初始正面角度。虫洞自动成对（两端同 pair id，删除时成对删除）。
-  - 旋转板可设置轴心偏移（相对对象左上角）、初始角度、角速度与顺时针/逆时针方向，
+  - 旋转板可设置轴心绝对坐标、初始角度、角速度与顺时针/逆时针方向，
     画布会画出旋转后的板身、正面高亮、轴心与转向标记；角色不可穿过，武器技能按单向平台。
+    “自身轴心（板中心）”按钮可一键把轴心放回板中心。
   - 对象可复制（选中后点“复制”或 Ctrl+D）：特殊地形、移动平台与旋转板均可复制，保留自身属性；
     虫洞按对复制并换新 pair id。**不复制对象绑定**：特殊地形副本放到就近的未绑定位置，
     复制移动平台时不会连同绑定在它上面的特殊地形一起复制。出生点不参与复制。
@@ -366,11 +367,13 @@ def normalize_rotation_direction(value: object) -> str | None:
 
 
 def rotating_board_pivot(obj: dict) -> tuple[float, float]:
-    """轴心相对对象左上角的偏移（Tiled 像素，Y 向下）。"""
+    """轴心的绝对地图坐标（Tiled 像素，原点左上，Y 向下）。"""
+    x = _finite(obj.get("x", 0.0))
+    y = _finite(obj.get("y", 0.0))
     w = _finite(obj.get("width", DEFAULT_ROTATING_BOARD_W), DEFAULT_ROTATING_BOARD_W)
     h = _finite(obj.get("height", DEFAULT_ROTATING_BOARD_H), DEFAULT_ROTATING_BOARD_H)
-    px = property_number_any(obj, ("pivotx", "originx", "pivotpointx"), w * 0.5)
-    py = property_number_any(obj, ("pivoty", "originy", "pivotpointy"), h * 0.5)
+    px = property_number_any(obj, ("pivotx", "originx", "pivotpointx"), x + w * 0.5)
+    py = property_number_any(obj, ("pivoty", "originy", "pivotpointy"), y + h * 0.5)
     return px, py
 
 
@@ -402,8 +405,7 @@ def rotating_board_geometry(
     y = _finite(obj.get("y", 0.0))
     w = max(1.0, _finite(obj.get("width", DEFAULT_ROTATING_BOARD_W), DEFAULT_ROTATING_BOARD_W))
     h = max(1.0, _finite(obj.get("height", DEFAULT_ROTATING_BOARD_H), DEFAULT_ROTATING_BOARD_H))
-    pivot_x, pivot_y = rotating_board_pivot(obj)
-    pivot = (x + pivot_x, y + pivot_y)
+    pivot = rotating_board_pivot(obj)
     center0 = (x + w * 0.5, y + h * 0.5)
     screen_angle = -math.radians(rotating_board_angle(obj))
     c = math.cos(screen_angle)
@@ -1274,8 +1276,8 @@ class MapDocument:
         y = (trow + 0.5) * TILE_SIZE - h * 0.5
         x, y = self._clamp_object_pos(x, y, w, h)
         obj = self._new_rect_object("rotating_board", x, y, w, h)
-        set_property(obj, "pivotX", "float", w * 0.5)
-        set_property(obj, "pivotY", "float", h * 0.5)
+        set_property(obj, "pivotX", "float", x + w * 0.5)
+        set_property(obj, "pivotY", "float", y + h * 0.5)
         set_property(obj, "angle", "float", initial_angle)
         set_property(obj, "speed", "float", DEFAULT_ROTATING_BOARD_SPEED)
         set_property(obj, "direction", "string", "ccw")
@@ -1981,7 +1983,7 @@ class MapEditorApp:
             "place_spike": "放置尖刺（按所选上/下/左/右朝向贴格边摆放，可贴在移动平台任意边）",
             "place_accel": "放置加速通道（长条渐变，按所选上/下/左/右朝向摆放）",
             "place_platform": "放置移动平台（按所选上/下/左/右朝向贴格边摆放，横 96×14 / 竖 14×96）",
-            "place_rotating_board": "放置旋转板（朝向设为初始正面方向，默认轴心在板中心）",
+            "place_rotating_board": "放置旋转板（朝向设为初始正面方向，默认轴心在板中心；属性面板可设置绝对轴心、角度、速度与顺/逆时针，另有“自身轴心”快捷按钮）",
             "place_wormhole": "放置虫洞对：依次点击两个格子，自动配对为一对（上/下为横放，左/右为竖放）",
         }
         self._set_status(descriptions.get(mode, ""))
@@ -2115,7 +2117,7 @@ class MapEditorApp:
                 f"旋转板[{arrow}] ({format_number(x)}, {format_number(y)}) "
                 f"{format_number(rotating_board_angle(obj))}° "
                 f"{format_number(rotating_board_speed(obj))}°/s "
-                f"轴心+({format_number(px)}, {format_number(py)})"
+                f"轴心({format_number(px)}, {format_number(py)})"
             )
         if kind == "moving_platform":
             dx = property_number(obj, "dx", 0.0)
@@ -2240,8 +2242,8 @@ class MapEditorApp:
                 ("y", "Y (px)"),
                 ("width", "宽 (px)"),
                 ("height", "高 (px)"),
-                ("pivotX", "轴心 X（相对左上角, px）"),
-                ("pivotY", "轴心 Y（相对左上角, px）"),
+                ("pivotX", "轴心 X（绝对, px）"),
+                ("pivotY", "轴心 Y（绝对, px）"),
                 ("angle", "初始角度 angle (°, 逆时针为正)"),
                 ("speed", "角速度 speed (°/s, 绝对值)"),
                 ("direction", "旋转方向 direction (cw/ccw)"),
@@ -2308,6 +2310,18 @@ class MapEditorApp:
                 text=f"旋转方向：{direction}",
                 foreground=COLOR_ROTATING_BOARD_PIVOT,
             ).grid(row=info_row, column=0, columnspan=2, sticky="w", pady=(round(self._px(4)), 0))
+            info_row += 1
+            ttk.Button(
+                self.prop_frame,
+                text="自身轴心（板中心）",
+                command=self._set_rotating_board_self_pivot,
+            ).grid(
+                row=info_row,
+                column=0,
+                columnspan=2,
+                sticky="ew",
+                pady=(round(self._px(4)), 0),
+            )
             info_row += 1
         if kind == "moving_platform":
             bound = self._bound_specials(self.selected)
@@ -2416,6 +2430,47 @@ class MapEditorApp:
             self.prop_vars["direction"].set(rotating_board_direction(obj))
 
     # --- Property commit / delete ------------------------------------------
+
+    def _apply_rotating_board_pivot(self, obj: dict, pivot_x: float, pivot_y: float) -> None:
+        """设置绝对轴心，并同步调整 x/y 让板身的视觉位置保持不动。"""
+        _old_pivot, center, _corners, _normal = rotating_board_geometry(obj)
+        screen_angle = -math.radians(rotating_board_angle(obj))
+        c = math.cos(screen_angle)
+        s = math.sin(screen_angle)
+        dx = center[0] - pivot_x
+        dy = center[1] - pivot_y
+        center_x = pivot_x + dx * c + dy * s
+        center_y = pivot_y - dx * s + dy * c
+        w = _finite(obj.get("width", DEFAULT_ROTATING_BOARD_W), DEFAULT_ROTATING_BOARD_W)
+        h = _finite(obj.get("height", DEFAULT_ROTATING_BOARD_H), DEFAULT_ROTATING_BOARD_H)
+        set_property(obj, "pivotX", "float", round(pivot_x, 4))
+        set_property(obj, "pivotY", "float", round(pivot_y, 4))
+        obj["x"] = round(center_x - w * 0.5, 4)
+        obj["y"] = round(center_y - h * 0.5, 4)
+
+    def _set_rotating_board_self_pivot(self) -> None:
+        """快捷按钮：把绝对轴心设到旋转板自身的视觉中心，板身保持不动。"""
+        obj = self.selected
+        if obj is None or classify_object(obj) != "rotating_board":
+            return
+        _pivot, center, _corners, _normal = rotating_board_geometry(obj)
+        target_x = round(center[0], 4)
+        target_y = round(center[1], 4)
+        old_x, old_y = rotating_board_pivot(obj)
+        if (
+            abs(target_x - old_x) < 1e-6
+            and abs(target_y - old_y) < 1e-6
+            and find_property(obj, "pivotX") is not None
+            and find_property(obj, "pivotY") is not None
+        ):
+            self._load_property_values()
+            self._set_status("轴心已在板中心")
+            return
+        self._push_undo()
+        self._apply_rotating_board_pivot(obj, target_x, target_y)
+        self._after_property_change(
+            f"轴心已设为板中心：({format_number(target_x)}, {format_number(target_y)})"
+        )
 
     def _prop_error(self, message: str) -> None:
         self._load_property_values()
@@ -2654,21 +2709,34 @@ class MapEditorApp:
             return
 
         if kind == "rotating_board":
-            if key in ("pivotX", "pivotY", "angle"):
+            if key == "angle":
                 rounded = round(value, 4)
-                old = property_number_any(
-                    obj,
-                    (key,),
-                    rotating_board_pivot(obj)[0 if key == "pivotX" else 1]
-                    if key != "angle"
-                    else rotating_board_angle(obj),
-                )
-                if abs(rounded - old) < 1e-6:
+                old = rotating_board_angle(obj)
+                if abs(rounded - old) < 1e-6 and find_property(obj, "angle") is not None:
                     self._load_property_values()
                     return
                 self._push_undo()
-                set_property(obj, key, "float", rounded)
-                self._after_property_change(f"已更新 {key} = {format_number(rounded)}")
+                set_property(obj, "angle", "float", rounded)
+                self._after_property_change(f"已更新 angle = {format_number(rounded)}")
+                return
+            if key in ("pivotX", "pivotY"):
+                rounded = round(value, 4)
+                old_x, old_y = rotating_board_pivot(obj)
+                new_x = rounded if key == "pivotX" else old_x
+                new_y = rounded if key == "pivotY" else old_y
+                if (
+                    abs(new_x - old_x) < 1e-6
+                    and abs(new_y - old_y) < 1e-6
+                    and find_property(obj, "pivotX") is not None
+                    and find_property(obj, "pivotY") is not None
+                ):
+                    self._load_property_values()
+                    return
+                self._push_undo()
+                self._apply_rotating_board_pivot(obj, new_x, new_y)
+                self._after_property_change(
+                    f"已更新轴心 = ({format_number(new_x)}, {format_number(new_y)})"
+                )
                 return
             if key == "speed":
                 magnitude = abs(value)
@@ -3378,9 +3446,14 @@ class MapEditorApp:
                 mx - _finite(hit.get("x", 0.0)),
                 my - _finite(hit.get("y", 0.0)),
             )
-            if classify_object(hit) == "spawn":
+            kind = classify_object(hit)
+            if kind == "spawn":
                 # 出生点按脚底标记拖动更直观
                 self._drag_offset = (0.0, 0.0)
+            elif kind == "rotating_board":
+                # 旋转板按旋转后的视觉中心拖动，避免轴心固定时鼠标与板身脱节。
+                _pivot, center, _corners, _normal = rotating_board_geometry(hit)
+                self._drag_offset = (mx - center[0], my - center[1])
             self._set_status(f"已选中：{self._object_label(hit)}")
         else:
             self._set_status("未选中对象")
@@ -3531,12 +3604,36 @@ class MapEditorApp:
         if self._drag_obj is None:
             return
         obj = self._drag_obj
-        nx = mx - self._drag_offset[0]
-        ny = my - self._drag_offset[1]
-        nx = round(nx / DRAG_SNAP) * DRAG_SNAP
-        ny = round(ny / DRAG_SNAP) * DRAG_SNAP
         width = _finite(obj.get("width", 0.0))
         height = _finite(obj.get("height", 0.0))
+        if classify_object(obj) == "rotating_board":
+            desired_cx = mx - self._drag_offset[0]
+            desired_cy = my - self._drag_offset[1]
+            if (
+                find_property(obj, "pivotX") is not None
+                or find_property(obj, "pivotY") is not None
+            ):
+                # 轴心是绝对坐标且拖动时保持不动：把鼠标期望的视觉中心反旋转回
+                # 未旋转矩形坐标，再换算成对象 x/y，板身才能跟住鼠标。
+                pivot_x, pivot_y = rotating_board_pivot(obj)
+                screen_angle = -math.radians(rotating_board_angle(obj))
+                c = math.cos(screen_angle)
+                s = math.sin(screen_angle)
+                dx = desired_cx - pivot_x
+                dy = desired_cy - pivot_y
+                center_x = pivot_x + dx * c + dy * s
+                center_y = pivot_y - dx * s + dy * c
+            else:
+                # 没有显式轴心时默认轴心就是板中心，视觉中心直接跟鼠标。
+                center_x = desired_cx
+                center_y = desired_cy
+            nx = center_x - width * 0.5
+            ny = center_y - height * 0.5
+        else:
+            nx = mx - self._drag_offset[0]
+            ny = my - self._drag_offset[1]
+        nx = round(nx / DRAG_SNAP) * DRAG_SNAP
+        ny = round(ny / DRAG_SNAP) * DRAG_SNAP
         # 允许对象略微超出边界，但限制在当前地图范围内，避免拖丢。
         nx = max(-TILE_SIZE, min(self.mapdoc.pixel_width, nx))
         ny = max(-TILE_SIZE, min(self.mapdoc.pixel_height, ny))
