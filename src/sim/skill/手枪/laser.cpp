@@ -27,7 +27,7 @@ constexpr float kLaserThinRadius = 2.2f;            // 细小激光碰撞半径�
 constexpr float kLaserThinMaxDistance = 960.0f;     // 持续激光总射程上限（含反射，原 480 翻倍）
 constexpr float kLaserThinRestitution = 1.0f;       // 反射速度保持系数（完全弹性）
 constexpr int kLaserThinDamageFallback = 11;        // JSON 未配置时细小激光伤害
-constexpr int kLaserThinDurationTicks = 30;         // 激光线持续 tick（约 0.5 秒，期间每个目标只命中一次）
+constexpr int kLaserThinDurationTicks = 30;         // 激光线持续 tick（约 0.5 秒，连续接触每目标只命中一次，断开后可再次命中）
 constexpr int kLaserThinMaxBounces = MAX_SKILL_ENTITY_PATH_POINTS - 1; // 最大反射次数（受路径点上限约束）
 constexpr float kLaserCollisionSkin = 0.75f;        // 反射后离开表面的额外偏移（世界单位）
 constexpr float kLaserTerrainSweepStep = 1.5f;      // 细小激光地形扫掠采样间距（世界单位）
@@ -505,7 +505,8 @@ float TraceLaserUltReach(const World& world, Vec2 origin, Vec2 dir, float maxRan
     return lastFree;
 }
 
-// 粗激光伤害：贯穿光束路径上的所有存活敌人，每个目标一次伤害并沿光束方向击退。
+// 粗激光伤害：贯穿光束路径上的所有存活敌人，同一连续接触每个目标只结算一次伤害并沿光束
+// 方向击退；目标离开光束范围后清除掩码位，再次进入光束可再次造成伤害。
 void ApplyLaserUltDamage(World& world, SkillEntity& entity, Vec2 end) {
     const Vec2 dir = NormalizeOr(entity.dir, {1.0f, 0.0f});
     for (int ti = 0; ti < MAX_ACTORS; ++ti) {
@@ -517,14 +518,15 @@ void ApplyLaserUltDamage(World& world, SkillEntity& entity, Vec2 end) {
             continue;
         }
         const uint8_t bit = static_cast<uint8_t>(1u << ti);
-        if ((entity.hitMask & bit) != 0) {
-            continue;
-        }
         float fraction = 1.0f;
         Vec2 point{};
         Vec2 normal{};
         if (!FindLaserActorHit(world, target, entity.origin, end, entity.radius, fraction, point,
                                 normal)) {
+            entity.hitMask = static_cast<uint8_t>(entity.hitMask & ~bit);
+            continue;
+        }
+        if ((entity.hitMask & bit) != 0) {
             continue;
         }
         entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
@@ -540,7 +542,7 @@ void ApplyLaserUltDamage(World& world, SkillEntity& entity, Vec2 end) {
 }
 
 // 细小激光：沿枪口方向生成持续激光线，在总射程内遇到地形/武器/技能实体反射；
-// 每个角色每次施放只结算一次伤害（参考光剑光球 hitMask 去重），但激光线在持续时间内会命中后进入的目标。
+// 同一连续接触每个角色只结算一次伤害，离开光束后清除掩码位、再次进入可再次命中。
 void RefreshLaserThinPath(World& world, SkillEntity& entity, int selfIndex) {
     int pointCount = 1;
     entity.pathPoints[0] = entity.origin;
@@ -627,9 +629,6 @@ void ApplyLaserThinDamage(World& world, SkillEntity& entity) {
             continue;
         }
         const uint8_t bit = static_cast<uint8_t>(1u << ti);
-        if ((entity.hitMask & bit) != 0) {
-            continue;
-        }
         bool hit = false;
         Vec2 hitPoint{};
         Vec2 hitNormal{};
@@ -650,6 +649,10 @@ void ApplyLaserThinDamage(World& world, SkillEntity& entity) {
             }
         }
         if (!hit) {
+            entity.hitMask = static_cast<uint8_t>(entity.hitMask & ~bit);
+            continue;
+        }
+        if ((entity.hitMask & bit) != 0) {
             continue;
         }
         entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
@@ -703,7 +706,10 @@ void UpdateLaserEntity(World& world, SkillEntity& entity, int selfIndex) {
         }
         if (entity.ageTicks >= entity.lifeTicks) {
             entity.active = 0;
+            return;
         }
+        // 光束持续期间每 tick 检查：连续接触不重复扣血，离开后再次进入可再次命中。
+        ApplyLaserUltDamage(world, entity, entity.pos);
         return;
     }
 }

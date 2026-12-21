@@ -121,6 +121,9 @@ void UpdateRuyiStaffExtension(World& world, int actorIndex) {
     }
 
     const int damage = ResolveRuyiStaffExtendDamage(attacker);
+    // 本 tick 未接触的目标重新武装：连续接触只结算一次，接触断开后再次接触可再次造成伤害。
+    attacker.ruyiStaffExtendHitMask = static_cast<uint8_t>(
+        attacker.ruyiStaffExtendHitMask & attacker.weaponContactMask);
     const uint8_t pending = static_cast<uint8_t>(
         attacker.weaponContactMask & ~attacker.ruyiStaffExtendHitMask);
     for (int targetIndex = 0; targetIndex < MAX_ACTORS; ++targetIndex) {

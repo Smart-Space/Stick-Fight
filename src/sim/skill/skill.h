@@ -39,7 +39,7 @@ bool SpawnCrescentUltimate(World& world, int actorIndex, Vec2 origin, Vec2 baseD
                            uint8_t weaponKind);
 
 // 打刀 M 高速冲击：碰撞对记录接触点/法向（由 body_collision.cpp 在角色碰撞时调用），
-// 随后在 StepSkillEntities 中按“每次冲击每目标一次”结算伤害。
+// 随后在 StepSkillEntities 中按“同一连续接触每目标一次、断开后可再次命中”结算伤害。
 void RecordKatanaRushContact(World& world, int attackerIndex, int targetIndex, Vec2 point,
                              Vec2 normal);
 

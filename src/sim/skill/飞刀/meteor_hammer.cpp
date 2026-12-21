@@ -596,7 +596,8 @@ void UpdateMeteorAnchor(World& world, SkillEntity& entity, int selfIndex, float 
         return;
     }
 
-    // 定在原处：位置不再变化，持续 1 秒；同一目标每次施放只结算一次伤害。
+    // 定在原处：位置不再变化，持续 1 秒；同一连续接触只结算一次伤害，
+    // 目标离开范围后清除掩码位，再次进入范围可再次造成伤害。
     entity.angle = WrapAngle(entity.angle + entity.angularVel * DT);
     for (int ti = 0; ti < MAX_ACTORS; ++ti) {
         if (ti == entity.ownerIndex) {
@@ -607,14 +608,15 @@ void UpdateMeteorAnchor(World& world, SkillEntity& entity, int selfIndex, float 
             continue;
         }
         const uint8_t bit = static_cast<uint8_t>(1u << ti);
-        if ((entity.hitMask & bit) != 0) {
-            continue;
-        }
         Vec2 point{};
         Vec2 normal{};
         BodyNode node{};
         float depth = 0.0f;
         if (!FindMeteorBodyOverlap(world, target, entity.pos, radius, point, normal, node, depth)) {
+            entity.hitMask = static_cast<uint8_t>(entity.hitMask & ~bit);
+            continue;
+        }
+        if ((entity.hitMask & bit) != 0) {
             continue;
         }
         entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);

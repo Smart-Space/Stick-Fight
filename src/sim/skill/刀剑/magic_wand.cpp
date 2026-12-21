@@ -12,7 +12,7 @@ namespace sf {
 namespace {
 
 // 魔法棒小技能 1（40%）：以触发时持有者自身位置为中心，生成若干个星光团环绕自身一周，
-// 整体攻击范围比单团更大；每个目标结算一次伤害。
+// 整体攻击范围比单团更大；同一连续接触每个目标只结算一次伤害。
 constexpr float kMagicWandStarProbabilityFallback = 40.0f; // JSON 未配置时星光场触发概率（%）
 constexpr int kMagicWandStarDamageFallback = 15;           // JSON 未配置时星光场伤害
 constexpr float kMagicWandStarFieldRadius = 256.0f;         // 环绕一周的星光场总碰撞半径（世界单位）
@@ -23,6 +23,7 @@ constexpr float kMagicWandLightningRange = 340.0f;         // 流星闪电最大
 constexpr float kMagicWandLightningRadius = 5.0f;          // 流星闪电命中判定半径（世界单位）
 constexpr int kMagicWandLightningLifeTicks = 12;           // 闪电特效存活 tick
 constexpr int kMagicWandLightningDamageFallback = 13;      // JSON 未配置时流星闪电伤害
+constexpr float kMagicWandLightningKnockback = 520.0f;     // 流星闪电命中击退冲量
 constexpr float kMagicWandWeaponLengthMin = 4.0f;          // 魔杖长度下限（世界单位）
 
 // 魔法棒大招（Space）：刀剑类通用三道新月冲击波，冷却与伤害由当前武器数据决定。
@@ -125,9 +126,10 @@ bool FindMagicWandLightningHit(const World& world, const Actor& actor, Vec2 star
     return found;
 }
 
-// 流星闪电伤害：沿起点到终点贯穿所有存活敌人，每个目标只结算一次；
+// 流星闪电伤害：沿起点到终点贯穿所有存活敌人，每个目标只结算一次并沿闪电方向击退；
 // 无视地形与其他阻挡，命中时写入 MagicWand 类型的 HitEvent（银白星点特效）。
 void ApplyMagicWandLightningDamage(World& world, int ownerIndex, SkillEntity& entity, Vec2 end) {
+    const Vec2 dir = MagicWandNormalizeOr(entity.dir, {1.0f, 0.0f});
     for (int ti = 0; ti < MAX_ACTORS; ++ti) {
         if (ti == ownerIndex) {
             continue;
@@ -149,10 +151,15 @@ void ApplyMagicWandLightningDamage(World& world, int ownerIndex, SkillEntity& en
         entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
         skill::ApplySkillDamage(world, ownerIndex, ti, entity.damage, point, normal,
                                 entity.weaponKind, entity.spawnHitEffect != 0);
+        if (entity.knockback > 0.0f) {
+            ApplyActorBodyImpulse(world, ti, dir * (entity.knockback * entity.knockbackScale),
+                                  point, BODY_TORSO, LIMB_NONE, 0, 0.5f, dir);
+        }
     }
 }
 
-// 星光场内的星光点点：持续期间每个进入范围的目标只结算一次伤害，离开后不重复命中。
+// 星光场内的星光点点：持续期间同一连续接触只结算一次伤害，离开后清除掩码位，
+// 再次进入范围可再次造成伤害。
 void ApplyMagicWandStarsDamage(World& world, SkillEntity& entity) {
     for (int ti = 0; ti < MAX_ACTORS; ++ti) {
         if (ti == entity.ownerIndex) {
@@ -163,12 +170,13 @@ void ApplyMagicWandStarsDamage(World& world, SkillEntity& entity) {
             continue;
         }
         const uint8_t bit = static_cast<uint8_t>(1u << ti);
-        if ((entity.hitMask & bit) != 0) {
-            continue;
-        }
         Vec2 point{};
         Vec2 normal{};
         if (!FindMagicWandStarHit(world, target, entity.pos, entity.radius, point, normal)) {
+            entity.hitMask = static_cast<uint8_t>(entity.hitMask & ~bit);
+            continue;
+        }
+        if ((entity.hitMask & bit) != 0) {
             continue;
         }
         entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
@@ -212,7 +220,7 @@ bool ActivateMagicWandSmall(World& world, int actorIndex, const StickSkeleton& s
     entity->ownerIndex = static_cast<uint8_t>(actorIndex);
     entity->weaponKind = static_cast<uint8_t>(WeaponKind::MagicWand);
     entity->spawnHitEffect = 1; // 命中沿用魔法棒银白星点特效
-    entity->knockback = 0.0f;   // 小技能只结算伤害
+    entity->knockback = 0.0f;   // 星光场不击退；流星闪电分支单独设置击退冲量
     entity->ageTicks = 0;
     entity->spawnTick = world.tick;
 
@@ -240,6 +248,7 @@ bool ActivateMagicWandSmall(World& world, int actorIndex, const StickSkeleton& s
     entity->kind = SKILL_ENTITY_LASER_LIGHTNING;
     entity->hitMask = 0;
     entity->damage = MagicWandLightningDamage(actor);
+    entity->knockback = kMagicWandLightningKnockback;
     entity->lifeTicks = kMagicWandLightningLifeTicks;
     entity->origin = starTip;
     entity->pos = end;

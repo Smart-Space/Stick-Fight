@@ -138,7 +138,8 @@ void ApplyHammerLightningDamage(World& world, int ownerIndex, SkillEntity& entit
     }
 }
 
-// 大招光束伤害：无限射程贯穿沿途所有敌人，每目标一次，并沿光束方向击退。
+// 大招光束伤害：无限射程贯穿沿途所有敌人，同一连续接触每个目标只结算一次伤害并沿光束
+// 方向击退；目标离开光束范围后清除掩码位，再次进入光束可再次造成伤害。
 void ApplyHammerUltDamage(World& world, SkillEntity& entity, Vec2 end) {
     const Vec2 dir = HammerNormalizeOr(entity.dir, {1.0f, 0.0f});
     for (int ti = 0; ti < MAX_ACTORS; ++ti) {
@@ -150,12 +151,13 @@ void ApplyHammerUltDamage(World& world, SkillEntity& entity, Vec2 end) {
             continue;
         }
         const uint8_t bit = static_cast<uint8_t>(1u << ti);
-        if ((entity.hitMask & bit) != 0) {
-            continue;
-        }
         Vec2 point{};
         Vec2 normal{};
         if (!FindHammerActorHit(world, target, entity.origin, end, entity.radius, point, normal)) {
+            entity.hitMask = static_cast<uint8_t>(entity.hitMask & ~bit);
+            continue;
+        }
+        if ((entity.hitMask & bit) != 0) {
             continue;
         }
         entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
@@ -338,7 +340,10 @@ void UpdateHammerUlt(World& world, int entityIndex) {
     }
     if (entity.ageTicks >= entity.lifeTicks) {
         entity.active = 0;
+        return;
     }
+    // 光束持续期间每 tick 检查：连续接触不重复扣血，离开后再次进入可再次命中。
+    ApplyHammerUltDamage(world, entity, entity.pos);
 }
 
 } // namespace skill

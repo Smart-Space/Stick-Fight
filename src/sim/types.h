@@ -371,14 +371,14 @@ struct Actor {
     int katanaRushTicks = 0;       // 打刀高速冲击剩余 tick（>0 表示冲刺中）
     float katanaRushDirX = 1.0f;   // 打刀高速冲击方向 x 分量（单位向量，指向人物瞄准方向）
     float katanaRushDirY = 0.0f;   // 打刀高速冲击方向 y 分量（单位向量，支持斜向/竖直冲击）
-    uint8_t katanaRushHitMask = 0; // 本次高速冲击已命中过的角色位掩码
+    uint8_t katanaRushHitMask = 0; // 本次高速冲击当前连续接触中已命中过的角色位掩码
     uint8_t rushContactMask = 0;   // 本 tick 角色碰撞检测到的高速冲击目标位掩码
     // 每个高速冲击目标的接触点/法向（由角色碰撞写入，技能结算消费）。
     WeaponContact rushContacts[MAX_ACTORS] = {};
     uint8_t weaponThrown = 0;  // 武器是否正离手飞行（1=隐藏手持武器/禁用普通接触）
     int ruyiStaffExtendTicks = 0; // 金箍棒伸长技能剩余 tick
     float ruyiStaffExtendLength = 0.0f; // 金箍棒伸长期间的有效长度
-    uint8_t ruyiStaffExtendHitMask = 0; // 本次伸长技能已命中的角色位掩码
+    uint8_t ruyiStaffExtendHitMask = 0; // 本次伸长技能当前连续接触中已命中的角色位掩码
 
     // D9 技能冷却剩余 tick（0 = 可用；技能成功施放时写入完整冷却，每 tick 递减）。
     int skillCooldown = 0;    // M 小技能剩余冷却（开局即可用）

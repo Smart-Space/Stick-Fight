@@ -657,7 +657,8 @@ void UpdateShieldRing(World& world, int entityIndex) {
     entity.radius = startRadius + (maxRadius - startRadius) * eased;
     entity.pos = entity.origin;
 
-    // 1) 弹飞并伤害光圈扫到的所有敌人（每个目标一次）。
+    // 1) 弹飞并伤害光圈扫到的所有敌人：同一连续接触每个目标只结算一次，
+    //    离开光圈范围后清除掩码位，再次被扩散的光圈扫到可再次造成伤害。
     for (int ti = 0; ti < MAX_ACTORS; ++ti) {
         if (ti == entity.ownerIndex) {
             continue;
@@ -667,12 +668,13 @@ void UpdateShieldRing(World& world, int entityIndex) {
             continue;
         }
         const uint8_t bit = static_cast<uint8_t>(1u << ti);
-        if ((entity.hitMask & bit) != 0) {
-            continue;
-        }
         const Vec2 delta = target.pos - entity.origin;
         const float dist = Length(delta);
         if (dist > entity.radius + kShieldRingHitPad) {
+            entity.hitMask = static_cast<uint8_t>(entity.hitMask & ~bit);
+            continue;
+        }
+        if ((entity.hitMask & bit) != 0) {
             continue;
         }
         entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);

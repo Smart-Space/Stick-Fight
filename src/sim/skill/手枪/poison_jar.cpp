@@ -29,7 +29,7 @@ constexpr int kPoisonDropLifeTicks = 600;               // 毒液滴安全存活
 constexpr float kPoisonRaySpeed = 1600.0f;      // 射线毒液飞行速度（世界单位/秒）
 constexpr float kPoisonRayRadius = 3.0f;        // 射线毒液碰撞半径（世界单位）
 constexpr int kPoisonRayDamageFallback = 7;     // JSON 未配置时射线毒液直接伤害
-constexpr int kPoisonPuddleDamage = 9;          // 毒液滩伤害（每个目标一次）
+constexpr int kPoisonPuddleDamage = 9;          // 毒液滩伤害（同一连续接触每个目标一次）
 constexpr int kPoisonPuddleLifeTicks = 120;     // 毒液滩持续 tick（2 秒）
 constexpr float kPoisonPuddleRadius = 34.0f;    // 毒液滩伤害半径（世界单位）
 
@@ -482,7 +482,8 @@ void ConvertJarToCloud(SkillEntity& entity, Vec2 point) {
     entity.prevAngle = 0.0f;
 }
 
-// 毒液滩 / 毒物气团：每个目标每次施放只结算一次伤害，持续期间进入范围的目标也会命中。
+// 毒液滩 / 毒物气团：同一连续接触每个目标只结算一次伤害；离开范围后清除掩码位，
+// 再次进入范围可再次造成伤害。
 void UpdatePoisonZone(World& world, SkillEntity& entity) {
     for (int ti = 0; ti < MAX_ACTORS; ++ti) {
         if (ti == entity.ownerIndex) {
@@ -493,13 +494,14 @@ void UpdatePoisonZone(World& world, SkillEntity& entity) {
             continue;
         }
         const uint8_t bit = static_cast<uint8_t>(1u << ti);
-        if ((entity.hitMask & bit) != 0) {
-            continue;
-        }
         Vec2 point{};
         Vec2 normal{};
         if (!FindPoisonCircleBodyOverlap(world, target, entity.pos, entity.radius, point,
                                          normal)) {
+            entity.hitMask = static_cast<uint8_t>(entity.hitMask & ~bit);
+            continue;
+        }
+        if ((entity.hitMask & bit) != 0) {
             continue;
         }
         entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);

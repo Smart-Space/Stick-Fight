@@ -91,9 +91,6 @@ void RecordKatanaRushContact(World& world, int attackerIndex, int targetIndex, V
         return;
     }
     const uint8_t bit = static_cast<uint8_t>(1u << targetIndex);
-    if ((attacker.katanaRushHitMask & bit) != 0) {
-        return;
-    }
     attacker.rushContactMask = static_cast<uint8_t>(attacker.rushContactMask | bit);
     WeaponContact& contact = attacker.rushContacts[targetIndex];
     if (contact.valid == 0) {
@@ -115,6 +112,9 @@ void UpdateKatanaRush(World& world, int actorIndex) {
     }
 
     const int damage = ResolveKatanaRushDamage(attacker);
+    // 本 tick 未接触的目标重新武装：连续接触只结算一次，接触断开后再次接触可再次造成伤害。
+    attacker.katanaRushHitMask =
+        static_cast<uint8_t>(attacker.katanaRushHitMask & attacker.rushContactMask);
     const uint8_t pending =
         static_cast<uint8_t>(attacker.rushContactMask & ~attacker.katanaRushHitMask);
     for (int targetIndex = 0; targetIndex < MAX_ACTORS; ++targetIndex) {

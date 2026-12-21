@@ -187,7 +187,8 @@ void DeactivateSkillEntity(SkillEntity& entity) {
     entity.active = 0;
 }
 
-// 技能实体命中角色后统一走 ApplySkillDamage 并标记本次实体对该目标只命中一次。
+// 技能实体命中角色后统一走 ApplySkillDamage 并标记该目标处于本次连续接触中；
+// 调用方在接触断开后清除 hitMask 对应位，使下一次实际接触可以再次造成伤害。
 // 带击退的实体（手枪子弹/榴弹爆炸）在伤害后额外向躯干施加一次身体冲量。
 void HitActorWithEntity(World& world, SkillEntity& entity, int targetIndex, Vec2 point,
                         Vec2 normal) {
@@ -863,7 +864,8 @@ void ResolveThrownVsHeldWeapons(World& world, SkillEntity& thrown) {
 //   飞满有限射程才消散；其他新月冲击波可以把它推开。
 // - 投掷光剑：本身是武器本体，按武器规则不碰持有者与地形，可撞角色/武器（当前用刃部碰撞角色）。
 // - 新月冲击波：无限射程且无视地形，不会因碰撞消失（仅飞出地图外时回收）；对角色持续
-//   推着走（每 tick 推开直到不再重叠，伤害每目标一次），并推开手持武器、投掷光剑、光球
+//   推着走（每 tick 推开直到不再重叠；同一连续接触每目标只结算一次伤害，断开后再次接触
+//   可再次命中），并推开手持武器、投掷光剑、光球
 //   与其他批次的新月波，自身保持原速度前进。
 // - 手枪普通弹：抛物线飞行，无视平台地形，命中角色/手持武器或落到地图底部时消失；
 //   手枪射线考虑角色、武器和地形碰撞，榴弹碰撞后爆炸。
@@ -1287,7 +1289,7 @@ void StepSkillEntities(World& world) {
             continue;
         }
 
-        // 魔法棒小技能：星光场（一定范围内的星光点点，每目标一次碰撞伤害）。
+        // 魔法棒小技能：星光场（一定范围内的星光点点，同一连续接触每目标只结算一次伤害）。
         if (entity.kind == SKILL_ENTITY_MAGIC_WAND_STARS) {
             skill::UpdateMagicWandSkillEntity(world, ei);
             continue;
@@ -1448,18 +1450,16 @@ void StepSkillEntities(World& world) {
             entity.pos += entity.vel * DT;
             entity.traveled += Length(entity.vel) * DT;
 
-            // 光球不会因命中角色而消失：继续沿手方向飞到最大距离（有限射程），
-            // 每个目标每次光球只结算一次伤害（hitMask 去重），可依次穿过多个角色。
+            // 光球不会因命中角色而消失：继续沿手方向飞到最大距离（有限射程）。
+            // 同一连续接触只结算一次伤害；目标离开光球后清除掩码位，再次接触可再次命中。
             for (int ti = 0; ti < MAX_ACTORS; ++ti) {
                 if (ti == entity.ownerIndex) {
                     continue;
                 }
                 Actor& target = world.actors[ti];
-                if (target.active == 0 || target.dead != 0) {
-                    continue;
-                }
                 const uint8_t bit = static_cast<uint8_t>(1u << ti);
-                if ((entity.hitMask & bit) != 0) {
+                if (target.active == 0 || target.dead != 0) {
+                    entity.hitMask = static_cast<uint8_t>(entity.hitMask & ~bit);
                     continue;
                 }
                 Vec2 point{};
@@ -1467,6 +1467,10 @@ void StepSkillEntities(World& world) {
                 RefreshStickBodyCacheCurrentPose(world, target, actorBodies[ti]);
                 if (!FindCircleBodyOverlap(world, target, entity.pos, entity.radius, point, normal,
                                            nullptr, &actorBodies[ti].body)) {
+                    entity.hitMask = static_cast<uint8_t>(entity.hitMask & ~bit);
+                    continue;
+                }
+                if ((entity.hitMask & bit) != 0) {
                     continue;
                 }
                 HitActorWithEntity(world, entity, ti, point, normal);
@@ -1591,9 +1595,10 @@ void StepSkillEntities(World& world) {
             ResolveCrescentWaveWeaponPush(world, entity);
             ResolveCrescentWaveSkillEntityPush(world, ei, entity);
 
-            // 角色碰撞：伤害仍为每角色每道波只结算一次；但推开是持续的——只要角色
-            // 还与冲击波重叠，每 tick 都作为无限质量圆形实体把角色沿波前推开（推着走），
-            // 死亡布娃娃也会被持续推动但不结算伤害。冲击波自身位置/速度不变。
+            // 角色碰撞：同一次连续接触只结算一次伤害，接触断开后清除掩码位、再次接触可再次
+            // 命中；推开是持续的——只要角色还与冲击波重叠，每 tick 都作为无限质量圆形实体
+            // 把角色沿波前推开（推着走），死亡布娃娃也会被持续推动但不结算伤害。
+            // 冲击波自身位置/速度不变。
             for (int ti = 0; ti < MAX_ACTORS; ++ti) {
                 if (ti == entity.ownerIndex) {
                     continue;
@@ -1602,14 +1607,15 @@ void StepSkillEntities(World& world) {
                 if (target.active == 0) {
                     continue;
                 }
+                const uint8_t bit = static_cast<uint8_t>(1u << ti);
                 Vec2 point{};
                 Vec2 normal{};
                 RefreshStickBodyCacheCurrentPose(world, target, actorBodies[ti]);
                 if (!FindCircleBodyOverlap(world, target, entity.pos, entity.radius, point, normal,
                                            nullptr, &actorBodies[ti].body)) {
+                    entity.hitMask = static_cast<uint8_t>(entity.hitMask & ~bit);
                     continue;
                 }
-                const uint8_t bit = static_cast<uint8_t>(1u << ti);
                 if (target.dead == 0 && (entity.hitMask & bit) == 0) {
                     HitActorWithEntity(world, entity, ti, point, normal);
                 }

@@ -40,7 +40,7 @@ enum SkillEntityKind : uint8_t {
     SKILL_ENTITY_POISON_PUDDLE = 25,         // 毒药罐小技能2后续：持续 2 秒的毒液滩
     SKILL_ENTITY_POISON_JAR = 26,            // 毒药罐大招：抛物线毒气罐（有限射程/撞障碍爆炸）
     SKILL_ENTITY_POISON_CLOUD = 27,          // 毒药罐大招后续：持续 4 秒的毒物气团
-    SKILL_ENTITY_MAGIC_WAND_STARS = 28,      // 魔法棒小技能：一定范围内的星光点点（每目标一次碰撞伤害）
+    SKILL_ENTITY_MAGIC_WAND_STARS = 28,      // 魔法棒小技能：一定范围内的星光点点（同一连续接触每目标一次碰撞伤害）
 };
 
 // 激光枪专属技能实体：闪电 / 持续反射细小激光 / 三箭头预警后发射的粗激光。
@@ -52,7 +52,7 @@ struct SkillEntity {
     uint8_t ownerIndex = 0;  // 施放者角色槽位（渲染取使用者颜色）
     uint8_t weaponKind = 0;  // 来源武器类型（static_cast<uint8_t>(WeaponKind)）
     uint8_t phase = 0;       // 投掷光剑阶段：0=飞出，1=飞回
-    uint8_t hitMask = 0;     // 已造成伤害的角色位掩码（光球等每目标一次；投掷光剑接触断开后重新武装）
+    uint8_t hitMask = 0;     // 已造成伤害的角色位掩码（同一连续接触只结算一次；接触断开后清除对应位，再次接触可再次造成伤害）
     uint8_t spawnHitEffect = 0; // 命中时是否写入 HitEvent 播放既有武器打击特效
     uint8_t weaponHitMask = 0;  // 已与哪些角色武器发生过碰撞的位掩码
     uint8_t effectHitMask = 0;  // 已推开过的技能效果所属角色位掩码（光球/其他新月波，每波每目标一次）
