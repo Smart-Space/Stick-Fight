@@ -62,6 +62,8 @@ struct ReleaseSettings {
     std::string name = "Player";
     int colorIndex = 0;
     std::string weaponId = "katana";
+    bool botWeaponRandom = true;
+    std::string botWeaponId = "katana";
 };
 
 // Configurable title-screen metadata: config/default/app_info.json.
@@ -267,6 +269,12 @@ bool LoadReleaseSettings(const std::string& path, ReleaseSettings& out) {
         if (j.contains("weaponId") && j["weaponId"].is_string()) {
             out.weaponId = j["weaponId"].get<std::string>();
         }
+        if (j.contains("botWeaponRandom") && j["botWeaponRandom"].is_boolean()) {
+            out.botWeaponRandom = j["botWeaponRandom"].get<bool>();
+        }
+        if (j.contains("botWeaponId") && j["botWeaponId"].is_string()) {
+            out.botWeaponId = j["botWeaponId"].get<std::string>();
+        }
         return true;
     } catch (...) {
         return false;
@@ -284,6 +292,8 @@ bool SaveReleaseSettings(const std::string& path, const ReleaseSettings& setting
         j["name"] = settings.name;
         j["colorIndex"] = settings.colorIndex;
         j["weaponId"] = settings.weaponId;
+        j["botWeaponRandom"] = settings.botWeaponRandom;
+        j["botWeaponId"] = settings.botWeaponId;
         std::ofstream file(p, std::ios::trunc);
         if (!file) {
             return false;
@@ -667,11 +677,16 @@ struct ReleaseMenuLayout {
     Rectangle weaponButton{};
     Rectangle weaponPopup{};
     Rectangle botButtons[3]{};
+    float botWeaponLabelY = 0.0f;
+    Rectangle botWeaponModeButton{};
+    float botWeaponLabelYFixed = 0.0f;
+    Rectangle botWeaponButton{};
+    Rectangle botWeaponPopup{};
     Rectangle createLan{};
     Rectangle joinLan{};
 };
 
-ReleaseMenuLayout ComputeMenuLayout(float lw, float lh, int weaponCount) {
+ReleaseMenuLayout ComputeMenuLayout(float lw, float lh, int weaponCount, bool botWeaponRandom) {
     ReleaseMenuLayout L{};
     L.lw = lw;
     L.lh = lh;
@@ -714,7 +729,14 @@ ReleaseMenuLayout ComputeMenuLayout(float lw, float lh, int weaponCount) {
     for (int i = 0; i < 3; ++i) {
         L.botButtons[i] = {rightX, botY + static_cast<float>(i) * 54.0f, rightW, 46.0f};
     }
-    const float lanLabelY = botY + 3.0f * 54.0f + 14.0f;
+    L.botWeaponLabelY = botY + 3.0f * 54.0f + 14.0f;
+    L.botWeaponModeButton = {rightX, L.botWeaponLabelY + 22.0f, rightW, 40.0f};
+    L.botWeaponLabelYFixed = L.botWeaponModeButton.y + L.botWeaponModeButton.height + 14.0f;
+    L.botWeaponButton = {rightX, L.botWeaponLabelYFixed + 22.0f, rightW, 44.0f};
+    L.botWeaponPopup = release_ui::ComputeWeaponPopup(L.botWeaponButton, weaponCount);
+    const float lanLabelY = botWeaponRandom
+                                ? L.botWeaponModeButton.y + L.botWeaponModeButton.height + 18.0f
+                                : L.botWeaponButton.y + L.botWeaponButton.height + 14.0f;
     L.createLan = {rightX, lanLabelY + 24.0f, rightW, 46.0f};
     L.joinLan = {rightX, L.createLan.y + 56.0f, rightW, 46.0f};
     return L;
@@ -1306,6 +1328,19 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         settings.weaponId = weapons.weapons[static_cast<size_t>(selectedWeapon)].id;
     }
 
+    int selectedBotWeapon = selectedWeapon;
+    bool foundBotWeapon = false;
+    for (size_t i = 0; i < weapons.weapons.size(); ++i) {
+        if (weapons.weapons[i].id == settings.botWeaponId) {
+            selectedBotWeapon = static_cast<int>(i);
+            foundBotWeapon = true;
+            break;
+        }
+    }
+    if (!weapons.weapons.empty() && !foundBotWeapon) {
+        settings.botWeaponId = weapons.weapons[static_cast<size_t>(selectedBotWeapon)].id;
+    }
+
     auto SaveSettings = [&]() {
         if (!SaveReleaseSettings(settingsPath, settings)) {
             TraceLog(LOG_WARNING, "StickFight: failed to save user settings: %s",
@@ -1377,9 +1412,15 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
 
     bool nameEdit = false;
     release_ui::CustomizeUiState menuCustomize{};
+    release_ui::CustomizeUiState botWeaponCustomize{};
     release_ui::CustomizeUiState pauseCustomize{};
     float toastTimer = 0.0f;
     std::string toastText;
+
+    auto CloseMenuWeaponPopups = [&]() {
+        release_ui::CloseWeaponPopup(menuCustomize);
+        release_ui::CloseWeaponPopup(botWeaponCustomize);
+    };
 
     // LAN session state.
     SessionMode sessionMode = SessionMode::None;
@@ -1541,6 +1582,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         if (!weapons.weapons.empty()) {
             const int count = static_cast<int>(weapons.weapons.size());
             const int sel = std::clamp(selectedWeapon, 0, count - 1);
+            const int botSel = std::clamp(selectedBotWeapon, 0, count - 1);
             uint32_t rng = (world.match.rollSeed != 0u) ? world.match.rollSeed : 1u;
             rng ^= 0xB5297A4Du;
             if (rng == 0u) {
@@ -1553,7 +1595,9 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 }
                 int weaponIndex = sel;
                 if (i != 0) {
-                    weaponIndex = static_cast<int>(NextRandom(rng) % static_cast<uint32_t>(count));
+                    weaponIndex = settings.botWeaponRandom
+                                      ? static_cast<int>(NextRandom(rng) % static_cast<uint32_t>(count))
+                                      : botSel;
                 }
                 ApplyWeaponDef(world, actor, weapons.weapons[static_cast<size_t>(weaponIndex)], true);
             }
@@ -1756,7 +1800,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             lanWins[i] = 0;
         }
         hostIps.clear();
-        release_ui::CloseWeaponPopup(menuCustomize);
+        CloseMenuWeaponPopups();
         release_ui::CloseWeaponPopup(pauseCustomize);
         ClearHitEffects();
         ResetInputState();
@@ -1807,7 +1851,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             menuModal = MenuModal::None;
             dialogStatus.clear();
             nameEdit = false;
-            release_ui::CloseWeaponPopup(menuCustomize);
+            CloseMenuWeaponPopups();
             release_ui::CloseWeaponPopup(pauseCustomize);
             ResetInputState();
             return;
@@ -2034,7 +2078,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                     clientHasSnapshot = false;
                     clientRoundSerial = 0;
                     hostIps.clear();
-                    release_ui::CloseWeaponPopup(menuCustomize);
+                    CloseMenuWeaponPopups();
                     release_ui::CloseWeaponPopup(pauseCustomize);
                     ResetInputState();
                 }
@@ -2203,7 +2247,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         }
 
         const int weaponCount = static_cast<int>(weapons.weapons.size());
-        const ReleaseMenuLayout menuLayout = ComputeMenuLayout(lw, lh, weaponCount);
+        const ReleaseMenuLayout menuLayout =
+            ComputeMenuLayout(lw, lh, weaponCount, settings.botWeaponRandom);
         const ReleaseTitleLayout titleLayout = ComputeReleaseTitleLayout(lw, lh, s, appInfo);
         bool repoHovered = false;
 
@@ -2258,8 +2303,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 }
             } else {
                 if (IsKeyPressed(KEY_ESCAPE)) {
-                    if (menuCustomize.weaponPopupOpen) {
-                        release_ui::CloseWeaponPopup(menuCustomize);
+                    if (menuCustomize.weaponPopupOpen || botWeaponCustomize.weaponPopupOpen) {
+                        CloseMenuWeaponPopups();
                     } else if (nameEdit) {
                         nameEdit = false;
                         settings.name = SanitizeName(settings.name);
@@ -2301,20 +2346,32 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                         settings.name = SanitizeName(settings.name);
                         SaveSettings();
                     }
-                    release_ui::CloseWeaponPopup(menuCustomize);
+                    CloseMenuWeaponPopups();
                     OpenExternalUrl(appInfo.repository);
-                } else if (menuCustomize.weaponPopupOpen) {
+                } else if (menuCustomize.weaponPopupOpen || botWeaponCustomize.weaponPopupOpen) {
+                    const bool botWeaponPopup = botWeaponCustomize.weaponPopupOpen;
+                    release_ui::CustomizeUiState& popupState =
+                        botWeaponPopup ? botWeaponCustomize : menuCustomize;
+                    const Rectangle popup =
+                        botWeaponPopup ? menuLayout.botWeaponPopup : menuLayout.weaponPopup;
+                    const int popupWeapon = botWeaponPopup ? selectedBotWeapon : selectedWeapon;
                     const release_ui::WeaponPopupUpdate ev = release_ui::UpdateWeaponPopup(
-                        menuCustomize, menuLayout.weaponPopup, weaponCount, mouse, wheelMove,
-                        leftClick, leftDown);
+                        popupState, popup, weaponCount, mouse, wheelMove, leftClick, leftDown);
                     if (leftClick) {
                         if (ev.clickedWeapon >= 0) {
-                            if (ev.clickedWeapon != selectedWeapon) {
+                            if (botWeaponPopup) {
+                                if (ev.clickedWeapon != selectedBotWeapon) {
+                                    selectedBotWeapon = ev.clickedWeapon;
+                                    settings.botWeaponId =
+                                        weapons.weapons[static_cast<size_t>(selectedBotWeapon)].id;
+                                    SaveSettings();
+                                }
+                            } else if (ev.clickedWeapon != popupWeapon) {
                                 SelectWeapon(ev.clickedWeapon, false);
                             }
-                            release_ui::CloseWeaponPopup(menuCustomize);
+                            CloseMenuWeaponPopups();
                         } else if (!ev.keepOpen) {
-                            release_ui::CloseWeaponPopup(menuCustomize);
+                            CloseMenuWeaponPopups();
                         }
                     }
                 } else if (leftClick) {
@@ -2335,8 +2392,23 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                             handled = true;
                         }
                         if (!handled && PointInRect(mouse, menuLayout.weaponButton)) {
+                            release_ui::CloseWeaponPopup(botWeaponCustomize);
                             release_ui::OpenWeaponPopup(menuCustomize, menuLayout.weaponPopup,
                                                         weaponCount, selectedWeapon);
+                            handled = true;
+                        }
+                        if (!handled && PointInRect(mouse, menuLayout.botWeaponModeButton)) {
+                            settings.botWeaponRandom = !settings.botWeaponRandom;
+                            SaveSettings();
+                            CloseMenuWeaponPopups();
+                            handled = true;
+                        }
+                        if (!handled && !settings.botWeaponRandom &&
+                            PointInRect(mouse, menuLayout.botWeaponButton)) {
+                            release_ui::CloseWeaponPopup(menuCustomize);
+                            release_ui::OpenWeaponPopup(botWeaponCustomize,
+                                                        menuLayout.botWeaponPopup, weaponCount,
+                                                        selectedBotWeapon);
                             handled = true;
                         }
                         if (!handled && PointInRect(mouse, menuLayout.createLan)) {
@@ -2345,7 +2417,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                             dialogFocus = 0;
                             dialogStatus.clear();
                             menuModal = MenuModal::CreateLan;
-                            release_ui::CloseWeaponPopup(menuCustomize);
+                            CloseMenuWeaponPopups();
                             handled = true;
                         }
                         if (!handled && PointInRect(mouse, menuLayout.joinLan)) {
@@ -2354,7 +2426,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                             dialogFocus = 0;
                             dialogStatus.clear();
                             menuModal = MenuModal::JoinLan;
-                            release_ui::CloseWeaponPopup(menuCustomize);
+                            CloseMenuWeaponPopups();
                             handled = true;
                         }
                         if (!handled) {
@@ -2362,7 +2434,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                                 if (PointInRect(mouse, menuLayout.botButtons[i])) {
                                     StartSession(i + 1);
                                     nameEdit = false;
-                                    release_ui::CloseWeaponPopup(menuCustomize);
+                                    CloseMenuWeaponPopups();
                                     break;
                                 }
                             }
@@ -2772,6 +2844,21 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 DrawButton(menuLayout.botButtons[i], botLabels[i],
                            PointInRect(mouse, menuLayout.botButtons[i]), true, false, s, 18.0f);
             }
+            DrawTextLeft("BOT WEAPON", menuLayout.rightCard.x + 18.0f,
+                         menuLayout.botWeaponLabelY, 13.0f, kUiTextSecondary, s);
+            DrawButton(menuLayout.botWeaponModeButton,
+                       settings.botWeaponRandom ? "RANDOM" : "SPECIFIED",
+                       PointInRect(mouse, menuLayout.botWeaponModeButton),
+                       !settings.botWeaponRandom, false, s, 16.0f);
+            if (!settings.botWeaponRandom) {
+                DrawTextLeft("SPECIFIED WEAPON", menuLayout.rightCard.x + 18.0f,
+                             menuLayout.botWeaponLabelYFixed, 13.0f, kUiTextSecondary, s);
+                release_ui::DrawWeaponSelector(
+                    menuLayout.botWeaponButton, weapons, selectedBotWeapon, kEnemyRed,
+                    PointInRect(mouse, menuLayout.botWeaponButton) ||
+                        botWeaponCustomize.weaponPopupOpen,
+                    botWeaponCustomize.weaponPopupOpen, s);
+            }
             DrawTextLeft("LAN MULTIPLAYER", menuLayout.rightCard.x + 18.0f,
                          menuLayout.createLan.y - 28.0f, 13.0f, kUiTextSecondary, s);
             DrawButton(menuLayout.createLan, "CREATE LAN",
@@ -2783,6 +2870,10 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 release_ui::DrawWeaponPopup(menuCustomize, menuLayout.weaponPopup, weapons,
                                             selectedWeapon, PlayerColor(settings.colorIndex), mouse,
                                             s);
+            }
+            if (botWeaponCustomize.weaponPopupOpen && weaponCount > 0 && !dialogOpen) {
+                release_ui::DrawWeaponPopup(botWeaponCustomize, menuLayout.botWeaponPopup, weapons,
+                                            selectedBotWeapon, kEnemyRed, mouse, s);
             }
 
             if (toastTimer > 0.0f && !toastText.empty()) {
