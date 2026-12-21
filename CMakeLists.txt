@@ -144,6 +144,41 @@ if(WIN32)
   target_sources(StickFight PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/win_icon.rc")
 endif()
 
+# --- Standalone C++ map editor (tools/MapEditor.exe) -------------------------
+# 独立工具：只读写 .tmj，不参与游戏运行时；随仓库生成到 tools/，也随发行包发布。
+add_executable(MapEditor
+  tools/map_editor/src/main.cpp
+  tools/map_editor/src/core/model.cpp
+  tools/map_editor/src/platform/win_util.cpp
+  tools/map_editor/src/ui/theme.cpp
+  tools/map_editor/src/ui/editor.cpp
+  tools/map_editor/src/ui/properties.cpp
+  tools/map_editor/src/ui/canvas.cpp
+)
+target_include_directories(MapEditor PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tools/map_editor/src")
+target_link_libraries(MapEditor PRIVATE stickfight_imgui raylib nlohmann_json::nlohmann_json)
+if(WIN32)
+  target_link_libraries(MapEditor PRIVATE comdlg32 shell32)
+  target_sources(MapEditor PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/win_icon.rc")
+endif()
+sf_set_target_flags(MapEditor)
+if(WIN32)
+  if(MSVC)
+    target_link_options(MapEditor PRIVATE "/SUBSYSTEM:WINDOWS" "/ENTRY:mainCRTStartup")
+  else()
+    target_link_options(MapEditor PRIVATE "-mwindows")
+  endif()
+endif()
+set_target_properties(MapEditor PROPERTIES
+  VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+add_custom_command(TARGET MapEditor POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          "$<TARGET_FILE:MapEditor>"
+          "${CMAKE_CURRENT_SOURCE_DIR}/tools/MapEditor.exe"
+  COMMENT "Copying MapEditor.exe to tools/"
+)
+
 # Run from the exe directory (assets/ and config/ are copied next to the exe).
 set_target_properties(StickFight PROPERTIES
   VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:StickFight>"

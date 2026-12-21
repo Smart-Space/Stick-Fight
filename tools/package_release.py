@@ -97,20 +97,26 @@ def write_package(out_zip: Path, build_dir: Path, notices: str) -> None:
     release_dir = build_dir / "bin" / "Release"
     exe_path = release_dir / "StickFight.exe"
     bot_dll = release_dir / "bots" / "default_bot.dll"
+    editor_exe = release_dir / "MapEditor.exe"
     assets_dir = REPO_ROOT / "assets"
     config_dir = REPO_ROOT / "config" / "default"
     license_path = REPO_ROOT / "LICENSE"
     readme_path = REPO_ROOT / "README.md"
+    map_guide_path = REPO_ROOT / "docs" / "地图制作流程.md"
 
-    for path in (exe_path, bot_dll, assets_dir, config_dir, license_path, readme_path):
+    for path in (exe_path, bot_dll, editor_exe, assets_dir, config_dir, license_path, readme_path,
+                 map_guide_path):
         if not path.exists():
             fail(f"missing required file or directory: {path}")
     check_gui_subsystem(exe_path)
+    check_gui_subsystem(editor_exe)
 
     top = GAME_NAME
     with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
         zf.write(exe_path, f"{top}/StickFight.exe")
         zf.write(bot_dll, f"{top}/bots/default_bot.dll")
+        # 地图编辑器随游戏发布，保持与仓库一致的 tools/MapEditor.exe 目录结构。
+        zf.write(editor_exe, f"{top}/tools/MapEditor.exe")
         for folder, src_dir in (("assets", assets_dir), ("config/default", config_dir)):
             for path in sorted(src_dir.rglob("*")):
                 if path.is_file():
@@ -122,6 +128,7 @@ def write_package(out_zip: Path, build_dir: Path, notices: str) -> None:
         zf.write(license_path, f"{top}/LICENSE")
         zf.writestr(f"{top}/THIRD-PARTY-NOTICES.txt", notices.encode("utf-8"))
         zf.write(readme_path, f"{top}/README.md")
+        zf.write(map_guide_path, f"{top}/docs/{map_guide_path.name}")
 
 
 def main() -> int:

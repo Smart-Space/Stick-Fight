@@ -53,7 +53,18 @@ cmake --build --preset debug
 python tools/package_release.py
 ```
 
-脚本会在 `dist/` 生成 `StickFight-v<版本>-win64.zip`（含 exe、`bots/`、`assets/`、`config/default/`、空 `config/user/`、`LICENSE`、第三方声明与 README），并检查 Release exe 为无控制台黑框的 GUI 子系统。
+脚本会在 `dist/` 生成 `StickFight-v<版本>-win64.zip`（含 exe、`bots/`、`tools/MapEditor.exe` 地图编辑器、`docs/地图制作流程.md`、`assets/`、`config/default/`、空 `config/user/`、`LICENSE`、第三方声明与 README），并检查 Release 的 `StickFight.exe` 与 `MapEditor.exe` 均为无控制台黑框的 GUI 子系统。
+
+## 地图编辑器
+
+地图编辑器 C++ 源码位于 `tools/map_editor/`，构建目标为 `MapEditor`（Debug/Release 构建都会自动把它复制到 `tools/MapEditor.exe`）。它使用中文界面并支持高 DPI 缩放：
+
+```powershell
+.\tools\MapEditor.exe
+.\tools\MapEditor.exe assets\maps\arena.tmj
+```
+
+功能与 `tools/map_editor.py` 一致（旧脚本保留作参考）：瓦片绘制、对象放置/选择/拖动/删除、属性编辑、移动平台绑定提示、撤销/重做、地图尺寸调整以及 `.tmj` 读写。更详细的说明见 `docs/地图制作流程.md`。
 
 ## 许可证
 
