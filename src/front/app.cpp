@@ -57,6 +57,12 @@ std::string NormalizeSlashes(std::string s) {
     return s;
 }
 
+std::string LowerAscii(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s;
+}
+
 auto IsDir = [](const fs::path& p) {
     std::error_code ec;
     return fs::is_directory(p, ec) && !ec;
@@ -133,6 +139,48 @@ std::vector<front::MapEntry> DiscoverMaps(const fs::path& dir) {
               [](const front::MapEntry& a, const front::MapEntry& b) { return a.name < b.name; });
     return entries;
 }
+
+// Debug CLI `map <name>`：按路径/文件名/相对路径（忽略大小写）在已发现地图中查找。
+std::string ResolveDebugMapArg(const std::string& root, const std::string& name,
+                               const std::vector<front::MapEntry>& maps) {
+    if (name.empty()) {
+        return {};
+    }
+    std::error_code ec;
+    const fs::path raw = PathFromUtf8(name);
+    if (fs::is_regular_file(raw, ec) && !ec) {
+        return Utf8FromPath(fs::absolute(raw, ec));
+    }
+    if (raw.is_relative()) {
+        const fs::path underRoot = PathFromUtf8(root) / raw;
+        ec.clear();
+        if (fs::is_regular_file(underRoot, ec) && !ec) {
+            return Utf8FromPath(fs::absolute(underRoot, ec));
+        }
+    }
+    const std::string target = LowerAscii(NormalizeSlashes(name));
+    for (const front::MapEntry& entry : maps) {
+        if (entry.path.empty()) {
+            continue;
+        }
+        const fs::path p = PathFromUtf8(entry.path);
+        const std::string rel = LowerAscii(NormalizeSlashes(entry.name));
+        const std::string filename = LowerAscii(Utf8FromPath(p.filename()));
+        const std::string stem = LowerAscii(Utf8FromPath(p.stem()));
+        if (rel == target || filename == target || stem == target) {
+            return entry.path;
+        }
+        const size_t dot = rel.rfind('.');
+        if (dot != std::string::npos && rel.substr(0, dot) == target) {
+            return entry.path;
+        }
+        const size_t fdot = filename.rfind('.');
+        if (fdot != std::string::npos && filename.substr(0, fdot) == target) {
+            return entry.path;
+        }
+    }
+    return {};
+}
 #endif
 
 // Debug：优先定位源码仓库根目录，让 F1 面板保存写回项目文件；
@@ -183,7 +231,13 @@ void ApplyWindowIcon(const std::string& root) {
 
 } // namespace
 
-int RunApp() {
+int RunApp(int argc, char** argv) {
+    std::vector<std::string> cliArgs;
+    for (int i = 1; i < argc && argv != nullptr; ++i) {
+        if (argv[i] != nullptr) {
+            cliArgs.emplace_back(argv[i]);
+        }
+    }
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT | FLAG_MSAA_4X_HINT | FLAG_WINDOW_HIDDEN);
     InitWindow(1280, 800, "StickFight");
     if (!IsWindowReady()) {
@@ -346,7 +400,7 @@ int RunApp() {
 #if !defined(SF_DEBUG_UI) || !SF_DEBUG_UI
     // D13：Release 走完整菜单/对局流程；Debug 继续使用下方 F1 调参直开流程。
     {
-        const int releaseCode = front::RunReleaseApp(root, weapons, liveTune, botHost);
+        const int releaseCode = front::RunReleaseApp(root, weapons, liveTune, botHost, cliArgs);
         botHost.Shutdown();
         front::audio::Shutdown();
         CloseWindow();
@@ -601,6 +655,36 @@ int RunApp() {
             }
         }
     };
+
+    // Debug CLI `map <name>`：直接以 3 Bot 模式载入指定地图（Bot 静止，仅玩家操控）。
+#if defined(SF_DEBUG_UI) && SF_DEBUG_UI
+    {
+        std::string cliMapName;
+        for (size_t i = 0; i + 1 < cliArgs.size(); ++i) {
+            if (cliArgs[i] == "map") {
+                cliMapName = cliArgs[i + 1];
+                break;
+            }
+        }
+        if (!cliMapName.empty()) {
+            const std::string resolved = ResolveDebugMapArg(root, cliMapName, uiState.maps);
+            if (!resolved.empty()) {
+                currentMapPath = resolved;
+                uiState.selectedBotModule = 0; // Idle：Bot 不行动
+                for (size_t i = 0; i < uiState.maps.size(); ++i) {
+                    if (NormalizeSlashes(uiState.maps[i].path) == NormalizeSlashes(currentMapPath)) {
+                        uiState.selectedMap = static_cast<int>(i);
+                        break;
+                    }
+                }
+                TraceLog(LOG_INFO, "CLI map test mode on %s", currentMapPath.c_str());
+            } else {
+                statusMessage = "Map not found: " + cliMapName;
+                TraceLog(LOG_WARNING, "CLI map not found: %s", cliMapName.c_str());
+            }
+        }
+    }
+#endif
 
     uiState.currentMapName = MapLabel(currentMapPath);
     resetToLive();

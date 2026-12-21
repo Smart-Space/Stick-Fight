@@ -124,6 +124,85 @@ std::string MapDisplayLabel(const std::string& path) {
     return MapDisplayLabelFromName(MapStemFromPath(path).c_str());
 }
 
+std::string LowerAscii(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s;
+}
+
+std::string NormalizeSlashes(std::string s) {
+    std::replace(s.begin(), s.end(), '\\', '/');
+    return s;
+}
+
+// 解析 CLI `map <name>`：支持绝对/相对路径、assets/maps 下相对路径、文件名或地图名（忽略大小写）。
+std::string ResolveMapArgument(const std::string& root, const std::string& name) {
+    if (name.empty()) {
+        return {};
+    }
+    std::error_code ec;
+    const fs::path raw = PathFromUtf8(name);
+    if (fs::is_regular_file(raw, ec) && !ec) {
+        const fs::path abs = fs::absolute(raw, ec);
+        return Utf8FromPath(ec ? raw : abs);
+    }
+    if (raw.is_relative()) {
+        const fs::path underRoot = PathFromUtf8(root) / raw;
+        ec.clear();
+        if (fs::is_regular_file(underRoot, ec) && !ec) {
+            const fs::path abs = fs::absolute(underRoot, ec);
+            return Utf8FromPath(ec ? underRoot : abs);
+        }
+    }
+
+    const fs::path mapsDir = PathFromUtf8(root + "assets/maps");
+    ec.clear();
+    if (!fs::is_directory(mapsDir, ec) || ec) {
+        return {};
+    }
+    const std::string target = LowerAscii(NormalizeSlashes(name));
+    std::string bestPath;
+    int bestScore = 100;
+    for (fs::recursive_directory_iterator it(mapsDir, fs::directory_options::skip_permission_denied,
+                                            ec),
+         end;
+         !ec && it != end; it.increment(ec)) {
+        const fs::path& p = it->path();
+        if (!fs::is_regular_file(p, ec) || ec) {
+            continue;
+        }
+        std::string ext = LowerAscii(Utf8FromPath(p.extension()));
+        if (ext != ".tmj" && ext != ".json" && ext != ".txt") {
+            continue;
+        }
+        std::error_code relEc;
+        const fs::path relPath = fs::relative(p, mapsDir, relEc);
+        const std::string rel = LowerAscii(
+            NormalizeSlashes((!relEc && !relPath.empty()) ? Utf8FromPath(relPath)
+                                                          : Utf8FromPath(p.filename())));
+        const std::string filename = LowerAscii(Utf8FromPath(p.filename()));
+        const std::string stem = LowerAscii(Utf8FromPath(p.stem()));
+        int score = 100;
+        auto stripExt = [](const std::string& value) {
+            const size_t dot = value.rfind('.');
+            return dot == std::string::npos ? value : value.substr(0, dot);
+        };
+        if (rel == target || stripExt(rel) == target) {
+            score = 0;
+        } else if (filename == target || stripExt(filename) == target) {
+            score = 1;
+        } else if (stem == target) {
+            score = 2;
+        }
+        const std::string candidate = Utf8FromPath(p);
+        if (score < bestScore || (score == bestScore && (bestPath.empty() || candidate < bestPath))) {
+            bestScore = score;
+            bestPath = candidate;
+        }
+    }
+    return bestPath;
+}
+
 void CopyMapName(char* dst, size_t dstSize, const std::string& path) {
     if (dst == nullptr || dstSize == 0) {
         return;
@@ -1189,7 +1268,7 @@ SfBotParams MakeReleaseBotParams() {
 } // namespace release_detail
 
 int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune,
-                  BotHost& botHost) {
+                  BotHost& botHost, const std::vector<std::string>& args) {
     using namespace release_detail;
 
     const std::string settingsPath = root + "config/user/settings.json";
@@ -1280,6 +1359,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     ReleaseSessionStats stats{};
     bool paused = false;
     int currentBotCount = 3;
+    bool mapTestMode = false;      // CLI `map <name>`：Bot 保持静止，仅玩家操控角色
+    std::string pinnedMapPath;     // CLI `map <name>`：整场固定在该地图
     std::string currentMapPath;
     std::string currentMapLabel = "MAP: UNKNOWN";
     uint32_t shuffleCounter = 0;
@@ -1342,7 +1423,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
 
     auto RebuildBots = [&]() {
         botHost.DestroyAll();
-        if (botHost.ModuleCount() <= 0) {
+        if (mapTestMode || botHost.ModuleCount() <= 0) {
             return;
         }
         for (int i = 1; i < MAX_ACTORS; ++i) {
@@ -1444,7 +1525,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     };
 
     auto StartRound = [&]() {
-        currentMapPath = mapPool.TakeNext();
+        currentMapPath = pinnedMapPath.empty() ? mapPool.TakeNext() : pinnedMapPath;
         currentMapLabel = MapDisplayLabel(currentMapPath);
         MatchSetup setup{};
         setup.mode = MATCH_BOT_1V3;
@@ -1645,6 +1726,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         }
         lan.Stop();
         sessionMode = SessionMode::None;
+        mapTestMode = false;
+        pinnedMapPath.clear();
         lanConnecting = false;
         menuModal = MenuModal::None;
         dialogStatus.clear();
@@ -1747,15 +1830,17 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     auto StepWorldTick = [&]() {
         InputCmd cmds[MAX_ACTORS] = {};
         cmds[0] = ConsumeInput();
-        const SfBotParams botParams = MakeReleaseBotParams();
-        for (int i = 1; i < MAX_ACTORS; ++i) {
-            if (world.actors[i].active == 0) {
-                continue;
-            }
-            if (botHost.ModuleCount() > 0) {
-                cmds[i] = botHost.Think(0, i, world, botParams);
-            } else {
-                cmds[i] = ThinkBot(world, i);
+        if (!mapTestMode) {
+            const SfBotParams botParams = MakeReleaseBotParams();
+            for (int i = 1; i < MAX_ACTORS; ++i) {
+                if (world.actors[i].active == 0) {
+                    continue;
+                }
+                if (botHost.ModuleCount() > 0) {
+                    cmds[i] = botHost.Think(0, i, world, botParams);
+                } else {
+                    cmds[i] = ThinkBot(world, i);
+                }
             }
         }
         world.tune = tune;
@@ -2017,6 +2102,30 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             }
         }
     };
+
+    // CLI `map <name>`：跳过菜单直接以 3 Bot 模式进入指定地图（Bot 静止）。
+    {
+        std::string cliMapName;
+        for (size_t i = 0; i + 1 < args.size(); ++i) {
+            if (args[i] == "map") {
+                cliMapName = args[i + 1];
+                break;
+            }
+        }
+        if (!cliMapName.empty()) {
+            const std::string resolved = ResolveMapArgument(root, cliMapName);
+            if (!resolved.empty()) {
+                pinnedMapPath = resolved;
+                mapTestMode = true;
+                StartSession(3);
+                TraceLog(LOG_INFO, "StickFight: CLI map test mode on %s", resolved.c_str());
+            } else {
+                toastText = "Map not found: " + cliMapName;
+                toastTimer = 3.5f;
+                TraceLog(LOG_WARNING, "StickFight: CLI map not found: %s", cliMapName.c_str());
+            }
+        }
+    }
 
     SetTargetFPS(240);
     SetExitKey(KEY_NULL); // Release 用 ESC 打开暂停弹窗，避免 raylib 默认退出窗口

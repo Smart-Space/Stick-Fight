@@ -33,6 +33,7 @@ import copy
 import ctypes
 import json
 import math
+import subprocess
 import sys
 import tkinter as tk
 from pathlib import Path
@@ -1484,6 +1485,9 @@ class MapEditorApp:
         )
         zoom_box.pack(side=tk.LEFT)
         zoom_box.bind("<<ComboboxSelected>>", self._on_zoom_changed)
+        ttk.Button(toolbar, text="测试地图", command=self.cmd_test_map).pack(
+            side=tk.RIGHT, padx=2
+        )
         ttk.Label(
             toolbar,
             text="Ctrl+Z/Y 撤销重做 · Ctrl+S 保存 · Ctrl+D 复制 · Delete 删除",
@@ -1907,6 +1911,43 @@ class MapEditorApp:
     def _default_dir() -> Path:
         candidate = Path(__file__).resolve().parent.parent / "assets" / "maps"
         return candidate if candidate.exists() else Path.cwd()
+
+    @staticmethod
+    def _find_game_exe() -> Path | None:
+        """查找游戏本体：打包目录的 StickFight.exe，或仓库 build 下的 Release/Debug 构建。"""
+        root = Path(__file__).resolve().parent.parent
+        for candidate in (
+            root / "StickFight.exe",
+            root / "build" / "bin" / "Release" / "StickFight.exe",
+            root / "build" / "bin" / "Debug" / "StickFight.exe",
+        ):
+            if candidate.is_file():
+                return candidate
+        return None
+
+    def cmd_test_map(self) -> None:
+        """先保存地图，再启动游戏本体以 `map <name>` 参数进入 3 Bot 地图测试模式。"""
+        if not self.cmd_save():
+            return
+        map_path = self.mapdoc.path
+        if map_path is None:
+            return
+        exe = self._find_game_exe()
+        if exe is None:
+            messagebox.showerror(
+                "找不到游戏本体",
+                "未找到 StickFight.exe。\n请先构建游戏（Release 或 Debug）后再测试地图。",
+            )
+            return
+        try:
+            subprocess.Popen(
+                [str(exe), "map", str(map_path.resolve())],
+                cwd=str(exe.parent),
+            )
+        except OSError as exc:
+            messagebox.showerror("启动游戏失败", str(exc))
+            return
+        self._set_status(f"已保存并用 3 Bot 测试模式启动游戏：{map_path.name}（Bot 静止）")
 
     # --- Event wrappers -----------------------------------------------------
 

@@ -53,7 +53,9 @@ cmake --build --preset debug
 python tools/package_release.py
 ```
 
-脚本会在 `dist/` 生成 `StickFight-v<版本>-win64.zip`（含 exe、`bots/`、`assets/`、`config/default/`、空 `config/user/`、`LICENSE`、第三方声明与 README），并检查 Release exe 为无控制台黑框的 GUI 子系统。
+脚本会在 `dist/` 生成 `StickFight-v<版本>-win64.zip`（含 exe、`bots/`、`assets/`、`config/default/`、空 `config/user/`、`tools/map_editor.py`、`docs/地图制作流程.md`、`LICENSE`、第三方声明与 README），并检查 Release exe 为无控制台黑框的 GUI 子系统。
+
+Release 本体支持命令行参数 `map <name>`：跳过菜单，直接以 3 Bot 模式进入指定地图测试。
 
 ## 许可证
 

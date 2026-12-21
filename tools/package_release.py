@@ -101,8 +101,11 @@ def write_package(out_zip: Path, build_dir: Path, notices: str) -> None:
     config_dir = REPO_ROOT / "config" / "default"
     license_path = REPO_ROOT / "LICENSE"
     readme_path = REPO_ROOT / "README.md"
+    map_editor_path = REPO_ROOT / "tools" / "map_editor.py"
+    map_guide_path = REPO_ROOT / "docs" / "地图制作流程.md"
 
-    for path in (exe_path, bot_dll, assets_dir, config_dir, license_path, readme_path):
+    for path in (exe_path, bot_dll, assets_dir, config_dir, license_path, readme_path,
+                 map_editor_path, map_guide_path):
         if not path.exists():
             fail(f"missing required file or directory: {path}")
     check_gui_subsystem(exe_path)
@@ -119,6 +122,8 @@ def write_package(out_zip: Path, build_dir: Path, notices: str) -> None:
         info = zipfile.ZipInfo(f"{top}/config/user/")
         info.external_attr = 0o40755 << 16
         zf.writestr(info, b"")
+        zf.write(map_editor_path, f"{top}/tools/map_editor.py")
+        zf.write(map_guide_path, f"{top}/docs/地图制作流程.md")
         zf.write(license_path, f"{top}/LICENSE")
         zf.writestr(f"{top}/THIRD-PARTY-NOTICES.txt", notices.encode("utf-8"))
         zf.write(readme_path, f"{top}/README.md")
