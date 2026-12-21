@@ -111,118 +111,6 @@ Vec2 FindShieldCenter(const World& world, int actorIndex, const StickSkeleton& s
     return (actor.weaponHand != 0) ? skeleton.handR : skeleton.handL;
 }
 
-// 圆形飞盾 vs 地形格子：返回圆与实心块的重叠法向（从块指向圆心）与穿透深度。
-bool ShieldCircleTileContact(Vec2 center, float radius, int tx, int ty, Vec2& outNormal,
-                             float& outDepth) {
-    const float minX = static_cast<float>(tx * TILE_SIZE);
-    const float maxX = static_cast<float>((tx + 1) * TILE_SIZE);
-    const float minY = static_cast<float>(ty * TILE_SIZE);
-    const float maxY = static_cast<float>((ty + 1) * TILE_SIZE);
-    const float qx = Clamp(center.x, minX, maxX);
-    const float qy = Clamp(center.y, minY, maxY);
-    const Vec2 delta{center.x - qx, center.y - qy};
-    const float distSq = LengthSq(delta);
-    if (distSq >= radius * radius) {
-        return false;
-    }
-    if (distSq > 1e-10f) {
-        const float dist = std::sqrt(distSq);
-        outNormal = delta / dist;
-        outDepth = radius - dist;
-        return true;
-    }
-    const float dl = center.x - minX;
-    const float dr = maxX - center.x;
-    const float db = center.y - minY;
-    const float dt = maxY - center.y;
-    const float m = std::min(std::min(dl, dr), std::min(db, dt));
-    if (m == dt) {
-        outNormal = {0.0f, 1.0f};
-        outDepth = radius + dt;
-    } else if (m == db) {
-        outNormal = {0.0f, -1.0f};
-        outDepth = radius + db;
-    } else if (m == dl) {
-        outNormal = {-1.0f, 0.0f};
-        outDepth = radius + dl;
-    } else {
-        outNormal = {1.0f, 0.0f};
-        outDepth = radius + dr;
-    }
-    return true;
-}
-
-// 飞盾撞地形（墙/实心块/平台/地图边界）反弹；平台对所有方向都视为实心碰撞体，
-// 命中则把位置推出并反射速度。
-bool ResolveShieldTerrainBounce(const World& world, SkillEntity& entity, float radius) {
-    bool found = false;
-    float bestDepth = 0.0f;
-    Vec2 bestNormal{};
-    auto consider = [&](Vec2 normal, float depth) {
-        if (depth <= 0.0f) {
-            return;
-        }
-        if (!found || depth > bestDepth) {
-            found = true;
-            bestDepth = depth;
-            bestNormal = normal;
-        }
-    };
-
-    const float worldW = static_cast<float>(world.map.width * TILE_SIZE);
-    const float worldH = static_cast<float>(world.map.height * TILE_SIZE);
-    if (entity.pos.x - radius < 0.0f) {
-        consider({1.0f, 0.0f}, radius - entity.pos.x);
-    }
-    if (entity.pos.x + radius > worldW) {
-        consider({-1.0f, 0.0f}, entity.pos.x + radius - worldW);
-    }
-    if (entity.pos.y - radius < 0.0f) {
-        consider({0.0f, 1.0f}, radius - entity.pos.y);
-    }
-    if (entity.pos.y + radius > worldH) {
-        consider({0.0f, -1.0f}, entity.pos.y + radius - worldH);
-    }
-
-    const int tx0 = std::max(0, static_cast<int>(std::floor((entity.pos.x - radius) / TILE_SIZE)));
-    const int tx1 = std::min(world.map.width - 1, static_cast<int>(std::floor((entity.pos.x + radius) / TILE_SIZE)));
-    const int ty0 = std::max(0, static_cast<int>(std::floor((entity.pos.y - radius) / TILE_SIZE)));
-    const int ty1 = std::min(world.map.height - 1, static_cast<int>(std::floor((entity.pos.y + radius) / TILE_SIZE)));
-    for (int ty = ty0; ty <= ty1; ++ty) {
-        for (int tx = tx0; tx <= tx1; ++tx) {
-            // 飞盾与平台/实心块：平台对飞盾同样按完整实体参与反弹（四面均可撞）。
-            if (world.map.solid[ty][tx] == 0 && world.map.oneWay[ty][tx] == 0) {
-                continue;
-            }
-            Vec2 normal{};
-            float depth = 0.0f;
-            if (ShieldCircleTileContact(entity.pos, radius, tx, ty, normal, depth)) {
-                consider(normal, depth);
-            }
-        }
-    }
-    // 旋转板对武器技能按单向平台处理：正面反弹，背面穿过。
-    Vec2 boardNormal{};
-    float boardDepth = 0.0f;
-    int boardIndex = -1;
-    if (CircleRotatingBoardContact(world, entity.pos, radius, entity.vel * DT, true, boardNormal,
-                                   boardDepth, boardIndex)) {
-        consider(boardNormal, boardDepth);
-    }
-
-    if (!found) {
-        return false;
-    }
-    entity.pos += bestNormal * (bestDepth + 0.15f);
-    const float vn = Dot(entity.vel, bestNormal);
-    if (vn < 0.0f) {
-        const float rest = Clamp(entity.restitution, 0.0f, 0.98f);
-        entity.vel -= bestNormal * ((1.0f + rest) * vn);
-        ++entity.bounceCount;
-    }
-    return true;
-}
-
 // 圆形飞盾 vs 一个角色的身体节点：返回最深重叠节点与从节点指向飞盾的法向。
 bool FindShieldBodyOverlap(const World& world, const Actor& actor, Vec2 center, float radius,
                            Vec2& outPoint, Vec2& outNormal, BodyNode& outNode, float& outDepth) {
@@ -346,21 +234,11 @@ void ResolveShieldVsThrownEntities(World& world, SkillEntity& entity, int selfIn
             continue;
         }
         SkillEntity& other = world.skillEntities[i];
-        if (other.active == 0 || other.ownerIndex == entity.ownerIndex) {
+        if (other.active == 0 || other.ownerIndex == entity.ownerIndex ||
+            (entity.collisionMask & other.collisionLayer) == 0) {
             continue;
         }
-        if (other.kind != SKILL_ENTITY_THROWN_WEAPON && other.kind != SKILL_ENTITY_SHIELD_THROWN &&
-            other.kind != SKILL_ENTITY_PISTOL_GRENADE &&
-            other.kind != SKILL_ENTITY_POISON_JAR &&
-            other.kind != SKILL_ENTITY_METEOR_HAMMER_FAR &&
-            other.kind != SKILL_ENTITY_METEOR_HAMMER_ANCHOR &&
-            other.kind != SKILL_ENTITY_METEOR_HAMMER_FAN) {
-            continue;
-        }
-        float otherRadius = std::max(3.0f, other.radius);
-        if (other.kind == SKILL_ENTITY_THROWN_WEAPON) {
-            otherRadius = std::max(3.0f, std::max(other.bladeRadius, other.length * 0.22f));
-        }
+        const float otherRadius = SkillApproxRadius(other, 3.0f, 0.22f);
         const Vec2 delta = entity.pos - other.pos;
         const float rSum = radius + otherRadius;
         const float distSq = LengthSq(delta);
@@ -417,15 +295,6 @@ void EmitShieldSmoke(World& world, const SkillEntity& ring, const SkillEntity& t
     world.hitEventHead = (world.hitEventHead + 1u) % static_cast<uint32_t>(MAX_HIT_EVENTS);
 }
 
-bool ShieldRingBouncesEntity(uint8_t kind) {
-    // 实体武器/飞盾/榴弹/毒气罐/流星锤被光圈弹开；能量类与区域类技能被光圈直接消除。
-    return kind == SKILL_ENTITY_THROWN_WEAPON || kind == SKILL_ENTITY_SHIELD_THROWN ||
-           kind == SKILL_ENTITY_PISTOL_GRENADE || kind == SKILL_ENTITY_POISON_JAR ||
-           kind == SKILL_ENTITY_METEOR_HAMMER_FAR ||
-           kind == SKILL_ENTITY_METEOR_HAMMER_ANCHOR ||
-           kind == SKILL_ENTITY_METEOR_HAMMER_FAN;
-}
-
 } // namespace
 
 namespace skill {
@@ -459,6 +328,7 @@ bool ActivateShieldSmall(World& world, int actorIndex, const StickSkeleton& skel
         const float radius = std::max(kShieldThrowRadiusMin, length * kShieldThrowRadiusScale);
         const float releaseAngle = WrapAngle(actor.weaponPose.angle);
         entity->kind = SKILL_ENTITY_SHIELD_THROWN;
+        ConfigureSkillCollision(*entity);
         entity->ownerIndex = static_cast<uint8_t>(actorIndex);
         entity->weaponKind = static_cast<uint8_t>(WeaponKind::Shield);
         entity->phase = 0; // 0 = 飞出弹射，1 = 飞回持有者
@@ -499,6 +369,7 @@ bool ActivateShieldSmall(World& world, int actorIndex, const StickSkeleton& skel
         return false;
     }
     entity->kind = SKILL_ENTITY_CRESCENT_WAVE;
+    ConfigureSkillCollision(*entity);
     entity->ownerIndex = static_cast<uint8_t>(actorIndex);
     entity->weaponKind = static_cast<uint8_t>(WeaponKind::Shield);
     entity->phase = 0;
@@ -544,6 +415,7 @@ bool ActivateShieldUltimate(World& world, int actorIndex, const StickSkeleton& s
         return false;
     }
     entity->kind = SKILL_ENTITY_SHIELD_RING;
+    ConfigureSkillCollision(*entity);
     entity->ownerIndex = static_cast<uint8_t>(actorIndex);
     entity->weaponKind = static_cast<uint8_t>(WeaponKind::Shield);
     entity->phase = 0;
@@ -582,7 +454,7 @@ void UpdateShieldThrown(World& world, int entityIndex) {
         for (int sub = 0; sub < kShieldThrowTerrainSubSteps; ++sub) {
             entity.pos += entity.vel * subDt;
             entity.traveled += Length(entity.vel) * subDt;
-            ResolveShieldTerrainBounce(world, entity, radius);
+            ResolveCircleTerrainBounce(world, entity, radius, TCOL_MASK_WEAPON_BOUNCE_ALL);
         }
         ResolveShieldActors(world, entity, radius);
         ResolveShieldHeldWeapons(world, entity, radius);
@@ -709,10 +581,7 @@ void UpdateShieldRing(World& world, int entityIndex) {
         if (((lo ? entity.effectHitLo : entity.effectHitHi) & bit) != 0) {
             continue;
         }
-        float otherRadius = std::max(4.0f, other.radius);
-        if (other.kind == SKILL_ENTITY_THROWN_WEAPON) {
-            otherRadius = std::max(4.0f, std::max(other.bladeRadius, other.length * 0.25f));
-        }
+        const float otherRadius = SkillApproxRadius(other, 4.0f, 0.25f);
         const Vec2 delta = other.pos - entity.origin;
         const float dist = Length(delta);
         if (dist > entity.radius + otherRadius) {
@@ -723,7 +592,7 @@ void UpdateShieldRing(World& world, int entityIndex) {
         } else {
             entity.effectHitHi |= bit;
         }
-        if (ShieldRingBouncesEntity(other.kind)) {
+        if ((other.collisionFlags & SCF_RING_BOUNCE) != 0) {
             Vec2 away = (dist > 1e-4f) ? (delta / dist) : entity.dir;
             if (LengthSq(away) < 1e-6f) {
                 away = {1.0f, 0.0f};

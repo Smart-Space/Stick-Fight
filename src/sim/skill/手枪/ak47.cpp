@@ -63,6 +63,7 @@ Vec2 AkMuzzle(const Actor& actor, const StickSkeleton& skeleton, Vec2& outDirect
 void InitAkBullet(SkillEntity& entity, int actorIndex, uint8_t kind, Vec2 origin, Vec2 direction,
                   float speed, float radius, int damage) {
     entity.kind = kind;
+    ConfigureSkillCollision(entity);
     entity.ownerIndex = static_cast<uint8_t>(actorIndex);
     entity.weaponKind = static_cast<uint8_t>(WeaponKind::AK47);
     entity.spawnHitEffect = 1; // 命中写入 HitEvent，渲染层按 AK47 复用手机枪打击特效

@@ -206,6 +206,7 @@ bool ActivateHammerSmall(World& world, int actorIndex, const StickSkeleton& skel
         // 复用盾牌飞掷实体：可弹射并飞回的投掷武器本体，推进逻辑与武器无关；
         // 渲染层按 weaponKind 画锤子而不是盾牌。
         entity->kind = SKILL_ENTITY_SHIELD_THROWN;
+        ConfigureSkillCollision(*entity);
         entity->ownerIndex = static_cast<uint8_t>(actorIndex);
         entity->weaponKind = static_cast<uint8_t>(WeaponKind::Hammer);
         entity->phase = 0; // 0 = 飞出弹射，1 = 飞回持有者
@@ -250,6 +251,7 @@ bool ActivateHammerSmall(World& world, int actorIndex, const StickSkeleton& skel
         handDir, {static_cast<float>(actor.facing >= 0 ? 1 : -1), 0.0f});
     const Vec2 end = handPos + dir * kHammerLightningRange;
     entity->kind = SKILL_ENTITY_LASER_LIGHTNING; // 复用激光枪闪电的推进与渲染
+    ConfigureSkillCollision(*entity);
     entity->ownerIndex = static_cast<uint8_t>(actorIndex);
     entity->weaponKind = static_cast<uint8_t>(WeaponKind::Hammer);
     entity->spawnHitEffect = 1;
@@ -288,6 +290,7 @@ bool ActivateHammerUltimate(World& world, int actorIndex, const StickSkeleton& s
         return false;
     }
     entity->kind = SKILL_ENTITY_HAMMER_ULT;
+    ConfigureSkillCollision(*entity);
     entity->ownerIndex = static_cast<uint8_t>(actorIndex);
     entity->weaponKind = static_cast<uint8_t>(WeaponKind::Hammer);
     entity->spawnHitEffect = 1;

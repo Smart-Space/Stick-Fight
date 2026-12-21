@@ -1,0 +1,494 @@
+#include <algorithm>
+#include <cmath>
+
+#include "sim/sim.h"
+#include "sim/skill/skill_collision.h"
+#include "sim/types.h"
+#include "sim/world.h"
+
+namespace sf {
+
+namespace {
+
+// 形状采样参数与迁移前各系统保持一致。
+constexpr int kSkillCollisionPistolSpinSamples = 6;   // 通用子弹：投掷武器刃部采样点
+constexpr int kSkillCollisionPhysicalSpinSamples = 5; // 冰锥物理：投掷武器刃部采样点
+constexpr int kSkillCollisionPhysicalShardSamples = 4; // 冰锥物理：冰刺带胶囊采样点
+constexpr int kSkillCollisionLaserCapsuleSamples = 4; // 激光反射：线性/刃部实体采样点
+constexpr float kSkillCollisionLaserReflectSampleStep = 12.0f; // 持续激光反射面采样间距
+constexpr int kSkillCollisionLaserReflectMinSamples = 2;       // 持续激光每段至少采样点数
+constexpr float kSkillCollisionTerrainBounceSkin = 0.15f;      // 撞地形反弹后的额外分离间隙
+
+Vec2 SkillCollisionNormalizeOr(Vec2 v, Vec2 fallback) {
+    if (LengthSq(v) > 1e-8f) {
+        return Normalize(v);
+    }
+    return fallback;
+}
+
+} // namespace
+
+SkillCollisionDesc ResolveSkillCollisionDesc(uint8_t kind) {
+    SkillCollisionDesc d{};
+    constexpr uint16_t kOrbLayer =
+        SCOL_SHOT_BLOCKER | SCOL_PHYSICAL | SCOL_LASER_REFLECT | SCOL_CRESCENT_PUSH;
+    constexpr uint16_t kThrownWeaponLayer =
+        SCOL_SHOT_BLOCKER | SCOL_WEAPON_BODY | SCOL_PHYSICAL | SCOL_LASER_REFLECT |
+        SCOL_THROW_WEAPON;
+    constexpr uint16_t kProjectileLayer =
+        SCOL_SHOT_BLOCKER | SCOL_PHYSICAL | SCOL_LASER_REFLECT;
+    constexpr uint16_t kWeaponBodyLayer =
+        SCOL_SHOT_BLOCKER | SCOL_WEAPON_BODY | SCOL_PHYSICAL | SCOL_LASER_REFLECT;
+    constexpr uint16_t kAreaReflectLayer = SCOL_AREA | SCOL_LASER_REFLECT;
+
+    switch (kind) {
+    // --- 共用技能实体（skill.cpp 推进） ---
+    case SKILL_ENTITY_LIGHTSABER_ORB:
+        d.layer = kOrbLayer;
+        d.mass = 1.8f;
+        break;
+    case SKILL_ENTITY_THROWN_WEAPON:
+        d.layer = kThrownWeaponLayer;
+        d.shape = SCS_SPIN_CAPSULE;
+        d.flags = SCF_THROWN_WEAPON | SCF_RING_BOUNCE;
+        d.mass = 2.0f;
+        break;
+    case SKILL_ENTITY_CRESCENT_WAVE:
+        d.layer = kOrbLayer;
+        d.mask = SCOL_CRESCENT_PUSH;
+        d.flags = SCF_IMMOVABLE;
+        d.mass = 1.0f;
+        break;
+
+    // --- 手枪 / AK47 ---
+    case SKILL_ENTITY_PISTOL_BULLET:
+    case SKILL_ENTITY_PISTOL_RAY:
+    case SKILL_ENTITY_AK47_BURST:
+    case SKILL_ENTITY_AK47_BULLET:
+    case SKILL_ENTITY_AK47_ULT_BULLET:
+    case SKILL_ENTITY_KNIFE_FAN:
+    case SKILL_ENTITY_BOOMERANG_FAN:
+        d.layer = kProjectileLayer;
+        d.mass = 0.5f;
+        break;
+    case SKILL_ENTITY_PISTOL_GRENADE:
+        d.layer = kProjectileLayer | SCOL_THROW_GRENADE;
+        d.flags = SCF_RING_BOUNCE;
+        d.mass = 1.4f;
+        break;
+
+    // --- 飞刀：飞盾 / 锤子 / 流星锤 ---
+    case SKILL_ENTITY_SHIELD_THROWN:
+        d.layer = kWeaponBodyLayer | SCOL_THROW_SHIELD;
+        d.mask = SCOL_MASK_SHIELD_THROW;
+        d.flags = SCF_RING_BOUNCE;
+        d.mass = 2.0f;
+        break;
+    case SKILL_ENTITY_METEOR_HAMMER_FAR:
+    case SKILL_ENTITY_METEOR_HAMMER_ANCHOR:
+        d.layer = kWeaponBodyLayer | SCOL_THROW_METEOR;
+        d.mask = SCOL_MASK_METEOR_THROW;
+        d.flags = SCF_RING_BOUNCE;
+        d.mass = 2.0f;
+        break;
+    case SKILL_ENTITY_METEOR_HAMMER_FAN:
+        d.layer = kProjectileLayer | SCOL_THROW_METEOR;
+        d.flags = SCF_RING_BOUNCE;
+        d.mass = 2.0f;
+        break;
+    case SKILL_ENTITY_SHIELD_RING:
+        // 光圈可挡普通弹道、可反射细小激光；不参与冰锥物理与抛掷物碰撞。
+        d.layer = SCOL_SHOT_BLOCKER | SCOL_LASER_REFLECT;
+        d.mass = 1.0f;
+        break;
+
+    // --- 回旋镖 ---
+    case SKILL_ENTITY_BOOMERANG_THROWN:
+    case SKILL_ENTITY_BOOMERANG_WAVE:
+        d.layer = kProjectileLayer | SCOL_THROW_BOOMERANG;
+        d.mask = SCOL_MASK_BOOMERANG_THROW;
+        d.mass = 2.0f;
+        break;
+
+    // --- 激光枪（闪电也被魔法棒/锤子复用） ---
+    case SKILL_ENTITY_LASER_LIGHTNING:
+        d.layer = SCOL_SHOT_BLOCKER | SCOL_LASER_REFLECT;
+        d.shape = SCS_LINE_BOLT;
+        d.mass = 1.0f;
+        break;
+    case SKILL_ENTITY_LASER_THIN:
+        d.layer = SCOL_SHOT_BLOCKER | SCOL_LASER_REFLECT;
+        d.shape = SCS_POLYLINE;
+        d.mass = 1.0f;
+        break;
+    case SKILL_ENTITY_LASER_ULT:
+        // 预警阶段只阻挡普通弹道，不参与细小激光反射；发射时在 UpdateLaserEntity 中补上反射层。
+        d.layer = SCOL_SHOT_BLOCKER;
+        d.shape = SCS_LINE_BEAM;
+        d.mass = 1.0f;
+        break;
+    case SKILL_ENTITY_HAMMER_ULT:
+        d.layer = SCOL_SHOT_BLOCKER | SCOL_LASER_REFLECT;
+        d.mass = 1.0f;
+        break;
+
+    // --- 毒药罐 ---
+    case SKILL_ENTITY_POISON_DROP:
+    case SKILL_ENTITY_POISON_RAY:
+        d.layer = kProjectileLayer;
+        d.mass = 1.0f;
+        break;
+    case SKILL_ENTITY_POISON_PUDDLE:
+    case SKILL_ENTITY_POISON_CLOUD:
+        d.layer = kAreaReflectLayer;
+        d.mass = 1.0f;
+        break;
+    case SKILL_ENTITY_POISON_JAR:
+        d.layer = kProjectileLayer | SCOL_THROW_POISON;
+        d.flags = SCF_RING_BOUNCE;
+        d.mass = 1.4f;
+        break;
+
+    // --- 魔法棒 / 冰锥 ---
+    case SKILL_ENTITY_MAGIC_WAND_STARS:
+        d.layer = SCOL_AREA;
+        d.mass = 1.0f;
+        break;
+    case SKILL_ENTITY_ICE_CONE_SHARD:
+        d.layer = kProjectileLayer;
+        d.shape = SCS_SHARD_CAPSULE;
+        d.flags = SCF_SYNC_ANGLE_ON_PUSH;
+        d.mass = 0.5f;
+        break;
+    case SKILL_ENTITY_ICE_CONE_BIG:
+        d.layer = kProjectileLayer;
+        d.mask = SCOL_PHYSICAL;
+        d.flags = SCF_SYNC_ANGLE_ON_PUSH;
+        d.mass = 1.0f;
+        break;
+
+    default:
+        break;
+    }
+    return d;
+}
+
+void ConfigureSkillCollision(SkillEntity& entity) {
+    const SkillCollisionDesc desc = ResolveSkillCollisionDesc(entity.kind);
+    entity.collisionLayer = desc.layer;
+    entity.collisionMask = desc.mask;
+    entity.collisionShape = desc.shape;
+    entity.collisionFlags = desc.flags;
+}
+
+float SkillEntityMass(const SkillEntity& entity) {
+    if (entity.knockMass > 0.01f) {
+        return entity.knockMass;
+    }
+    return ResolveSkillCollisionDesc(entity.kind).mass;
+}
+
+float SkillApproxRadius(const SkillEntity& entity, float minRadius, float spinScale) {
+    if (entity.collisionShape == SCS_SPIN_CAPSULE) {
+        return std::max(minRadius, std::max(entity.bladeRadius, entity.length * spinScale));
+    }
+    return std::max(minRadius, entity.radius);
+}
+
+bool QuerySkillEntityHit(const World& world, int selfIndex, uint8_t selfOwner, Vec2 start,
+                         Vec2 end, float radius, uint16_t queryMask, uint8_t shapeMode,
+                         bool preferDeeperOnTie, SkillEntityHit& outHit) {
+    outHit = SkillEntityHit{};
+    const Vec2 segment = end - start;
+    const float segmentLenSq = LengthSq(segment);
+    bool found = false;
+
+    for (int i = 0; i < MAX_SKILL_ENTITIES; ++i) {
+        if (i == selfIndex) {
+            continue;
+        }
+        const SkillEntity& other = world.skillEntities[i];
+        if (other.active == 0 || other.ownerIndex == selfOwner) {
+            continue;
+        }
+        if ((queryMask & other.collisionLayer) == 0) {
+            continue;
+        }
+
+        auto consider = [&](Vec2 sample, float sampleRadius) {
+            const float r = std::max(0.5f, sampleRadius);
+            const float sumRadius = radius + r;
+            const float fraction =
+                (segmentLenSq > 1e-10f)
+                    ? Clamp(Dot(sample - start, segment) / segmentLenSq, 0.0f, 1.0f)
+                    : 0.0f;
+            const Vec2 hit = start + segment * fraction;
+            const Vec2 delta = hit - sample;
+            const float distSq = LengthSq(delta);
+            if (distSq >= sumRadius * sumRadius) {
+                return;
+            }
+            const float dist = std::sqrt(distSq);
+            const float depth = sumRadius - dist;
+            if (found) {
+                if (preferDeeperOnTie) {
+                    if (fraction > outHit.fraction ||
+                        (fraction == outHit.fraction && depth <= outHit.depth)) {
+                        return;
+                    }
+                } else if (fraction >= outHit.fraction) {
+                    return;
+                }
+            }
+            found = true;
+            outHit.entityIndex = i;
+            outHit.fraction = fraction;
+            outHit.point = hit;
+            outHit.depth = depth;
+            outHit.normal = (dist > 1e-4f)
+                                ? (delta / dist)
+                                : ((segmentLenSq > 1e-10f) ? (-segment / std::sqrt(segmentLenSq))
+                                                          : Vec2{0.0f, 1.0f});
+        };
+
+        const uint8_t shape = other.collisionShape;
+        const bool spinCapsule = shape == SCS_SPIN_CAPSULE;
+        if (spinCapsule) {
+            int samples = kSkillCollisionPistolSpinSamples;
+            if (shapeMode == SSQ_PHYSICAL) {
+                samples = kSkillCollisionPhysicalSpinSamples;
+            } else if (shapeMode == SSQ_EXTENDED) {
+                samples = kSkillCollisionLaserCapsuleSamples;
+            }
+            const Vec2 bladeDir{std::cos(other.angle), std::sin(other.angle)};
+            const float halfLen = std::max(0.0f, other.length) * 0.5f;
+            const float bladeRadius = std::max(0.5f, other.bladeRadius);
+            for (int si = 0; si < samples; ++si) {
+                const float u = static_cast<float>(si) / static_cast<float>(samples - 1);
+                consider(other.pos + bladeDir * ((-1.0f + 2.0f * u) * halfLen), bladeRadius);
+            }
+            continue;
+        }
+
+        if (shapeMode == SSQ_PHYSICAL && shape == SCS_SHARD_CAPSULE) {
+            const Vec2 shardDir =
+                SkillCollisionNormalizeOr(other.dir,
+                                          SkillCollisionNormalizeOr(other.vel, {1.0f, 0.0f}));
+            const float halfLen = std::max(0.0f, other.length) * 0.5f;
+            const float shardRadius = std::max(1.0f, other.radius);
+            for (int si = 0; si < kSkillCollisionPhysicalShardSamples; ++si) {
+                const float u = static_cast<float>(si) /
+                                static_cast<float>(kSkillCollisionPhysicalShardSamples - 1);
+                consider(other.pos + shardDir * ((-1.0f + 2.0f * u) * halfLen), shardRadius);
+            }
+            continue;
+        }
+
+        if (shapeMode == SSQ_EXTENDED && shape == SCS_POLYLINE) {
+            const int pointCount =
+                ClampInt(static_cast<int>(other.pathPointCount), 0, MAX_SKILL_ENTITY_PATH_POINTS);
+            for (int pi = 0; pi + 1 < pointCount; ++pi) {
+                const Vec2 a = other.pathPoints[pi];
+                const Vec2 b = other.pathPoints[pi + 1];
+                const float segLen = Length(b - a);
+                const int samples = std::max(
+                    kSkillCollisionLaserReflectMinSamples,
+                    static_cast<int>(std::ceil(segLen / kSkillCollisionLaserReflectSampleStep)) +
+                        1);
+                for (int si = 0; si < samples; ++si) {
+                    const float u = static_cast<float>(si) / static_cast<float>(samples - 1);
+                    consider(a + (b - a) * u, other.radius);
+                }
+            }
+            continue;
+        }
+
+        if (shapeMode == SSQ_EXTENDED && shape == SCS_LINE_BEAM) {
+            const Vec2 beamDir = SkillCollisionNormalizeOr(other.dir, {1.0f, 0.0f});
+            const float beamLen = std::max(0.0f, other.length);
+            const float beamRadius = std::max(1.0f, other.radius);
+            for (int si = 0; si < kSkillCollisionLaserCapsuleSamples; ++si) {
+                const float u =
+                    static_cast<float>(si) / static_cast<float>(kSkillCollisionLaserCapsuleSamples - 1);
+                consider(other.origin + beamDir * (beamLen * u), beamRadius);
+            }
+            continue;
+        }
+
+        if (shapeMode == SSQ_EXTENDED && shape == SCS_LINE_BOLT) {
+            const Vec2 boltDir = SkillCollisionNormalizeOr(other.dir, {1.0f, 0.0f});
+            const float boltLen = std::max(0.0f, other.maxDistance);
+            const float boltRadius = std::max(1.0f, std::min(other.radius, 3.0f));
+            for (int si = 0; si < kSkillCollisionLaserCapsuleSamples; ++si) {
+                const float u =
+                    static_cast<float>(si) / static_cast<float>(kSkillCollisionLaserCapsuleSamples - 1);
+                consider(other.origin + boltDir * (boltLen * u), boltRadius);
+            }
+            continue;
+        }
+
+        const float otherRadius =
+            std::max(0.5f, other.radius > 0.0f ? other.radius : other.bladeRadius);
+        consider(other.pos, otherRadius);
+    }
+    return found;
+}
+
+bool TerrainCircleTileContact(Vec2 center, float radius, int tx, int ty, Vec2& outNormal,
+                              float& outDepth) {
+    const float minX = static_cast<float>(tx * TILE_SIZE);
+    const float maxX = static_cast<float>((tx + 1) * TILE_SIZE);
+    const float minY = static_cast<float>(ty * TILE_SIZE);
+    const float maxY = static_cast<float>((ty + 1) * TILE_SIZE);
+    const float qx = Clamp(center.x, minX, maxX);
+    const float qy = Clamp(center.y, minY, maxY);
+    const Vec2 delta{center.x - qx, center.y - qy};
+    const float distSq = LengthSq(delta);
+    if (distSq >= radius * radius) {
+        return false;
+    }
+    if (distSq > 1e-10f) {
+        const float dist = std::sqrt(distSq);
+        outNormal = delta / dist;
+        outDepth = radius - dist;
+        return true;
+    }
+    // 圆心落在块内：取最近的一面作为法向。
+    const float dl = center.x - minX;
+    const float dr = maxX - center.x;
+    const float db = center.y - minY;
+    const float dt = maxY - center.y;
+    const float m = std::min(std::min(dl, dr), std::min(db, dt));
+    if (m == dt) {
+        outNormal = {0.0f, 1.0f};
+        outDepth = radius + dt;
+    } else if (m == db) {
+        outNormal = {0.0f, -1.0f};
+        outDepth = radius + db;
+    } else if (m == dl) {
+        outNormal = {-1.0f, 0.0f};
+        outDepth = radius + dl;
+    } else {
+        outNormal = {1.0f, 0.0f};
+        outDepth = radius + dr;
+    }
+    return true;
+}
+
+bool TerrainPointContact(const World& world, Vec2 center, float radius, Vec2 motion, uint8_t mask,
+                         Vec2& outNormal, float& outDepth) {
+    bool found = false;
+    float bestDepth = 0.0f;
+    Vec2 bestNormal{};
+    auto consider = [&](Vec2 normal, float depth) {
+        if (depth <= 0.0f) {
+            return;
+        }
+        if (!found || depth > bestDepth) {
+            found = true;
+            bestDepth = depth;
+            bestNormal = normal;
+        }
+    };
+
+    const float worldW = static_cast<float>(world.map.width * TILE_SIZE);
+    const float worldH = static_cast<float>(world.map.height * TILE_SIZE);
+    if ((mask & TCOL_BOUNDS_LEFT_RIGHT_BOTTOM) != 0) {
+        if (center.x - radius < 0.0f) {
+            consider({1.0f, 0.0f}, radius - center.x);
+        }
+        if (center.x + radius > worldW) {
+            consider({-1.0f, 0.0f}, center.x + radius - worldW);
+        }
+        if (center.y - radius < 0.0f) {
+            consider({0.0f, 1.0f}, radius - center.y);
+        }
+    }
+    if ((mask & TCOL_BOUNDS_TOP) != 0 && center.y + radius > worldH) {
+        consider({0.0f, -1.0f}, center.y + radius - worldH);
+    }
+
+    if ((mask & (TCOL_SOLID_TILE | TCOL_ONE_WAY_FULL)) != 0) {
+        const int tx0 = std::max(0, static_cast<int>(std::floor((center.x - radius) / TILE_SIZE)));
+        const int tx1 = std::min(
+            world.map.width - 1, static_cast<int>(std::floor((center.x + radius) / TILE_SIZE)));
+        const int ty0 = std::max(0, static_cast<int>(std::floor((center.y - radius) / TILE_SIZE)));
+        const int ty1 = std::min(
+            world.map.height - 1, static_cast<int>(std::floor((center.y + radius) / TILE_SIZE)));
+        for (int ty = ty0; ty <= ty1; ++ty) {
+            for (int tx = tx0; tx <= tx1; ++tx) {
+                const bool solid = (mask & TCOL_SOLID_TILE) != 0 && world.map.solid[ty][tx] != 0;
+                const bool oneWay =
+                    (mask & TCOL_ONE_WAY_FULL) != 0 && world.map.oneWay[ty][tx] != 0;
+                if (!solid && !oneWay) {
+                    continue;
+                }
+                Vec2 normal{};
+                float depth = 0.0f;
+                if (TerrainCircleTileContact(center, radius, tx, ty, normal, depth)) {
+                    consider(normal, depth);
+                }
+            }
+        }
+    }
+
+    if ((mask & (TCOL_BOARD_ONE_WAY | TCOL_BOARD_FULL)) != 0) {
+        Vec2 boardNormal{};
+        float boardDepth = 0.0f;
+        int boardIndex = -1;
+        const bool oneWay = (mask & TCOL_BOARD_ONE_WAY) != 0;
+        if (CircleRotatingBoardContact(world, center, radius, motion, oneWay, boardNormal,
+                                       boardDepth, boardIndex)) {
+            consider(boardNormal, boardDepth);
+        }
+    }
+
+    if (!found) {
+        return false;
+    }
+    outNormal = bestNormal;
+    outDepth = bestDepth;
+    return true;
+}
+
+bool ResolveCircleTerrainBounce(World& world, SkillEntity& entity, float radius, uint8_t mask) {
+    Vec2 normal{};
+    float depth = 0.0f;
+    if (!TerrainPointContact(world, entity.pos, radius, entity.vel * DT, mask, normal, depth)) {
+        return false;
+    }
+    entity.pos += normal * (depth + kSkillCollisionTerrainBounceSkin);
+    const float vn = Dot(entity.vel, normal);
+    if (vn < 0.0f) {
+        const float rest = Clamp(entity.restitution, 0.0f, 0.98f);
+        entity.vel -= normal * ((1.0f + rest) * vn);
+        ++entity.bounceCount;
+    }
+    return true;
+}
+
+bool FindSweptTerrainHit(const World& world, Vec2 start, Vec2 end, float radius, uint8_t mask,
+                         float stepSize, bool includeStart, float& outFraction, Vec2& outPoint,
+                         Vec2& outNormal, float& outDepth) {
+    const float distance = Length(end - start);
+    const int steps = std::max(1, static_cast<int>(std::ceil(distance / stepSize)));
+    const Vec2 stepMotion = (end - start) / static_cast<float>(steps);
+    const int firstStep = includeStart ? 0 : 1;
+    for (int step = firstStep; step <= steps; ++step) {
+        const float fraction = static_cast<float>(step) / static_cast<float>(steps);
+        const Vec2 pos = start + (end - start) * fraction;
+        Vec2 normal{};
+        float depth = 0.0f;
+        if (!TerrainPointContact(world, pos, radius, stepMotion, mask, normal, depth)) {
+            continue;
+        }
+        outFraction = fraction;
+        outPoint = pos;
+        outNormal = normal;
+        outDepth = depth;
+        return true;
+    }
+    return false;
+}
+
+} // namespace sf

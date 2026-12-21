@@ -40,18 +40,9 @@ constexpr float kIceConeBigCollisionSkin = 0.20f;         // 物理碰撞分离�
 // 共用参数。
 constexpr float kIceConeOutOfBoundsMargin = 160.0f;       // 飞出地图该距离后回收无限射程实体（世界单位）
 constexpr float kIceConeWeaponLengthMin = 4.0f;           // 冰锥武器长度下限（世界单位）
-constexpr float kIceConeOtherMassFallback = 1.0f;         // 其他技能实体未配置等效质量时的默认值
-constexpr int kIceConeThrownBladeSamples = 5;             // 投掷武器刃部参与物理碰撞的采样点数量
 
 // 冰锥大招（Space）：刀剑类通用三道新月冲击波，冷却与伤害由当前武器数据决定。
 constexpr int kIceConeUltDamageFallback = 20;             // JSON 未配置时大招伤害
-
-struct IceConeSkillCollision {
-    int entityIndex = -1;      // 被撞到的其他技能实体槽位
-    float fraction = 1.0f;     // 本 tick 移动路径上的最早接触进度
-    float depth = 0.0f;        // 接触穿透深度（世界单位）
-    Vec2 normal{1.0f, 0.0f};   // 从对方技能实体指向大冰锥的碰撞法向
-};
 
 Vec2 IceConeNormalizeOr(Vec2 v, Vec2 fallback) {
     if (LengthSq(v) > 1e-8f) {
@@ -164,171 +155,6 @@ void ApplyIceConeSweptDamage(World& world, SkillEntity& entity, Vec2 start, Vec2
     }
 }
 
-// 大冰锥可进行物理碰撞的其他技能实体：各类飞行/抛掷/弹射/区域外技能效果。
-// 光束、预警、持续区域（毒液滩/毒物气团/星光场/盾牌光圈等）不参与实体物理碰撞。
-bool IsIceConePhysicalSkill(const SkillEntity& other) {
-    switch (other.kind) {
-    case SKILL_ENTITY_LIGHTSABER_ORB:
-    case SKILL_ENTITY_THROWN_WEAPON:
-    case SKILL_ENTITY_CRESCENT_WAVE:
-    case SKILL_ENTITY_PISTOL_BULLET:
-    case SKILL_ENTITY_PISTOL_RAY:
-    case SKILL_ENTITY_PISTOL_GRENADE:
-    case SKILL_ENTITY_KNIFE_FAN:
-    case SKILL_ENTITY_SHIELD_THROWN:
-    case SKILL_ENTITY_AK47_BURST:
-    case SKILL_ENTITY_AK47_BULLET:
-    case SKILL_ENTITY_AK47_ULT_BULLET:
-    case SKILL_ENTITY_BOOMERANG_THROWN:
-    case SKILL_ENTITY_BOOMERANG_WAVE:
-    case SKILL_ENTITY_BOOMERANG_FAN:
-    case SKILL_ENTITY_METEOR_HAMMER_FAR:
-    case SKILL_ENTITY_METEOR_HAMMER_ANCHOR:
-    case SKILL_ENTITY_METEOR_HAMMER_FAN:
-    case SKILL_ENTITY_POISON_DROP:
-    case SKILL_ENTITY_POISON_RAY:
-    case SKILL_ENTITY_POISON_JAR:
-    case SKILL_ENTITY_ICE_CONE_SHARD:
-    case SKILL_ENTITY_ICE_CONE_BIG:
-        return true;
-    default:
-        return false;
-    }
-}
-
-// 其他技能实体的等效质量（用于大冰锥碰撞的动量交换）。
-float IceConeOtherMass(const SkillEntity& other) {
-    if (other.knockMass > 0.01f) {
-        return other.knockMass;
-    }
-    switch (other.kind) {
-    case SKILL_ENTITY_PISTOL_BULLET:
-    case SKILL_ENTITY_PISTOL_RAY:
-    case SKILL_ENTITY_AK47_BURST:
-    case SKILL_ENTITY_AK47_BULLET:
-    case SKILL_ENTITY_AK47_ULT_BULLET:
-    case SKILL_ENTITY_KNIFE_FAN:
-    case SKILL_ENTITY_BOOMERANG_FAN:
-    case SKILL_ENTITY_ICE_CONE_SHARD:
-        return 0.5f; // 细小弹丸/飞刺很轻，被大冰锥撞开后自身几乎不减速
-    case SKILL_ENTITY_PISTOL_GRENADE:
-    case SKILL_ENTITY_POISON_JAR:
-        return 1.4f;
-    case SKILL_ENTITY_POISON_DROP:
-    case SKILL_ENTITY_POISON_RAY:
-        return 1.0f;
-    case SKILL_ENTITY_LIGHTSABER_ORB:
-        return 1.8f;
-    case SKILL_ENTITY_THROWN_WEAPON:
-    case SKILL_ENTITY_SHIELD_THROWN:
-    case SKILL_ENTITY_BOOMERANG_THROWN:
-    case SKILL_ENTITY_BOOMERANG_WAVE:
-    case SKILL_ENTITY_METEOR_HAMMER_FAR:
-    case SKILL_ENTITY_METEOR_HAMMER_ANCHOR:
-    case SKILL_ENTITY_METEOR_HAMMER_FAN:
-        return 2.0f;
-    default:
-        return kIceConeOtherMassFallback;
-    }
-}
-
-// 生成其他技能实体参与大冰锥物理碰撞的形状采样（圆形/投掷刃部胶囊/冰刺带胶囊）。
-int SolveIceConeOtherShape(const SkillEntity& other, Vec2* outPoints, float* outRadii) {
-    if (other.kind == SKILL_ENTITY_THROWN_WEAPON) {
-        const Vec2 bladeDir{std::cos(other.angle), std::sin(other.angle)};
-        const float halfLen = std::max(0.0f, other.length) * 0.5f;
-        const float radius = std::max(0.5f, other.bladeRadius);
-        for (int i = 0; i < kIceConeThrownBladeSamples; ++i) {
-            const float u = static_cast<float>(i) /
-                            static_cast<float>(kIceConeThrownBladeSamples - 1);
-            outPoints[i] = other.pos + bladeDir * ((-1.0f + 2.0f * u) * halfLen);
-            outRadii[i] = radius;
-        }
-        return kIceConeThrownBladeSamples;
-    }
-    if (other.kind == SKILL_ENTITY_ICE_CONE_SHARD) {
-        const Vec2 shardDir = IceConeNormalizeOr(other.dir, IceConeNormalizeOr(other.vel, {1.0f, 0.0f}));
-        const float radius = std::max(1.0f, other.radius);
-        for (int i = 0; i < kIceConeShardCapsuleSamples; ++i) {
-            const float u = static_cast<float>(i) /
-                            static_cast<float>(kIceConeShardCapsuleSamples - 1);
-            outPoints[i] =
-                other.pos + shardDir * ((-1.0f + 2.0f * u) * kIceConeShardHalfLength);
-            outRadii[i] = radius;
-        }
-        return kIceConeShardCapsuleSamples;
-    }
-    outPoints[0] = other.pos;
-    outRadii[0] =
-        std::max(0.5f, other.radius > 0.0f ? other.radius : other.bladeRadius);
-    return 1;
-}
-
-// 扫掠圆 vs 静态圆：返回最早接触的进度、从静态圆指向弹道圆心的法向、穿透深度与接触位置。
-bool IceConeSweptCircleHit(Vec2 start, Vec2 end, float radius, Vec2 center, float centerRadius,
-                           float& outFraction, Vec2& outNormal, float& outDepth,
-                           Vec2& outPoint) {
-    const Vec2 segment = end - start;
-    const float lenSq = LengthSq(segment);
-    const float fraction =
-        (lenSq > 1e-10f) ? Clamp(Dot(center - start, segment) / lenSq, 0.0f, 1.0f) : 0.0f;
-    const Vec2 hit = start + segment * fraction;
-    const Vec2 delta = hit - center;
-    const float sumRadius = radius + centerRadius;
-    const float distSq = LengthSq(delta);
-    if (distSq >= sumRadius * sumRadius) {
-        return false;
-    }
-    const float dist = std::sqrt(distSq);
-    outFraction = fraction;
-    outNormal = (dist > 1e-4f)
-                    ? (delta / dist)
-                    : ((lenSq > 1e-10f) ? (-segment / std::sqrt(lenSq)) : Vec2{0.0f, 1.0f});
-    outDepth = sumRadius - dist;
-    outPoint = hit;
-    return true;
-}
-
-// 大冰锥与其他角色技能实体（不同持有者）的最早物理碰撞检测。
-bool FindIceConeSkillCollision(const World& world, int selfIndex, const SkillEntity& self,
-                               Vec2 start, Vec2 end, IceConeSkillCollision& out) {
-    bool found = false;
-    Vec2 points[kIceConeThrownBladeSamples];
-    float radii[kIceConeThrownBladeSamples];
-    for (int i = 0; i < MAX_SKILL_ENTITIES; ++i) {
-        if (i == selfIndex) {
-            continue;
-        }
-        const SkillEntity& other = world.skillEntities[i];
-        if (other.active == 0 || other.ownerIndex == self.ownerIndex ||
-            !IsIceConePhysicalSkill(other)) {
-            continue;
-        }
-        const int sampleCount = SolveIceConeOtherShape(other, points, radii);
-        for (int si = 0; si < sampleCount; ++si) {
-            float fraction = 1.0f;
-            Vec2 normal{};
-            float depth = 0.0f;
-            Vec2 point{};
-            if (!IceConeSweptCircleHit(start, end, self.radius, points[si], radii[si], fraction,
-                                      normal, depth, point)) {
-                continue;
-            }
-            if (found &&
-                (fraction > out.fraction ||
-                 (fraction == out.fraction && depth <= out.depth))) {
-                continue;
-            }
-            found = true;
-            out.entityIndex = i;
-            out.fraction = fraction;
-            out.depth = depth;
-            out.normal = normal;
-        }
-    }
-    return found;
-}
-
 // 碰撞后同步对方技能实体的朝向（只改速度方向；投掷武器/回旋镖等自旋角度保持不变）。
 void SyncIceConeOtherDirection(SkillEntity& other) {
     const float speed = Length(other.vel);
@@ -336,15 +162,15 @@ void SyncIceConeOtherDirection(SkillEntity& other) {
         return;
     }
     other.dir = other.vel / speed;
-    if (other.kind == SKILL_ENTITY_ICE_CONE_SHARD || other.kind == SKILL_ENTITY_ICE_CONE_BIG) {
+    if ((other.collisionFlags & SCF_SYNC_ANGLE_ON_PUSH) != 0) {
         other.angle = std::atan2(other.dir.y, other.dir.x);
     }
 }
 
 // 大冰锥与其他技能实体的物理碰撞：位置分离 + 动量交换。
-// 刀剑类新月冲击波按规则不可阻挡、不改变速度，只把大冰锥弹开。
+// 刀剑类新月冲击波带 SCF_IMMOVABLE（无限质量），只把大冰锥弹开。
 void ResolveIceConeSkillCollision(World& world, SkillEntity& cone,
-                                  const IceConeSkillCollision& collision) {
+                                  const SkillEntityHit& collision) {
     if (collision.entityIndex < 0 || collision.entityIndex >= MAX_SKILL_ENTITIES) {
         return;
     }
@@ -352,11 +178,10 @@ void ResolveIceConeSkillCollision(World& world, SkillEntity& cone,
     if (other.active == 0) {
         return;
     }
-    const bool immovableWave = other.kind == SKILL_ENTITY_CRESCENT_WAVE;
+    const bool immovable = (other.collisionFlags & SCF_IMMOVABLE) != 0;
     const float coneMass = cone.knockMass > 0.01f ? cone.knockMass : kIceConeBigMass;
     const float invCone = 1.0f / std::max(0.05f, coneMass);
-    const float invOther =
-        immovableWave ? 0.0f : 1.0f / std::max(0.05f, IceConeOtherMass(other));
+    const float invOther = immovable ? 0.0f : 1.0f / std::max(0.05f, SkillEntityMass(other));
     const float invSum = invCone + invOther;
     if (invSum <= 1e-8f) {
         return;
@@ -433,8 +258,9 @@ void UpdateIceConeBig(World& world, int selfIndex, SkillEntity& entity) {
     const Vec2 end = start + entity.vel * DT;
     Vec2 pathEnd = end;
 
-    IceConeSkillCollision collision{};
-    if (FindIceConeSkillCollision(world, selfIndex, entity, start, end, collision)) {
+    SkillEntityHit collision{};
+    if (QuerySkillEntityHit(world, selfIndex, entity.ownerIndex, start, end, entity.radius,
+                            entity.collisionMask, SSQ_PHYSICAL, true, collision)) {
         const Vec2 segment = end - start;
         pathEnd = start + segment * collision.fraction;
         entity.pos = pathEnd;
@@ -503,6 +329,7 @@ bool ActivateIceConeSmall(World& world, int actorIndex, const StickSkeleton& ske
                 kIceConeShardSpacing;
             const Vec2 origin = tip + side * offset;
             entity->kind = SKILL_ENTITY_ICE_CONE_SHARD;
+            ConfigureSkillCollision(*entity);
             entity->ownerIndex = static_cast<uint8_t>(actorIndex);
             entity->weaponKind = static_cast<uint8_t>(WeaponKind::IceCone);
             entity->phase = ((i & 1) != 0) ? 1 : 0; // 部分冰刺带带持有者颜色
@@ -524,6 +351,7 @@ bool ActivateIceConeSmall(World& world, int actorIndex, const StickSkeleton& ske
             entity->angle = std::atan2(dir.y, dir.x);
             entity->prevAngle = entity->angle;
             entity->radius = kIceConeShardRadius;
+            entity->length = kIceConeShardHalfLength * 2.0f; // 物理碰撞胶囊总长
             entity->maxDistance = 0.0f;
             entity->traveled = 0.0f;
         }
@@ -535,6 +363,7 @@ bool ActivateIceConeSmall(World& world, int actorIndex, const StickSkeleton& ske
         return false;
     }
     entity->kind = SKILL_ENTITY_ICE_CONE_BIG;
+    ConfigureSkillCollision(*entity);
     entity->ownerIndex = static_cast<uint8_t>(actorIndex);
     entity->weaponKind = static_cast<uint8_t>(WeaponKind::IceCone);
     entity->phase = 0;

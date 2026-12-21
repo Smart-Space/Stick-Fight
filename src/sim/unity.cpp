@@ -24,6 +24,7 @@
 #include "weapon/手枪/laser.cpp"
 #include "weapon/手枪/poison_jar.cpp"
 #include "weapon/weapon_swing.cpp"
+#include "skill/skill_collision.cpp"
 #include "skill/skill.cpp"
 #include "skill/刀剑/katana.cpp"
 #include "skill/刀剑/lightsaber.cpp"

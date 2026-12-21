@@ -79,6 +79,7 @@ bool ActivateThrowingKnifeSmall(World& world, int actorIndex, const StickSkeleto
     const float releaseAngle = WrapAngle(actor.weaponPose.angle); // 出手时的飞刀角度
     const Vec2 releaseDir{std::cos(releaseAngle), std::sin(releaseAngle)};
     entity->kind = SKILL_ENTITY_THROWN_WEAPON;
+    ConfigureSkillCollision(*entity);
     entity->ownerIndex = static_cast<uint8_t>(actorIndex);
     entity->weaponKind = static_cast<uint8_t>(WeaponKind::ThrowingKnife);
     entity->phase = 0; // 0 = 飞出
@@ -170,6 +171,7 @@ bool ActivateThrowingKnifeUltimate(World& world, int actorIndex, const StickSkel
             break;
         }
         entity->kind = SKILL_ENTITY_KNIFE_FAN;
+        ConfigureSkillCollision(*entity);
         entity->ownerIndex = static_cast<uint8_t>(actorIndex);
         entity->weaponKind = static_cast<uint8_t>(WeaponKind::ThrowingKnife);
         entity->hitMask = 0;

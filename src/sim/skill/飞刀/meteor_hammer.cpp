@@ -46,6 +46,7 @@ constexpr float kMeteorAngularDamping = 0.25f;             // 飞行自旋阻尼
 constexpr float kMeteorAngularSpeedLimit = 24.0f;          // 飞行自旋角速度上限（rad/s）
 constexpr float kMeteorAnchorSpin = 12.0f;                 // 定住时的持续自旋角速度（rad/s，仅视觉）
 constexpr int kMeteorTerrainSubSteps = 4;                  // 撞地形检测子步数（防高速穿墙）
+constexpr float kMeteorAnchorImpactScale = 1.0f;           // 定住的流星锤撞击角色的冲量倍率（无限质量静态圆）
 
 // 大招：三枚纯拟色流星锤按 15° 间隔扇形掷出（Space），每个命中伤害 18。
 constexpr int kMeteorUltCount = 3;                         // 流星锤数量
@@ -136,119 +137,6 @@ bool FindMeteorBodyOverlap(const World& world, const Actor& actor, Vec2 center, 
     }
     outDepth = bestDepth;
     return found;
-}
-
-// 圆形流星锤 vs 地形格子：返回圆心与实心块/平台的重叠法向（从块指向圆心）与穿透深度。
-bool MeteorCircleTileContact(Vec2 center, float radius, int tx, int ty, Vec2& outNormal,
-                             float& outDepth) {
-    const float minX = static_cast<float>(tx * TILE_SIZE);
-    const float maxX = static_cast<float>((tx + 1) * TILE_SIZE);
-    const float minY = static_cast<float>(ty * TILE_SIZE);
-    const float maxY = static_cast<float>((ty + 1) * TILE_SIZE);
-    const float qx = Clamp(center.x, minX, maxX);
-    const float qy = Clamp(center.y, minY, maxY);
-    const Vec2 delta{center.x - qx, center.y - qy};
-    const float distSq = LengthSq(delta);
-    if (distSq >= radius * radius) {
-        return false;
-    }
-    if (distSq > 1e-10f) {
-        const float dist = std::sqrt(distSq);
-        outNormal = delta / dist;
-        outDepth = radius - dist;
-        return true;
-    }
-    const float dl = center.x - minX;
-    const float dr = maxX - center.x;
-    const float db = center.y - minY;
-    const float dt = maxY - center.y;
-    const float m = std::min(std::min(dl, dr), std::min(db, dt));
-    if (m == dt) {
-        outNormal = {0.0f, 1.0f};
-        outDepth = radius + dt;
-    } else if (m == db) {
-        outNormal = {0.0f, -1.0f};
-        outDepth = radius + db;
-    } else if (m == dl) {
-        outNormal = {-1.0f, 0.0f};
-        outDepth = radius + dl;
-    } else {
-        outNormal = {1.0f, 0.0f};
-        outDepth = radius + dr;
-    }
-    return true;
-}
-
-// 流星锤撞地形（墙/实心块/单向平台/地图边界）：平台按完整实体处理，四面均可撞；
-// 命中后把位置推出并按法向反射速度。
-bool ResolveMeteorTerrainBounce(const World& world, SkillEntity& entity, float radius) {
-    bool found = false;
-    float bestDepth = 0.0f;
-    Vec2 bestNormal{};
-    auto consider = [&](Vec2 normal, float depth) {
-        if (depth <= 0.0f) {
-            return;
-        }
-        if (!found || depth > bestDepth) {
-            found = true;
-            bestDepth = depth;
-            bestNormal = normal;
-        }
-    };
-
-    const float worldW = static_cast<float>(world.map.width * TILE_SIZE);
-    const float worldH = static_cast<float>(world.map.height * TILE_SIZE);
-    if (entity.pos.x - radius < 0.0f) {
-        consider({1.0f, 0.0f}, radius - entity.pos.x);
-    }
-    if (entity.pos.x + radius > worldW) {
-        consider({-1.0f, 0.0f}, entity.pos.x + radius - worldW);
-    }
-    if (entity.pos.y - radius < 0.0f) {
-        consider({0.0f, 1.0f}, radius - entity.pos.y);
-    }
-    if (entity.pos.y + radius > worldH) {
-        consider({0.0f, -1.0f}, entity.pos.y + radius - worldH);
-    }
-
-    const int tx0 = std::max(0, static_cast<int>(std::floor((entity.pos.x - radius) / TILE_SIZE)));
-    const int tx1 = std::min(
-        world.map.width - 1, static_cast<int>(std::floor((entity.pos.x + radius) / TILE_SIZE)));
-    const int ty0 = std::max(0, static_cast<int>(std::floor((entity.pos.y - radius) / TILE_SIZE)));
-    const int ty1 = std::min(
-        world.map.height - 1, static_cast<int>(std::floor((entity.pos.y + radius) / TILE_SIZE)));
-    for (int ty = ty0; ty <= ty1; ++ty) {
-        for (int tx = tx0; tx <= tx1; ++tx) {
-            if (world.map.solid[ty][tx] == 0 && world.map.oneWay[ty][tx] == 0) {
-                continue;
-            }
-            Vec2 normal{};
-            float depth = 0.0f;
-            if (MeteorCircleTileContact(entity.pos, radius, tx, ty, normal, depth)) {
-                consider(normal, depth);
-            }
-        }
-    }
-    // 旋转板对武器技能按单向平台处理：正面反弹，背面穿过。
-    Vec2 boardNormal{};
-    float boardDepth = 0.0f;
-    int boardIndex = -1;
-    if (CircleRotatingBoardContact(world, entity.pos, radius, entity.vel * DT, true, boardNormal,
-                                   boardDepth, boardIndex)) {
-        consider(boardNormal, boardDepth);
-    }
-
-    if (!found) {
-        return false;
-    }
-    entity.pos += bestNormal * (bestDepth + 0.15f);
-    const float vn = Dot(entity.vel, bestNormal);
-    if (vn < 0.0f) {
-        const float rest = Clamp(entity.restitution, 0.0f, 0.98f);
-        entity.vel -= bestNormal * ((1.0f + rest) * vn);
-        ++entity.bounceCount;
-    }
-    return true;
 }
 
 // 远掷流星锤撞角色：等大反向动量冲量弹开锤头并推开目标；每个连续接触目标只结算一次伤害。
@@ -373,22 +261,11 @@ void ResolveMeteorVsThrownEntities(World& world, SkillEntity& entity, int selfIn
             continue;
         }
         SkillEntity& other = world.skillEntities[i];
-        if (other.active == 0 || other.ownerIndex == entity.ownerIndex) {
+        if (other.active == 0 || other.ownerIndex == entity.ownerIndex ||
+            (entity.collisionMask & other.collisionLayer) == 0) {
             continue;
         }
-        if (other.kind != SKILL_ENTITY_THROWN_WEAPON && other.kind != SKILL_ENTITY_SHIELD_THROWN &&
-            other.kind != SKILL_ENTITY_PISTOL_GRENADE &&
-            other.kind != SKILL_ENTITY_BOOMERANG_THROWN &&
-            other.kind != SKILL_ENTITY_BOOMERANG_WAVE &&
-            other.kind != SKILL_ENTITY_METEOR_HAMMER_FAR &&
-            other.kind != SKILL_ENTITY_METEOR_HAMMER_ANCHOR &&
-            other.kind != SKILL_ENTITY_METEOR_HAMMER_FAN) {
-            continue;
-        }
-        float otherRadius = std::max(3.0f, other.radius);
-        if (other.kind == SKILL_ENTITY_THROWN_WEAPON) {
-            otherRadius = std::max(3.0f, std::max(other.bladeRadius, other.length * 0.22f));
-        }
+        const float otherRadius = SkillApproxRadius(other, 3.0f, 0.22f);
         const Vec2 delta = entity.pos - other.pos;
         const float rSum = radius + otherRadius;
         const float distSq = LengthSq(delta);
@@ -416,22 +293,11 @@ bool MeteorTouchesOtherSkillEntity(const World& world, const SkillEntity& entity
             continue;
         }
         const SkillEntity& other = world.skillEntities[i];
-        if (other.active == 0 || other.ownerIndex == entity.ownerIndex) {
+        if (other.active == 0 || other.ownerIndex == entity.ownerIndex ||
+            (entity.collisionMask & other.collisionLayer) == 0) {
             continue;
         }
-        if (other.kind != SKILL_ENTITY_THROWN_WEAPON && other.kind != SKILL_ENTITY_SHIELD_THROWN &&
-            other.kind != SKILL_ENTITY_PISTOL_GRENADE &&
-            other.kind != SKILL_ENTITY_BOOMERANG_THROWN &&
-            other.kind != SKILL_ENTITY_BOOMERANG_WAVE &&
-            other.kind != SKILL_ENTITY_METEOR_HAMMER_FAR &&
-            other.kind != SKILL_ENTITY_METEOR_HAMMER_ANCHOR &&
-            other.kind != SKILL_ENTITY_METEOR_HAMMER_FAN) {
-            continue;
-        }
-        float otherRadius = std::max(3.0f, other.radius);
-        if (other.kind == SKILL_ENTITY_THROWN_WEAPON) {
-            otherRadius = std::max(3.0f, std::max(other.bladeRadius, other.length * 0.22f));
-        }
+        const float otherRadius = SkillApproxRadius(other, 3.0f, 0.22f);
         const float rSum = radius + otherRadius;
         if (LengthSq(other.pos - entity.pos) < rSum * rSum) {
             return true;
@@ -492,7 +358,7 @@ void UpdateMeteorFar(World& world, SkillEntity& entity, int selfIndex, float rad
         for (int sub = 0; sub < kMeteorTerrainSubSteps; ++sub) {
             entity.pos += entity.vel * subDt;
             entity.traveled += Length(entity.vel) * subDt;
-            ResolveMeteorTerrainBounce(world, entity, radius);
+            ResolveCircleTerrainBounce(world, entity, radius, TCOL_MASK_WEAPON_BOUNCE_ALL);
         }
         ResolveMeteorFarActors(world, entity, radius);
         ResolveMeteorHeldWeapons(world, entity, radius);
@@ -549,7 +415,7 @@ void UpdateMeteorAnchor(World& world, SkillEntity& entity, int selfIndex, float 
         for (int sub = 0; sub < kMeteorTerrainSubSteps; ++sub) {
             entity.pos += entity.vel * subDt;
             entity.traveled += Length(entity.vel) * subDt;
-            if (ResolveMeteorTerrainBounce(world, entity, radius)) {
+            if (ResolveCircleTerrainBounce(world, entity, radius, TCOL_MASK_WEAPON_BOUNCE_ALL)) {
                 anchored = true;
                 break;
             }
@@ -598,6 +464,8 @@ void UpdateMeteorAnchor(World& world, SkillEntity& entity, int selfIndex, float 
 
     // 定在原处：位置不再变化，持续 1 秒；同一连续接触只结算一次伤害，
     // 目标离开范围后清除掩码位，再次进入范围可再次造成伤害。
+    // 同时定住的锤头作为无限质量静态圆形实体，对重叠角色（包括主动走过来的）持续
+    // 施加位置分离与撞击冲量，使其无法“扣一次血就穿过去”。
     entity.angle = WrapAngle(entity.angle + entity.angularVel * DT);
     for (int ti = 0; ti < MAX_ACTORS; ++ti) {
         if (ti == entity.ownerIndex) {
@@ -616,13 +484,16 @@ void UpdateMeteorAnchor(World& world, SkillEntity& entity, int selfIndex, float 
             entity.hitMask = static_cast<uint8_t>(entity.hitMask & ~bit);
             continue;
         }
-        if ((entity.hitMask & bit) != 0) {
-            continue;
+        if ((entity.hitMask & bit) == 0) {
+            entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
+            skill::ApplySkillDamage(world, entity.ownerIndex, ti, entity.damage, point,
+                                    normal * (-1.0f), entity.weaponKind,
+                                    entity.spawnHitEffect != 0);
         }
-        entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
-        skill::ApplySkillDamage(world, entity.ownerIndex, ti, entity.damage, point,
-                                normal * (-1.0f), entity.weaponKind,
-                                entity.spawnHitEffect != 0);
+        Vec2 anchorPos = entity.pos; // 传入副本：无限质量（mass=0）不改变流星锤位置
+        Vec2 anchorVel{};
+        ResolveActorVsCircleEntity(world, ti, anchorPos, radius, anchorVel, 0.0f,
+                                   kMeteorAnchorImpactScale);
     }
 
     if (entity.ageTicks >= entity.lifeTicks) {
@@ -665,6 +536,7 @@ bool ActivateMeteorHammerSmall(World& world, int actorIndex, const StickSkeleton
     const float radius = std::max(kMeteorRadiusMin, length * kMeteorRadiusScale);
     const float releaseAngle = WrapAngle(actor.weaponPose.angle);
     entity->kind = farThrow ? SKILL_ENTITY_METEOR_HAMMER_FAR : SKILL_ENTITY_METEOR_HAMMER_ANCHOR;
+    ConfigureSkillCollision(*entity);
     entity->ownerIndex = static_cast<uint8_t>(actorIndex);
     entity->weaponKind = static_cast<uint8_t>(WeaponKind::MeteorHammer);
     entity->phase = 0; // 0 = 飞出（近掷到点后切 1 = 定在原处）
@@ -736,6 +608,7 @@ bool ActivateMeteorHammerUltimate(World& world, int actorIndex, const StickSkele
             break;
         }
         entity->kind = SKILL_ENTITY_METEOR_HAMMER_FAN;
+        ConfigureSkillCollision(*entity);
         entity->ownerIndex = static_cast<uint8_t>(actorIndex);
         entity->weaponKind = static_cast<uint8_t>(WeaponKind::MeteorHammer);
         entity->phase = 0;

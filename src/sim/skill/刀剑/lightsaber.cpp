@@ -120,6 +120,7 @@ bool ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& 
             return false;
         }
         entity->kind = SKILL_ENTITY_LIGHTSABER_ORB;
+        ConfigureSkillCollision(*entity);
         entity->ownerIndex = static_cast<uint8_t>(actorIndex);
         entity->weaponKind = static_cast<uint8_t>(WeaponKind::Lightsaber);
         entity->phase = 0;
@@ -160,6 +161,7 @@ bool ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& 
     const float releaseSwordAngle = WrapAngle(actor.weaponPose.angle); // 出手时的光剑角度
     const Vec2 releaseSwordDir = {std::cos(releaseSwordAngle), std::sin(releaseSwordAngle)};
     entity->kind = SKILL_ENTITY_THROWN_WEAPON;
+    ConfigureSkillCollision(*entity);
     entity->ownerIndex = static_cast<uint8_t>(actorIndex);
     entity->weaponKind = static_cast<uint8_t>(WeaponKind::Lightsaber);
     entity->phase = 0; // 0 = 飞出

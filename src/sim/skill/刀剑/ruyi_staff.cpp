@@ -86,6 +86,7 @@ bool ActivateRuyiStaffSmall(World& world, int actorIndex, const StickSkeleton& s
         return false;
     }
     entity->kind = SKILL_ENTITY_LIGHTSABER_ORB; // 复用光剑光球的模拟与碰撞规则
+    ConfigureSkillCollision(*entity);
     entity->ownerIndex = static_cast<uint8_t>(actorIndex);
     entity->weaponKind = static_cast<uint8_t>(WeaponKind::RuyiStaff);
     entity->hitMask = 0;

@@ -70,6 +70,7 @@ void InitializePistolEntity(SkillEntity& entity, int actorIndex, WeaponKind weap
                             uint8_t entityKind, Vec2 origin, Vec2 direction, float speed,
                             float radius, int damage, float knockback, int lifeTicks) {
     entity.kind = entityKind;
+    ConfigureSkillCollision(entity);
     entity.ownerIndex = static_cast<uint8_t>(actorIndex);
     entity.weaponKind = static_cast<uint8_t>(weaponKind);
     entity.spawnHitEffect = 1; // 子弹命中产生通用血丝

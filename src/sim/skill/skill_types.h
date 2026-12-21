@@ -90,6 +90,12 @@ struct SkillEntity {
     uint64_t effectHitHi = 0; // 盾牌光圈已处理技能实体槽位 64..95 的位掩码
     uint8_t pathPointCount = 0; // 持续性激光的折线路径点数量（含起点与反射点）
     Vec2 pathPoints[MAX_SKILL_ENTITY_PATH_POINTS] = {}; // 持续性激光折线路径（世界坐标）
+    // 碰撞描述（POD，随实体快照复制）：生成/切换 kind 时由 ConfigureSkillCollision 写入，
+    // 运行时逻辑可修改以表达动态阶段（如激光大招预警/发射）。
+    uint16_t collisionLayer = 0; // 我属于哪些碰撞层/特征（SkillCollisionLayer）
+    uint16_t collisionMask = 0;  // 我主动碰撞哪些层（SkillCollisionLayer 组合）
+    uint8_t collisionShape = 0;  // 形状（SkillCollisionShape）
+    uint8_t collisionFlags = 0;  // 物理/响应特征（SkillCollisionFlags）
 };
 static_assert(std::is_trivially_copyable_v<SkillEntity>, "SkillEntity must stay trivially copyable");
 

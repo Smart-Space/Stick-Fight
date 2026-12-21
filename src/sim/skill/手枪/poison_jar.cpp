@@ -168,129 +168,23 @@ bool FindPoisonActorHit(const World& world, const Actor& actor, Vec2 start, Vec2
     return found;
 }
 
-// 圆 vs 地形格子（实心块与单向平台都按完整方块处理）：法向从方块指向圆心。
-bool PoisonCircleTileContact(Vec2 center, float radius, int tx, int ty, Vec2& outNormal,
-                             float& outDepth) {
-    const float minX = static_cast<float>(tx * TILE_SIZE);
-    const float maxX = static_cast<float>((tx + 1) * TILE_SIZE);
-    const float minY = static_cast<float>(ty * TILE_SIZE);
-    const float maxY = static_cast<float>((ty + 1) * TILE_SIZE);
-    const Vec2 closest{Clamp(center.x, minX, maxX), Clamp(center.y, minY, maxY)};
-    const Vec2 delta = center - closest;
-    const float distSq = LengthSq(delta);
-    if (distSq >= radius * radius) {
-        return false;
-    }
-    if (distSq > 1e-10f) {
-        const float dist = std::sqrt(distSq);
-        outNormal = delta / dist;
-        outDepth = radius - dist;
-        return true;
-    }
-    const float dl = center.x - minX;
-    const float dr = maxX - center.x;
-    const float db = center.y - minY;
-    const float dt = maxY - center.y;
-    const float m = std::min(std::min(dl, dr), std::min(db, dt));
-    if (m == dt) {
-        outNormal = {0.0f, 1.0f};
-        outDepth = radius + dt;
-    } else if (m == db) {
-        outNormal = {0.0f, -1.0f};
-        outDepth = radius + db;
-    } else if (m == dl) {
-        outNormal = {-1.0f, 0.0f};
-        outDepth = radius + dl;
-    } else {
-        outNormal = {1.0f, 0.0f};
-        outDepth = radius + dr;
-    }
-    return true;
-}
-
-// 圆与当前地图地形/边界接触：单向平台也视作实体地形（毒液会粘在任意墙壁/地形上）；
-// 左/右/下边界为墙，上方开放。
-bool PoisonTerrainContactAt(const World& world, Vec2 center, float radius, Vec2 motion,
-                            Vec2& outNormal, float& outDepth) {
-    bool found = false;
-    float bestDepth = 0.0f;
-    auto consider = [&](Vec2 normal, float depth) {
-        if (depth <= 0.0f) {
-            return;
-        }
-        if (!found || depth > bestDepth) {
-            found = true;
-            bestDepth = depth;
-            outNormal = normal;
-        }
-    };
-
-    const float worldW = static_cast<float>(world.map.width * TILE_SIZE);
-    if (center.x - radius < 0.0f) {
-        consider({1.0f, 0.0f}, radius - center.x);
-    }
-    if (center.x + radius > worldW) {
-        consider({-1.0f, 0.0f}, center.x + radius - worldW);
-    }
-    if (center.y - radius < 0.0f) {
-        consider({0.0f, 1.0f}, radius - center.y);
-    }
-
-    const int tx0 = std::max(0, static_cast<int>(std::floor((center.x - radius) / TILE_SIZE)));
-    const int tx1 = std::min(world.map.width - 1,
-                             static_cast<int>(std::floor((center.x + radius) / TILE_SIZE)));
-    const int ty0 = std::max(0, static_cast<int>(std::floor((center.y - radius) / TILE_SIZE)));
-    const int ty1 = std::min(world.map.height - 1,
-                             static_cast<int>(std::floor((center.y + radius) / TILE_SIZE)));
-    for (int ty = ty0; ty <= ty1; ++ty) {
-        for (int tx = tx0; tx <= tx1; ++tx) {
-            if (world.map.solid[ty][tx] == 0 && world.map.oneWay[ty][tx] == 0) {
-                continue;
-            }
-            Vec2 normal{};
-            float depth = 0.0f;
-            if (PoisonCircleTileContact(center, radius, tx, ty, normal, depth)) {
-                consider(normal, depth);
-            }
-        }
-    }
-    // 旋转板按完整实体面参与碰撞：毒液滴/射线/毒气罐碰到即附着或炸开。
-    Vec2 boardNormal{};
-    float boardDepth = 0.0f;
-    int boardIndex = -1;
-    if (CircleRotatingBoardContact(world, center, radius, motion, true, boardNormal, boardDepth,
-                                   boardIndex)) {
-        consider(boardNormal, boardDepth);
-    }
-    if (!found) {
-        return false;
-    }
-    outDepth = bestDepth;
-    return true;
-}
-
 // 扫掠圆 vs 地形：沿线段分步采样，返回首次接触的进度、圆心位置、接触法向。
 bool FindPoisonTerrainHit(const World& world, Vec2 start, Vec2 end, float radius,
                           PoisonCollision& result) {
-    const float distance = Length(end - start);
-    const int steps = std::max(1, static_cast<int>(std::ceil(distance / kPoisonSweepStep)));
-    const Vec2 stepMotion = (end - start) / static_cast<float>(steps);
-    for (int step = 0; step <= steps; ++step) {
-        const float fraction = static_cast<float>(step) / static_cast<float>(steps);
-        const Vec2 pos = start + (end - start) * fraction;
-        Vec2 normal{};
-        float depth = 0.0f;
-        if (!PoisonTerrainContactAt(world, pos, radius, stepMotion, normal, depth)) {
-            continue;
-        }
-        result.kind = POISON_COLLISION_TERRAIN;
-        result.fraction = fraction;
-        result.point = pos;
-        result.normal = normal;
-        result.depth = depth;
-        return true;
+    float fraction = 1.0f;
+    Vec2 point{};
+    Vec2 normal{};
+    float depth = 0.0f;
+    if (!FindSweptTerrainHit(world, start, end, radius, TCOL_MASK_WEAPON_BOUNCE, kPoisonSweepStep,
+                             true, fraction, point, normal, depth)) {
+        return false;
     }
-    return false;
+    result.kind = POISON_COLLISION_TERRAIN;
+    result.fraction = fraction;
+    result.point = point;
+    result.normal = normal;
+    result.depth = depth;
+    return true;
 }
 
 // 扫掠圆 vs 其他角色手持武器：只考虑存活且武器在手的角色，返回最早接触。
@@ -412,6 +306,7 @@ void InitializePoisonProjectile(SkillEntity& entity, int actorIndex, uint8_t kin
                                 Vec2 direction, float speed, float radius, int damage,
                                 int lifeTicks, float maxDistance) {
     entity.kind = kind;
+    ConfigureSkillCollision(entity);
     entity.ownerIndex = static_cast<uint8_t>(actorIndex);
     entity.weaponKind = static_cast<uint8_t>(WeaponKind::PoisonJar);
     entity.spawnHitEffect = 1; // 命中写入 HitEvent，渲染层播放毒药罐专属打击特效
@@ -445,6 +340,7 @@ void ApplyPoisonDirectDamage(World& world, SkillEntity& entity, int targetIndex,
 // 射线毒液命中墙壁/地形后原地转化为毒液滩（复用同一技能实体槽位，不额外占用池）。
 void ConvertRayToPuddle(SkillEntity& entity, Vec2 point) {
     entity.kind = SKILL_ENTITY_POISON_PUDDLE;
+    ConfigureSkillCollision(entity);
     entity.phase = 0;
     entity.hitMask = 0;
     entity.ageTicks = 0; // 下一 tick 开始结算毒液滩，持续完整 2 秒
@@ -465,6 +361,7 @@ void ConvertRayToPuddle(SkillEntity& entity, Vec2 point) {
 // 毒气罐达到射程/撞到障碍后原地转化为毒物气团（同样复用当前槽位）。
 void ConvertJarToCloud(SkillEntity& entity, Vec2 point) {
     entity.kind = SKILL_ENTITY_POISON_CLOUD;
+    ConfigureSkillCollision(entity);
     entity.phase = 0;
     entity.hitMask = 0;
     entity.ageTicks = 0; // 下一 tick 开始结算毒物气团，持续完整 4 秒

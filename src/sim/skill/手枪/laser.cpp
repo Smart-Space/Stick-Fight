@@ -32,9 +32,6 @@ constexpr int kLaserThinMaxBounces = MAX_SKILL_ENTITY_PATH_POINTS - 1; // 最大
 constexpr float kLaserCollisionSkin = 0.75f;        // 反射后离开表面的额外偏移（世界单位）
 constexpr float kLaserTerrainSweepStep = 1.5f;      // 细小激光地形扫掠采样间距（世界单位）
 constexpr int kLaserWeaponClashSamples = 6;         // 手持武器碰撞采样点数量
-constexpr int kLaserSkillCapsuleSamples = 4;        // 细长技能实体作为反射面的采样点数量
-constexpr float kLaserThinReflectSampleStep = 12.0f; // 其他持续激光作为反射面的路径采样间距（世界单位）
-constexpr int kLaserThinReflectMinSamples = 2;      // 其他持续激光每段至少采样点数
 
 // 大招：粗激光（Space）—— 先显示标准三箭头 >>> 预警，随后沿瞄准方向发射粗光束。
 constexpr float kLaserUltRange = 620.0f;      // 粗激光最大射程（世界单位）
@@ -166,129 +163,23 @@ bool FindLaserActorHit(const World& world, const Actor& actor, Vec2 start, Vec2 
     return true;
 }
 
-// 圆 vs 地形格子（实心块与单向平台都按完整方块处理）：法向从方块指向圆心。
-bool LaserCircleTileContact(Vec2 center, float radius, int tx, int ty, Vec2& outNormal,
-                            float& outDepth) {
-    const float minX = static_cast<float>(tx * TILE_SIZE);
-    const float maxX = static_cast<float>((tx + 1) * TILE_SIZE);
-    const float minY = static_cast<float>(ty * TILE_SIZE);
-    const float maxY = static_cast<float>((ty + 1) * TILE_SIZE);
-    const Vec2 closest{Clamp(center.x, minX, maxX), Clamp(center.y, minY, maxY)};
-    const Vec2 delta = center - closest;
-    const float distSq = LengthSq(delta);
-    if (distSq >= radius * radius) {
-        return false;
-    }
-    if (distSq > 1e-10f) {
-        const float dist = std::sqrt(distSq);
-        outNormal = delta / dist;
-        outDepth = radius - dist;
-        return true;
-    }
-    const float dl = center.x - minX;
-    const float dr = maxX - center.x;
-    const float db = center.y - minY;
-    const float dt = maxY - center.y;
-    const float m = std::min(std::min(dl, dr), std::min(db, dt));
-    if (m == dt) {
-        outNormal = {0.0f, 1.0f};
-        outDepth = radius + dt;
-    } else if (m == db) {
-        outNormal = {0.0f, -1.0f};
-        outDepth = radius + db;
-    } else if (m == dl) {
-        outNormal = {-1.0f, 0.0f};
-        outDepth = radius + dl;
-    } else {
-        outNormal = {1.0f, 0.0f};
-        outDepth = radius + dr;
-    }
-    return true;
-}
-
-// 圆与当前地图地形/边界接触：返回最深接触法向与深度（左/右/下边界为墙，上方开放）。
-bool LaserTerrainContactAt(const World& world, Vec2 center, float radius, Vec2 motion,
-                           Vec2& outNormal, float& outDepth) {
-    bool found = false;
-    float bestDepth = 0.0f;
-    auto consider = [&](Vec2 normal, float depth) {
-        if (depth <= 0.0f) {
-            return;
-        }
-        if (!found || depth > bestDepth) {
-            found = true;
-            bestDepth = depth;
-            outNormal = normal;
-        }
-    };
-
-    const float worldW = static_cast<float>(world.map.width * TILE_SIZE);
-    if (center.x - radius < 0.0f) {
-        consider({1.0f, 0.0f}, radius - center.x);
-    }
-    if (center.x + radius > worldW) {
-        consider({-1.0f, 0.0f}, center.x + radius - worldW);
-    }
-    if (center.y - radius < 0.0f) {
-        consider({0.0f, 1.0f}, radius - center.y);
-    }
-
-    const int tx0 = std::max(0, static_cast<int>(std::floor((center.x - radius) / TILE_SIZE)));
-    const int tx1 = std::min(world.map.width - 1,
-                             static_cast<int>(std::floor((center.x + radius) / TILE_SIZE)));
-    const int ty0 = std::max(0, static_cast<int>(std::floor((center.y - radius) / TILE_SIZE)));
-    const int ty1 = std::min(world.map.height - 1,
-                             static_cast<int>(std::floor((center.y + radius) / TILE_SIZE)));
-    for (int ty = ty0; ty <= ty1; ++ty) {
-        for (int tx = tx0; tx <= tx1; ++tx) {
-            // 激光把单向平台也当作完整地形块反射 / 阻挡。
-            if (world.map.solid[ty][tx] == 0 && world.map.oneWay[ty][tx] == 0) {
-                continue;
-            }
-            Vec2 normal{};
-            float depth = 0.0f;
-            if (LaserCircleTileContact(center, radius, tx, ty, normal, depth)) {
-                consider(normal, depth);
-            }
-        }
-    }
-    // 旋转板对武器技能按单向平台处理：正面反射，背面穿过。
-    Vec2 boardNormal{};
-    float boardDepth = 0.0f;
-    int boardIndex = -1;
-    if (CircleRotatingBoardContact(world, center, radius, motion, true, boardNormal, boardDepth,
-                                   boardIndex)) {
-        consider(boardNormal, boardDepth);
-    }
-    if (!found) {
-        return false;
-    }
-    outDepth = bestDepth;
-    return true;
-}
-
 // 扫掠圆 vs 地形：沿线段分步采样，返回首次接触的进度、接触法向与穿透深度。
 bool FindLaserTerrainHit(const World& world, Vec2 start, Vec2 end, float radius,
                          LaserCollision& result) {
-    const float distance = Length(end - start);
-    const int steps = std::max(1, static_cast<int>(std::ceil(distance / kLaserTerrainSweepStep)));
-    for (int step = 1; step <= steps; ++step) {
-        const float fraction = static_cast<float>(step) / static_cast<float>(steps);
-        const Vec2 pos = start + (end - start) * fraction;
-        Vec2 normal{};
-        float depth = 0.0f;
-        const Vec2 stepMotion = (end - start) / static_cast<float>(steps);
-        if (!LaserTerrainContactAt(world, pos, radius, stepMotion, normal, depth)) {
-            continue;
-        }
-        result.kind = LASER_COLLISION_TERRAIN;
-        result.fraction = fraction;
-        result.point = pos;
-        result.normal = normal;
-        result.depth = depth;
-        return true;
+    float fraction = 1.0f;
+    Vec2 point{};
+    Vec2 normal{};
+    float depth = 0.0f;
+    if (!FindSweptTerrainHit(world, start, end, radius, TCOL_MASK_WEAPON_BOUNCE,
+                             kLaserTerrainSweepStep, false, fraction, point, normal, depth)) {
+        return false;
     }
-    return false;
+    result.kind = LASER_COLLISION_TERRAIN;
+    result.fraction = fraction;
+    result.point = point;
+    result.normal = normal;
+    result.depth = depth;
+    return true;
 }
 
 // 扫掠圆 vs 其他角色手持武器：只考虑存活且武器在手的目标；返回最早接触。
@@ -340,114 +231,22 @@ bool FindLaserWeaponHit(const World& world, const SkillEntity& entity, Vec2 star
     return found;
 }
 
-// 扫掠圆 vs 其他飞行中的技能实体（含投掷武器刃部、粗激光/闪电线形实体与持续细小激光折线）：
-// 返回最早接触，供细小激光反射。预警中的三箭头不参与实体碰撞。
+// 扫掠圆 vs 其他可反射技能实体：通过公共查询按 SCOL_LASER_REFLECT 过滤，
+// 并按各自形状采样（持续激光折线/粗激光/闪电/投掷武器刃部/圆形）。
 bool FindLaserSkillEntityHit(const World& world, const SkillEntity& entity, int selfIndex,
                              Vec2 start, Vec2 end, LaserCollision& result) {
-    bool found = false;
-    auto consider = [&](int otherIndex, Vec2 center, float centerRadius) {
-        const float radius = std::max(0.5f, centerRadius);
-        float fraction = 1.0f;
-        Vec2 normal{};
-        float depth = 0.0f;
-        Vec2 hitPos{};
-        if (!SweptCircleVsCircle(start, end, entity.radius, center, radius, fraction, normal,
-                                 depth, hitPos)) {
-            return;
-        }
-        if (found && (fraction > result.fraction ||
-                      (fraction == result.fraction && depth <= result.depth))) {
-            return;
-        }
-        found = true;
-        result.kind = LASER_COLLISION_SKILL_ENTITY;
-        result.index = otherIndex;
-        result.fraction = fraction;
-        result.point = hitPos;
-        result.normal = normal;
-        result.depth = depth;
-    };
-
-    for (int i = 0; i < MAX_SKILL_ENTITIES; ++i) {
-        if (i == selfIndex) {
-            continue;
-        }
-        const SkillEntity& other = world.skillEntities[i];
-        if (other.active == 0 || other.ownerIndex == entity.ownerIndex) {
-            continue;
-        }
-        if (other.kind == SKILL_ENTITY_LASER_ULT && other.phase == 0) {
-            continue; // 激光大招预警箭头不参与碰撞
-        }
-        if (other.kind == SKILL_ENTITY_MAGIC_WAND_STARS) {
-            continue; // 魔法棒星光场是区域效果，不作为反射面
-        }
-
-        if (other.kind == SKILL_ENTITY_LASER_THIN) {
-            // 其他持续激光按整条折线路径近似为连续胶囊采样。
-            const int pointCount = ClampInt(static_cast<int>(other.pathPointCount), 0,
-                                            MAX_SKILL_ENTITY_PATH_POINTS);
-            for (int pi = 0; pi + 1 < pointCount; ++pi) {
-                const Vec2 a = other.pathPoints[pi];
-                const Vec2 b = other.pathPoints[pi + 1];
-                const float segLen = Length(b - a);
-                const int samples = std::max(
-                    kLaserThinReflectMinSamples,
-                    static_cast<int>(std::ceil(segLen / kLaserThinReflectSampleStep)) + 1);
-                for (int si = 0; si < samples; ++si) {
-                    const float u = static_cast<float>(si) / static_cast<float>(samples - 1);
-                    consider(i, a + (b - a) * u, other.radius);
-                }
-            }
-            continue;
-        }
-
-        Vec2 samplePoints[kLaserSkillCapsuleSamples];
-        float sampleRadii[kLaserSkillCapsuleSamples];
-        int sampleCount = 1;
-        if (other.kind == SKILL_ENTITY_THROWN_WEAPON) {
-            const Vec2 bladeDir{std::cos(other.angle), std::sin(other.angle)};
-            const float halfLen = std::max(0.0f, other.length) * 0.5f;
-            const float radius = std::max(0.5f, other.bladeRadius);
-            sampleCount = kLaserSkillCapsuleSamples;
-            for (int si = 0; si < sampleCount; ++si) {
-                const float u = static_cast<float>(si) /
-                                static_cast<float>(kLaserSkillCapsuleSamples - 1);
-                samplePoints[si] = other.pos + bladeDir * ((-1.0f + 2.0f * u) * halfLen);
-                sampleRadii[si] = radius;
-            }
-        } else if (other.kind == SKILL_ENTITY_LASER_ULT) {
-            const Vec2 beamDir = NormalizeOr(other.dir, {1.0f, 0.0f});
-            const float beamLen = std::max(0.0f, other.length);
-            const float radius = std::max(1.0f, other.radius);
-            sampleCount = kLaserSkillCapsuleSamples;
-            for (int si = 0; si < sampleCount; ++si) {
-                const float u = static_cast<float>(si) /
-                                static_cast<float>(kLaserSkillCapsuleSamples - 1);
-                samplePoints[si] = other.origin + beamDir * (beamLen * u);
-                sampleRadii[si] = radius;
-            }
-        } else if (other.kind == SKILL_ENTITY_LASER_LIGHTNING) {
-            const Vec2 boltDir = NormalizeOr(other.dir, {1.0f, 0.0f});
-            const float boltLen = std::max(0.0f, other.maxDistance);
-            const float radius = std::max(1.0f, std::min(other.radius, 3.0f));
-            sampleCount = kLaserSkillCapsuleSamples;
-            for (int si = 0; si < sampleCount; ++si) {
-                const float u = static_cast<float>(si) /
-                                static_cast<float>(kLaserSkillCapsuleSamples - 1);
-                samplePoints[si] = other.origin + boltDir * (boltLen * u);
-                sampleRadii[si] = radius;
-            }
-        } else {
-            samplePoints[0] = other.pos;
-            sampleRadii[0] = std::max(0.5f, other.radius > 0.0f ? other.radius : other.bladeRadius);
-        }
-
-        for (int si = 0; si < sampleCount; ++si) {
-            consider(i, samplePoints[si], sampleRadii[si]);
-        }
+    SkillEntityHit hit{};
+    if (!QuerySkillEntityHit(world, selfIndex, entity.ownerIndex, start, end, entity.radius,
+                             SCOL_LASER_REFLECT, SSQ_EXTENDED, true, hit)) {
+        return false;
     }
-    return found;
+    result.kind = LASER_COLLISION_SKILL_ENTITY;
+    result.index = hit.entityIndex;
+    result.fraction = hit.fraction;
+    result.point = hit.point;
+    result.normal = hit.normal;
+    result.depth = hit.depth;
+    return true;
 }
 
 // 两种小技能与大招共用的伤害结算（带击退时额外施加身体冲量）。
@@ -497,7 +296,8 @@ float TraceLaserUltReach(const World& world, Vec2 origin, Vec2 dir, float maxRan
         const Vec2 pos = origin + dir * dist;
         Vec2 normal{};
         float depth = 0.0f;
-        if (LaserTerrainContactAt(world, pos, radius, dir * kLaserUltTraceStep, normal, depth)) {
+        if (TerrainPointContact(world, pos, radius, dir * kLaserUltTraceStep,
+                                TCOL_MASK_WEAPON_BOUNCE, normal, depth)) {
             return lastFree;
         }
         lastFree = dist;
@@ -689,6 +489,7 @@ void UpdateLaserEntity(World& world, SkillEntity& entity, int selfIndex) {
             }
             // 预警结束：切换为发射阶段并沿用同一实体绘制粗光束。
             entity.phase = 1;
+            entity.collisionLayer = static_cast<uint16_t>(entity.collisionLayer | SCOL_LASER_REFLECT);
             entity.ageTicks = 0;
             entity.lifeTicks = kLaserUltBeamTicks;
             const Vec2 dir = NormalizeOr(entity.dir, {1.0f, 0.0f});
@@ -738,6 +539,7 @@ bool ActivateLaserSmall(World& world, int actorIndex, const StickSkeleton& skele
         return false;
     }
     entity->kind = lightning ? SKILL_ENTITY_LASER_LIGHTNING : SKILL_ENTITY_LASER_THIN;
+    ConfigureSkillCollision(*entity);
     entity->ownerIndex = static_cast<uint8_t>(actorIndex);
     entity->weaponKind = static_cast<uint8_t>(WeaponKind::Laser);
     entity->spawnHitEffect = 1; // 命中写入 HitEvent，渲染层播放激光枪打击特效
@@ -794,6 +596,7 @@ bool ActivateLaserUltimate(World& world, int actorIndex, const StickSkeleton& sk
         return false;
     }
     entity->kind = SKILL_ENTITY_LASER_ULT;
+    ConfigureSkillCollision(*entity);
     entity->ownerIndex = static_cast<uint8_t>(actorIndex);
     entity->weaponKind = static_cast<uint8_t>(WeaponKind::Laser);
     entity->spawnHitEffect = 1;

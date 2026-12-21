@@ -489,70 +489,23 @@ bool FindPistolWeaponHit(const World& world, const SkillEntity& entity, Vec2 sta
     return false;
 }
 
-// 连射射线/子弹 vs 其他技能实体：投掷武器按刃部采样，其他效果按中心圆近似。
-// weaponsOnly=true 时只把飞行中的投掷武器当作可挡子弹的武器（其他技能效果忽略）。
-// 自己的技能不挡自己的子弹。
+// 连射射线/子弹 vs 其他技能实体：通过公共查询按碰撞层过滤（区域效果不阻挡、投掷武器
+// 按刃部胶囊、其余按圆形）。weaponsOnly=true 时只把武器本体（投掷武器/飞盾/流星锤）
+// 当作可挡子弹的实体；自己的技能不挡自己的子弹。
 bool FindPistolSkillEntityHit(const World& world, const SkillEntity& entity, int selfIndex,
                               Vec2 start, Vec2 end, bool weaponsOnly,
                               PistolCollision& result) {
-    const Vec2 segment = end - start;
-    const float segmentLenSq = LengthSq(segment);
-    bool found = false;
-    for (int i = 0; i < MAX_SKILL_ENTITIES; ++i) {
-        if (i == selfIndex) {
-            continue;
-        }
-        const SkillEntity& other = world.skillEntities[i];
-        if (other.active == 0 || other.ownerIndex == entity.ownerIndex) {
-            continue;
-        }
-        if (other.kind == SKILL_ENTITY_POISON_PUDDLE || other.kind == SKILL_ENTITY_POISON_CLOUD ||
-            other.kind == SKILL_ENTITY_MAGIC_WAND_STARS) {
-            continue; // 毒液滩/毒物气团/星光场是区域效果，不阻挡子弹与射线
-        }
-        const bool spinningBlade = other.kind == SKILL_ENTITY_THROWN_WEAPON;
-        const bool thrownShield = other.kind == SKILL_ENTITY_SHIELD_THROWN;
-        const bool thrownMeteor = other.kind == SKILL_ENTITY_METEOR_HAMMER_FAR ||
-                                  other.kind == SKILL_ENTITY_METEOR_HAMMER_ANCHOR;
-        const bool thrownWeapon = spinningBlade || thrownShield || thrownMeteor;
-        if (weaponsOnly && !thrownWeapon) {
-            continue;
-        }
-        const int samples = spinningBlade ? kThrownBladeSamples : 1;
-        const float halfLen = spinningBlade ? std::max(0.0f, other.length) * 0.5f : 0.0f;
-        const Vec2 bladeDir{std::cos(other.angle), std::sin(other.angle)};
-        const float otherRadius =
-            spinningBlade ? std::max(0.5f, other.bladeRadius)
-                          : std::max(0.5f, other.radius > 0.0f ? other.radius : other.bladeRadius);
-        const float sumRadius = entity.radius + otherRadius;
-        for (int si = 0; si < samples; ++si) {
-            const float u = (samples > 1) ? static_cast<float>(si) /
-                                               static_cast<float>(samples - 1)
-                                         : 0.5f;
-            const Vec2 sample = other.pos + bladeDir * ((2.0f * u - 1.0f) * halfLen);
-            const float fraction = (segmentLenSq > 1e-8f)
-                                       ? Clamp(Dot(sample - start, segment) / segmentLenSq, 0.0f,
-                                               1.0f)
-                                       : 0.0f;
-            const Vec2 closest = start + segment * fraction;
-            if (LengthSq(sample - closest) >= sumRadius * sumRadius) {
-                continue;
-            }
-            if (found && fraction >= result.fraction) {
-                continue;
-            }
-            found = true;
-            result.kind = PISTOL_COLLISION_SKILL_ENTITY;
-            result.fraction = fraction;
-            result.point = closest;
-            // 从技能实体指向弹道的法向（供大招反弹使用）。
-            result.normal = (LengthSq(closest - sample) > 1e-8f)
-                                ? Normalize(closest - sample)
-                                : ((LengthSq(start - end) > 1e-8f) ? Normalize(start - end)
-                                                                  : Vec2{0.0f, 1.0f});
-        }
+    const uint16_t queryMask = weaponsOnly ? SCOL_WEAPON_BODY : SCOL_SHOT_BLOCKER;
+    SkillEntityHit hit{};
+    if (!QuerySkillEntityHit(world, selfIndex, entity.ownerIndex, start, end, entity.radius,
+                             queryMask, SSQ_CIRCLE_OR_SPIN, false, hit)) {
+        return false;
     }
-    return found;
+    result.kind = PISTOL_COLLISION_SKILL_ENTITY;
+    result.fraction = hit.fraction;
+    result.point = hit.point;
+    result.normal = hit.normal;
+    return true;
 }
 
 PistolCollision FindPistolProjectileCollision(const World& world, const SkillEntity& entity,
@@ -686,7 +639,7 @@ void ResolveCrescentWaveWeaponPush(World& world, SkillEntity& wave) {
     // 飞行中的投掷光剑也是武器本体：被冲击波推开并产生旋转扰动，冲击波继续前进。
     for (int ei = 0; ei < MAX_SKILL_ENTITIES; ++ei) {
         SkillEntity& thrown = world.skillEntities[ei];
-        if (thrown.active == 0 || thrown.kind != SKILL_ENTITY_THROWN_WEAPON ||
+        if (thrown.active == 0 || (thrown.collisionFlags & SCF_THROWN_WEAPON) == 0 ||
             thrown.ownerIndex == wave.ownerIndex) {
             continue;
         }
@@ -734,10 +687,11 @@ void ResolveCrescentWaveSkillEntityPush(World& world, int selfIndex, SkillEntity
             continue;
         }
         SkillEntity& other = world.skillEntities[ei];
-        if (other.active == 0) {
+        if (other.active == 0 || (other.collisionLayer & SCOL_CRESCENT_PUSH) == 0) {
             continue;
         }
-        if (other.kind == SKILL_ENTITY_LIGHTSABER_ORB) {
+        // 新月波带 SCF_IMMOVABLE（无限质量）；光球没有该标志。
+        if ((other.collisionFlags & SCF_IMMOVABLE) == 0) {
             if (other.ownerIndex == wave.ownerIndex) {
                 continue; // 自己的光球不推挤自己的冲击波
             }
@@ -760,7 +714,7 @@ void ResolveCrescentWaveSkillEntityPush(World& world, int selfIndex, SkillEntity
             }
             continue;
         }
-        if (other.kind == SKILL_ENTITY_CRESCENT_WAVE) {
+        {
             const bool sameCast = other.ownerIndex == wave.ownerIndex &&
                                   other.spawnTick == wave.spawnTick;
             if (sameCast) {
@@ -982,6 +936,7 @@ bool SpawnCrescentUltimate(World& world, int actorIndex, Vec2 origin, Vec2 baseD
             break;
         }
         entity->kind = SKILL_ENTITY_CRESCENT_WAVE;
+        ConfigureSkillCollision(*entity);
         entity->ownerIndex = static_cast<uint8_t>(actorIndex);
         entity->weaponKind = weaponKind;
         entity->phase = 0;

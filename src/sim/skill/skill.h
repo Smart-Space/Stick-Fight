@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "sim/math.h"
+#include "sim/skill/skill_collision.h"
 #include "sim/stickman/stickman.h"
 #include "sim/types.h"
 

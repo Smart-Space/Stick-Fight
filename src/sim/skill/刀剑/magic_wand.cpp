@@ -229,6 +229,7 @@ bool ActivateMagicWandSmall(World& world, int actorIndex, const StickSkeleton& s
         // 星光点点闪烁并碰触周围敌人造成伤害。
         const Vec2 fieldCenter = actor.pos;
         entity->kind = SKILL_ENTITY_MAGIC_WAND_STARS;
+        ConfigureSkillCollision(*entity);
         entity->hitMask = 0;
         entity->damage = MagicWandStarDamage(actor);
         entity->lifeTicks = kMagicWandStarFieldLifeTicks;
@@ -246,6 +247,7 @@ bool ActivateMagicWandSmall(World& world, int actorIndex, const StickSkeleton& s
     // 60% 分支：从魔杖星头沿手方向释放流星闪电，有限射程、无视地形，复用激光枪闪电实体。
     const Vec2 end = starTip + dir * kMagicWandLightningRange;
     entity->kind = SKILL_ENTITY_LASER_LIGHTNING;
+    ConfigureSkillCollision(*entity);
     entity->hitMask = 0;
     entity->damage = MagicWandLightningDamage(actor);
     entity->knockback = kMagicWandLightningKnockback;
