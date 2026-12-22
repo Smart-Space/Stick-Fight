@@ -5,16 +5,18 @@
 #include "sim/stickman/body_collision.h"
 #include "sim/stickman/stickman.h"
 #include "sim/types.h"
+#include "sim/weapon/weapon_swing.h"
 #include "sim/world.h"
 
 namespace sf {
 
 namespace {
 
-// 冰锥小技能 1（60%）：若干细小冰刺带沿指向方向冲刺，无视地形、无限射程，
-// 每条冰刺带碰触敌人造成一次伤害；部分冰刺带带有持有者颜色（phase=1）。
+// 冰锥小技能 1（60%）：若干细小冰刺带沿指向方向冲刺，无限射程但不可穿墙，
+// 可被其他手持武器/武器类技能实体格挡；每条冰刺带碰触敌人造成一次伤害；
+// 部分冰刺带带有持有者颜色（phase=1）。
 constexpr float kIceConeShardProbabilityFallback = 60.0f; // JSON 未配置时冰刺带分支概率（%）
-constexpr int kIceConeShardDamageFallback = 8;            // JSON 未配置时每条冰刺带伤害
+constexpr int kIceConeShardDamageFallback = 5;            // JSON 未配置时每条冰刺带伤害
 constexpr int kIceConeShardCount = 5;                     // 一次生成的细小冰刺带数量
 constexpr float kIceConeShardSpacing = 10.0f;             // 相邻冰刺带的横向间距（世界单位）
 constexpr float kIceConeShardSpeed = 1250.0f;             // 冰刺带冲刺速度（世界单位/秒）
@@ -24,6 +26,8 @@ constexpr float kIceConeShardRestitution = 0.35f;         // 冰刺带被物理�
 constexpr float kIceConeShardKnockback = 180.0f;          // 每条冰刺带命中时沿飞行方向施加的撞击冲量
 constexpr float kIceConeShardHalfLength = 12.0f;          // 冰刺带作为碰撞胶囊的半长（世界单位）
 constexpr int kIceConeShardCapsuleSamples = 4;            // 冰刺带碰撞胶囊采样点数量
+constexpr int kIceConeShardWeaponClashSamples = 6;        // 手持武器格挡采样点数量
+constexpr float kIceConeShardTerrainStep = 2.0f;          // 冰刺带地形扫掠采样间距（世界单位）
 
 // 冰锥小技能 2（40%）：一个大冰锥砸向指向方向，无视地形、有限射程，
 // 每个目标造成一次伤害；会与其他角色的技能实体发生物理碰撞。
@@ -220,6 +224,101 @@ void ResolveIceConeSkillCollision(World& world, SkillEntity& cone,
     }
 }
 
+// 扫掠圆 vs 静态圆：返回最早接触的进度与接触法向（从静态圆指向弹道圆心）。
+bool IceConeSweptCircleVsCircle(Vec2 start, Vec2 end, float radius, Vec2 center,
+                                float centerRadius, float& outFraction, Vec2& outNormal) {
+    const float sumRadius = radius + centerRadius;
+    const Vec2 motion = end - start;
+    const Vec2 offset = start - center;
+    const float a = LengthSq(motion);
+    const float c = LengthSq(offset) - sumRadius * sumRadius;
+    if (c <= 0.0f) {
+        outFraction = 0.0f;
+        if (a > 1e-10f) {
+            outNormal = -motion / std::sqrt(a);
+        } else if (LengthSq(offset) > 1e-8f) {
+            outNormal = Normalize(offset);
+        } else {
+            outNormal = {1.0f, 0.0f};
+        }
+        return true;
+    }
+    if (a <= 1e-10f) {
+        return false;
+    }
+    const float b = Dot(offset, motion);
+    if (b >= 0.0f) {
+        return false; // 正在远离
+    }
+    const float disc = b * b - a * c;
+    if (disc < 0.0f) {
+        return false;
+    }
+    const float t = (-b - std::sqrt(disc)) / a;
+    if (t < 0.0f || t > 1.0f) {
+        return false;
+    }
+    const Vec2 hit = start + motion * t;
+    const Vec2 delta = hit - center;
+    const float dist = Length(delta);
+    outFraction = t;
+    outNormal = (dist > 1e-4f) ? (delta / dist) : (-motion / std::sqrt(a));
+    return true;
+}
+
+// 细小冰刺带 vs 其他角色手持武器：按胶囊采样，可被任意手持武器格挡。
+bool FindIceConeShardHeldWeaponHit(const World& world, const SkillEntity& entity, Vec2 start,
+                                   Vec2 end, float& outFraction, int& outOwner,
+                                   Vec2& outNormal, Vec2& outContact) {
+    const Vec2 shardDir =
+        IceConeNormalizeOr(entity.dir, IceConeNormalizeOr(entity.vel, {1.0f, 0.0f}));
+    const float halfLen = std::max(0.0f, entity.length) * 0.5f;
+    bool found = false;
+    float bestFraction = 1.0f;
+    for (int ownerIndex = 0; ownerIndex < MAX_ACTORS; ++ownerIndex) {
+        if (ownerIndex == entity.ownerIndex) {
+            continue;
+        }
+        const Actor& owner = world.actors[ownerIndex];
+        if (owner.active == 0 || owner.dead != 0 || owner.weaponThrown != 0) {
+            continue;
+        }
+        const WeaponTuning heldTuning = EffectiveWeaponTuning(owner);
+        const WeaponStrikeProfile heldStrike = ResolveWeaponStrike(owner.weaponKind, heldTuning);
+        Vec2 heldPoints[kIceConeShardWeaponClashSamples];
+        float heldRadii[kIceConeShardWeaponClashSamples];
+        const int heldCount = SampleHeldWeaponBody(
+            heldTuning, owner.weaponPose, heldStrike, 0.25f, 1.0f,
+            kIceConeShardWeaponClashSamples, heldPoints, heldRadii, nullptr);
+        for (int ownerSample = 0; ownerSample < heldCount; ++ownerSample) {
+            for (int si = 0; si < kIceConeShardCapsuleSamples; ++si) {
+                const float u = static_cast<float>(si) /
+                                static_cast<float>(kIceConeShardCapsuleSamples - 1);
+                const float offset = (-1.0f + 2.0f * u) * halfLen;
+                const Vec2 sampleStart = start + shardDir * offset;
+                const Vec2 sampleEnd = end + shardDir * offset;
+                float fraction = 1.0f;
+                Vec2 normal{};
+                if (!IceConeSweptCircleVsCircle(sampleStart, sampleEnd, entity.radius,
+                                                heldPoints[ownerSample], heldRadii[ownerSample],
+                                                fraction, normal)) {
+                    continue;
+                }
+                if (found && fraction >= bestFraction) {
+                    continue;
+                }
+                found = true;
+                bestFraction = fraction;
+                outOwner = ownerIndex;
+                outNormal = normal;
+                outContact = sampleStart + (sampleEnd - sampleStart) * fraction;
+            }
+        }
+    }
+    outFraction = bestFraction;
+    return found;
+}
+
 void DeactivateIceConeIfOutOfBounds(const World& world, SkillEntity& entity) {
     const float worldW = static_cast<float>(world.map.width * TILE_SIZE);
     const float worldH = static_cast<float>(world.map.height * TILE_SIZE);
@@ -239,9 +338,81 @@ int FreeIceConeSkillSlots(const World& world) {
     return freeCount;
 }
 
-void UpdateIceConeShard(World& world, SkillEntity& entity) {
+void UpdateIceConeShard(World& world, int selfIndex, SkillEntity& entity) {
     const Vec2 start = entity.pos;
     const Vec2 end = start + entity.vel * DT;
+    const Vec2 shardDir =
+        IceConeNormalizeOr(entity.dir, IceConeNormalizeOr(entity.vel, {1.0f, 0.0f}));
+    const float halfLen = std::max(0.0f, entity.length) * 0.5f;
+
+    // 找最早的阻挡（地形/手持武器/武器类技能实体）；角色不阻挡冰刺带，仍按命中结算。
+    bool blocked = false;
+    uint8_t blockKind = 0; // 1=地形 2=手持武器 3=武器类技能实体
+    int blockerIndex = -1;
+    float blockFraction = 1.0f;
+
+    // 地形：用冰刺前端（胶囊前缘）做圆形扫掠，保证整条冰刺撞墙即停、不可穿墙。
+    {
+        float fraction = 1.0f;
+        Vec2 point{};
+        Vec2 normal{};
+        float depth = 0.0f;
+        if (FindSweptTerrainHit(world, start + shardDir * halfLen, end + shardDir * halfLen,
+                                entity.radius, TCOL_MASK_WEAPON_BOUNCE_ALL,
+                                kIceConeShardTerrainStep, true, fraction, point, normal, depth) &&
+            (!blocked || fraction < blockFraction)) {
+            blocked = true;
+            blockKind = 1;
+            blockFraction = fraction;
+        }
+    }
+    // 手持武器格挡。
+    Vec2 weaponContact{};
+    {
+        float fraction = 1.0f;
+        int ownerIndex = -1;
+        Vec2 normal{};
+        Vec2 contact{};
+        if (FindIceConeShardHeldWeaponHit(world, entity, start, end, fraction, ownerIndex,
+                                          normal, contact) &&
+            (!blocked || fraction < blockFraction)) {
+            blocked = true;
+            blockKind = 2;
+            blockerIndex = ownerIndex;
+            blockFraction = fraction;
+            weaponContact = contact;
+        }
+    }
+    // 他方武器类技能实体（投掷武器/飞盾/流星锤等）格挡。
+    {
+        SkillEntityHit hit{};
+        if (QuerySkillEntityHit(world, selfIndex, entity.ownerIndex, start, end, entity.radius,
+                                SCOL_WEAPON_BODY, SSQ_CIRCLE_OR_SPIN, false, hit) &&
+            (!blocked || hit.fraction < blockFraction)) {
+            blocked = true;
+            blockKind = 3;
+            blockerIndex = hit.entityIndex;
+            blockFraction = hit.fraction;
+        }
+    }
+
+    if (blocked) {
+        const Vec2 hitPos = start + (end - start) * blockFraction;
+        // 只结算到达阻挡点之前的角色伤害；阻挡点之后的角色不会被穿过墙体的冰刺命中。
+        ApplyIceConeSweptDamage(world, entity, start, hitPos);
+        if (blockKind == 2 && blockerIndex >= 0 && blockerIndex < MAX_ACTORS) {
+            // 用命中的胶囊采样点并沿冲刺方向略微压入武器，确保武器获得真实反作用。
+            Vec2 posCopy = weaponContact + shardDir * 1.0f;
+            Vec2 velCopy = entity.vel;
+            (void)ResolveWeaponVsCircleEntity(world, blockerIndex, posCopy, entity.radius,
+                                              velCopy, kIceConeShardMass);
+        }
+        entity.pos = hitPos;
+        entity.traveled += Length(hitPos - start);
+        entity.active = 0;
+        return;
+    }
+
     ApplyIceConeSweptDamage(world, entity, start, end);
     entity.pos = end;
     entity.traveled += Length(end - start);
@@ -416,7 +587,7 @@ void UpdateIceConeSkillEntity(World& world, int entityIndex) {
         return;
     }
     if (entity.kind == SKILL_ENTITY_ICE_CONE_SHARD) {
-        UpdateIceConeShard(world, entity);
+        UpdateIceConeShard(world, entityIndex, entity);
     } else if (entity.kind == SKILL_ENTITY_ICE_CONE_BIG) {
         UpdateIceConeBig(world, entityIndex, entity);
     }

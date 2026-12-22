@@ -13,8 +13,8 @@ namespace {
 constexpr float kLightsaberOrbProbabilityFallback = 40.0f; // JSON 未配置概率时的光球概率（%）
 constexpr int kLightsaberOrbDamageFallback = 14;           // JSON 未配置时的光球伤害
 constexpr float kLightsaberOrbSpeed = 430.0f;              // 光球飞行速度（世界单位/秒）
-constexpr float kLightsaberOrbMaxDistance = 240.0f;        // 光球飞行最大距离（世界单位）
-constexpr float kLightsaberOrbRadius = 17.0f;              // 大光球碰撞/渲染半径（世界单位）
+constexpr float kLightsaberOrbMaxDistance = 720.0f;        // 光球飞行最大距离（世界单位）
+constexpr float kLightsaberOrbRadius = 24.0f;              // 大光球碰撞/渲染半径（世界单位）
 constexpr int kLightsaberOrbMaxLifeTicks = 600;            // 光球安全存活上限（10 秒）
 constexpr float kLightsaberOrbKnockback = 1000.0f;          // 光球命中击退冲量
 
