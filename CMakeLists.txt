@@ -103,6 +103,21 @@ set_target_properties(stickfight_bot_default PROPERTIES
 )
 sf_set_target_flags(stickfight_bot_default)
 
+# --- Headless weapon balance benchmark tool ----------------------------------
+# Runs deterministic bot-vs-bot matches without raylib and reports win score,
+# Wilson CI, Bradley-Terry rating, matchup matrix and process metrics.
+add_executable(StickFightBalance
+  tools/balance/balance_main.cpp
+  src/front/bot_host.cpp
+)
+target_include_directories(StickFightBalance PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(StickFightBalance PRIVATE stickfight_sim ${CMAKE_DL_LIBS})
+add_dependencies(StickFightBalance stickfight_bot_default)
+sf_set_target_flags(StickFightBalance)
+if(WIN32)
+  target_link_libraries(StickFightBalance PRIVATE ws2_32)
+endif()
+
 # --- Game executable ----------------------------------------------------------
 add_executable(StickFight
   src/main.cpp
