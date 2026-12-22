@@ -24,8 +24,8 @@ constexpr float kPoisonDropGravity = 480.0f;            // 毒液滴重力加速
 constexpr float kPoisonDropRadius = 5.5f;               // 毒液滴碰撞半径（世界单位）
 constexpr int kPoisonDropLifeTicks = 600;               // 毒液滴安全存活上限（tick）
 
-// 小技能 2：射线毒液（30%）—— 无限射程直线毒液，直接命中造成伤害；碰到地形/墙壁后
-// 原地化作一滩持续 2 秒的毒液，毒液滩每个目标结算一次伤害。
+// 小技能 2：射线毒液（30%）—— 无限射程直线毒液，直接命中造成伤害；碰到任何实体
+// （角色/武器/地形/墙壁）后原地化作一滩持续 2 秒的毒液，毒液滩每个目标结算一次伤害。
 constexpr float kPoisonRaySpeed = 1600.0f;      // 射线毒液飞行速度（世界单位/秒）
 constexpr float kPoisonRayRadius = 3.0f;        // 射线毒液碰撞半径（世界单位）
 constexpr int kPoisonRayDamageFallback = 7;     // JSON 未配置时射线毒液直接伤害
@@ -55,6 +55,9 @@ constexpr float kPoisonSweepStep = 2.0f;        // 毒药罐投射物地形扫�
 constexpr float kPoisonOutOfBoundsMargin = 96.0f; // 无限射程射线飞出地图后的回收边距（世界单位）
 constexpr int kPoisonWeaponClashSamples = 6;    // 手持武器碰撞采样点数量
 constexpr float kPoisonProjectileMass = 0.1f;   // 武器挡弹解算的投射物质量
+constexpr float kPoisonDropKnockback = 850.0f;  // 毒液滴直接命中沿飞行方向施加的冲量
+constexpr float kPoisonRayKnockback = 1100.0f;  // 射线毒液直接命中沿弹道方向施加的冲量
+constexpr float kPoisonJarKnockback = 1500.0f;  // 毒气罐命中角色时沿飞行方向施加的冲量
 
 enum PoisonCollisionKind : uint8_t {
     POISON_COLLISION_NONE = 0,
@@ -310,14 +313,14 @@ bool FindPoisonCircleBodyOverlap(const World& world, const Actor& actor, Vec2 ce
 
 void InitializePoisonProjectile(SkillEntity& entity, int actorIndex, uint8_t kind, Vec2 origin,
                                 Vec2 direction, float speed, float radius, int damage,
-                                int lifeTicks, float maxDistance) {
+                                float knockback, int lifeTicks, float maxDistance) {
     entity.kind = kind;
     ConfigureSkillCollision(entity);
     entity.ownerIndex = static_cast<uint8_t>(actorIndex);
     entity.weaponKind = static_cast<uint8_t>(WeaponKind::PoisonJar);
     entity.spawnHitEffect = 1; // 命中写入 HitEvent，渲染层播放毒药罐专属打击特效
     entity.damage = damage;
-    entity.knockback = 0.0f; // 规格只要求伤害，不额外击退
+    entity.knockback = knockback; // 直接命中/罐体命中沿飞行方向施加冲量
     entity.knockbackScale = 1.0f;
     entity.lifeTicks = lifeTicks;
     entity.maxDistance = maxDistance;
@@ -341,6 +344,12 @@ void ApplyPoisonDirectDamage(World& world, SkillEntity& entity, int targetIndex,
     entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
     skill::ApplySkillDamage(world, entity.ownerIndex, targetIndex, entity.damage, point, normal,
                             entity.weaponKind, entity.spawnHitEffect != 0);
+    if (entity.knockback > 0.0f) {
+        const Vec2 knockDir = PoisonNormalizeOr(entity.vel, PoisonNormalizeOr(entity.dir, normal));
+        ApplyActorBodyImpulse(world, targetIndex,
+                              knockDir * (entity.knockback * entity.knockbackScale), point,
+                              BODY_TORSO, LIMB_NONE, 0, 0.5f, knockDir);
+    }
 }
 
 // 射线毒液命中墙壁/地形后原地转化为毒液滩（复用同一技能实体槽位，不额外占用池）。
@@ -439,11 +448,31 @@ void UpdatePoisonProjectile(World& world, SkillEntity& entity) {
     const PoisonCollision collision = TracePoisonCollision(world, entity, start, end);
     if (collision.kind != POISON_COLLISION_NONE) {
         entity.pos = start + (end - start) * collision.fraction;
-        if (ray && collision.kind == POISON_COLLISION_TERRAIN) {
-            ConvertRayToPuddle(entity, collision.point); // 射线毒液贴墙/落地化作毒液滩
+        if (ray) {
+            // 射线毒液碰到任何实体（角色/手持武器/地形）都在接触点原地化作毒液滩；
+            // 命中角色仍先结算直接伤害与冲击，命中武器仍给武器反作用。
+            if (collision.kind == POISON_COLLISION_ACTOR) {
+                ApplyPoisonDirectDamage(world, entity, collision.actorIndex, collision.point,
+                                        collision.normal);
+            } else if (collision.kind == POISON_COLLISION_WEAPON &&
+                       collision.actorIndex >= 0 && collision.actorIndex < MAX_ACTORS) {
+                Vec2 posCopy = entity.pos;
+                Vec2 velCopy = entity.vel;
+                (void)ResolveWeaponVsCircleEntity(world, collision.actorIndex, posCopy,
+                                                  entity.radius, velCopy, kPoisonProjectileMass);
+            }
+            ConvertRayToPuddle(entity, collision.point);
             return;
         }
         if (jar) {
+            if (collision.kind == POISON_COLLISION_ACTOR && entity.knockback > 0.0f &&
+                collision.actorIndex >= 0 && collision.actorIndex < MAX_ACTORS) {
+                const Vec2 knockDir =
+                    PoisonNormalizeOr(entity.vel, PoisonNormalizeOr(entity.dir, collision.normal));
+                ApplyActorBodyImpulse(world, collision.actorIndex,
+                                      knockDir * (entity.knockback * entity.knockbackScale),
+                                      collision.point, BODY_TORSO, LIMB_NONE, 0, 0.5f, knockDir);
+            }
             ConvertJarToCloud(entity, collision.point); // 毒气罐撞到障碍立刻炸成毒物气团
             return;
         }
@@ -513,7 +542,8 @@ bool ActivatePoisonJarSmall(World& world, int actorIndex, const StickSkeleton& s
         }
         InitializePoisonProjectile(*entity, actorIndex, SKILL_ENTITY_POISON_DROP, origin,
                                    direction, kPoisonDropSpeed, kPoisonDropRadius,
-                                   PoisonDropDamage(actor), kPoisonDropLifeTicks, 0.0f);
+                                   PoisonDropDamage(actor), kPoisonDropKnockback,
+                                   kPoisonDropLifeTicks, 0.0f);
         return true;
     }
 
@@ -523,7 +553,8 @@ bool ActivatePoisonJarSmall(World& world, int actorIndex, const StickSkeleton& s
         return false;
     }
     InitializePoisonProjectile(*entity, actorIndex, SKILL_ENTITY_POISON_RAY, origin, direction,
-                               kPoisonRaySpeed, kPoisonRayRadius, PoisonRayDamage(actor), 0, 0.0f);
+                               kPoisonRaySpeed, kPoisonRayRadius, PoisonRayDamage(actor),
+                               kPoisonRayKnockback, 0, 0.0f);
     return true;
 }
 
@@ -543,8 +574,8 @@ bool ActivatePoisonJarUltimate(World& world, int actorIndex, const StickSkeleton
         return false;
     }
     InitializePoisonProjectile(*entity, actorIndex, SKILL_ENTITY_POISON_JAR, origin, direction,
-                               kPoisonJarSpeed, kPoisonJarRadius, PoisonUltDamage(actor), 0,
-                               kPoisonJarMaxDistance);
+                               kPoisonJarSpeed, kPoisonJarRadius, PoisonUltDamage(actor),
+                               kPoisonJarKnockback, 0, kPoisonJarMaxDistance);
     entity->angularVel = kPoisonJarSpinSpeed; // 飞行中的玻璃罐轻微翻滚
     return true;
 }

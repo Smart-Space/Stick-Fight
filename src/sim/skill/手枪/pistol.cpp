@@ -25,9 +25,9 @@ constexpr int kPistolRayDamageFallback = 5; // JSON 未配置时射线子弹单�
 constexpr int kPistolGrenadeDamageFallback = 25; // JSON 未配置时榴弹伤害
 constexpr float kPistolBulletProbabilityFallback = 70.0f; // 普通子弹分支概率（百分比）
 constexpr float kPistolMuzzleOffset = 2.0f; // 枪口越过武器长度的距离（世界单位）
-constexpr float kPistolBulletKnockback = 150.0f; // 普通子弹命中击退冲量
-constexpr float kPistolRayKnockback = 90.0f; // 射线子弹单发击退冲量（三连射可叠加）
-constexpr float kPistolGrenadeKnockback = 420.0f; // 榴弹爆炸击退冲量（明显大于子弹）
+constexpr float kPistolBulletKnockback = 360.0f; // 普通子弹命中击退冲量
+constexpr float kPistolRayKnockback = 750.0f; // 射线子弹单发击退冲量（三连射可叠加）
+constexpr float kPistolGrenadeKnockback = 900.0f; // 榴弹爆炸击退冲量（明显大于子弹）
 
 float PistolBulletProbability(const Actor& actor) {
     if (actor.weaponSkills.smallCount > 0) {

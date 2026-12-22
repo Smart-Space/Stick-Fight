@@ -22,9 +22,9 @@ constexpr int kAkBurstDamageFallback = 7;   // JSON 未配置时三连发单发�
 constexpr int kAkSingleDamageFallback = 11; // JSON 未配置时单发黄铜弹伤害
 constexpr int kAkUltDamageFallback = 20;    // JSON 未配置时大招单发伤害
 constexpr float kAkBurstProbabilityFallback = 80.0f; // JSON 未配置时三连发概率（百分比）
-constexpr float kAkBurstKnockback = 170.0f; // 三连发每发命中沿弹道方向施加的冲量
-constexpr float kAkSingleKnockback = 300.0f; // 单发黄铜弹命中沿弹道方向施加的冲量
-constexpr float kAkUltKnockback = 260.0f;   // 大招每发反弹子弹命中沿弹道方向施加的冲量
+constexpr float kAkBurstKnockback = 900.0f; // 三连发每发命中沿弹道方向施加的冲量
+constexpr float kAkSingleKnockback = 1600.0f; // 单发黄铜弹命中沿弹道方向施加的冲量
+constexpr float kAkUltKnockback = 560.0f;   // 大招每发反弹子弹命中沿弹道方向施加的冲量
 
 float AkBurstProbability(const Actor& actor) {
     if (actor.weaponSkills.smallCount > 0) {

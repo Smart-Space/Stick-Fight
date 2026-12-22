@@ -16,19 +16,19 @@ namespace {
 // 激光枪小技能 / 大招参数（世界单位、tick、rad）。
 constexpr float kLaserMuzzleOffset = 2.0f; // 枪口越过武器长度的距离（世界单位）
 
-// 小技能 1：闪电（50%）—— 短距离、无视地形与一切阻挡、贯穿沿途所有敌方角色。
-constexpr float kLaserLightningRange = 300.0f; // 闪电最大射程（世界单位，短距离）
+// 小技能 1：闪电（50%）—— 中距离、无视地形与一切阻挡、贯穿沿途所有敌方角色。
+constexpr float kLaserLightningRange = 600.0f; // 闪电最大射程（世界单位，原 300 翻倍）
 constexpr float kLaserLightningRadius = 5.0f;  // 闪电命中判定半径（世界单位）
 constexpr int kLaserLightningLifeTicks = 12;   // 闪电特效存活 tick
 constexpr int kLaserLightningDamageFallback = 16; // JSON 未配置时闪电伤害
-constexpr float kLaserLightningKnockback = 180.0f; // 闪电命中沿弹道方向施加的冲量
+constexpr float kLaserLightningKnockback = 1200.0f; // 闪电命中沿弹道方向施加的冲量
 
 // 小技能 2：细小激光（50%）—— 持续激光线，有限总射程，碰到地形 / 武器 / 其他技能实体会反射。
 constexpr float kLaserThinRadius = 2.2f;            // 细小激光碰撞半径（世界单位）
 constexpr float kLaserThinMaxDistance = 960.0f;     // 持续激光总射程上限（含反射，原 480 翻倍）
 constexpr float kLaserThinRestitution = 1.0f;       // 反射速度保持系数（完全弹性）
 constexpr int kLaserThinDamageFallback = 20;        // JSON 未配置时细小激光伤害
-constexpr float kLaserThinKnockback = 150.0f;       // 细小激光命中沿弹道方向施加的冲量
+constexpr float kLaserThinKnockback = 1100.0f;      // 细小激光命中沿弹道方向施加的冲量
 constexpr int kLaserThinDurationTicks = 30;         // 激光线持续 tick（约 0.5 秒，连续接触每目标只命中一次，断开后可再次命中）
 constexpr int kLaserThinMaxBounces = MAX_SKILL_ENTITY_PATH_POINTS - 1; // 最大反射次数（受路径点上限约束）
 constexpr float kLaserCollisionSkin = 0.75f;        // 反射后离开表面的额外偏移（世界单位）
@@ -41,7 +41,7 @@ constexpr float kLaserUltRadius = 8.0f;       // 粗激光半宽 / 碰撞半径�
 constexpr int kLaserUltWarningTicks = 24;     // 三箭头预警持续 tick（约 0.4 秒）
 constexpr int kLaserUltBeamTicks = 14;        // 粗激光发射后的特效持续 tick
 constexpr int kLaserUltDamageFallback = 38;   // JSON 未配置时大招伤害
-constexpr float kLaserUltKnockback = 420.0f;  // 粗激光命中击退冲量
+constexpr float kLaserUltKnockback = 1800.0f;  // 粗激光命中击退冲量
 constexpr float kLaserUltMinKnockbackLengthSq = 1e-6f;
 
 enum LaserCollisionKind : uint8_t {

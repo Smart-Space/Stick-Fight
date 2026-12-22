@@ -20,7 +20,7 @@ constexpr float kBowArrowRestDistance = 5.0f; // 箭矢/激光从握点沿瞄准
 constexpr float kBowArrowSpeed = 760.0f;          // 弓矢初速度（世界单位/秒）
 constexpr float kBowArrowGravity = 380.0f;        // 弓矢重力加速度（世界单位/秒²，形成抛物线）
 constexpr float kBowArrowRadius = 3.5f;           // 弓矢碰撞半径（世界单位）
-constexpr float kBowArrowKnockback = 360.0f;      // 弓矢命中时沿飞行方向施加的撞击冲量
+constexpr float kBowArrowKnockback = 720.0f;      // 弓矢命中时沿飞行方向施加的撞击冲量
 constexpr float kBowArrowOutOfBoundsMargin = 160.0f; // 无限射程弓矢飞出地图后的回收边距
 constexpr float kBowArrowMass = 0.5f;             // 弓矢被手持武器格挡时的等效质量
 constexpr float kBowArrowProbabilityFallback = 50.0f; // JSON 未配置时弓矢分支概率（百分比）
@@ -34,14 +34,14 @@ constexpr int kBowLaserLifeTicks = 30;            // 激光箭持续/淡出 tick
 constexpr float kBowLaserTerrainSweepStep = 1.5f; // 激光箭地形扫掠采样间距（世界单位）
 constexpr float kBowLaserCollisionSkin = 0.75f;   // 反射后离开表面的额外偏移（世界单位）
 constexpr int kBowLaserMaxBounces = MAX_SKILL_ENTITY_PATH_POINTS - 1; // 最大地形反射次数
-constexpr float kBowLaserKnockback = 220.0f;      // 小技能激光箭命中时沿光束方向施加的冲量
+constexpr float kBowLaserKnockback = 480.0f;      // 小技能激光箭命中时沿光束方向施加的冲量
 constexpr int kBowLaserDamageFallback = 12;       // JSON 未配置时小技能激光箭伤害
 
 // 大招：三枚激光箭矢（Space）—— 相邻夹角 15°，持有者颜色，考虑地形、无限射程、不可阻挡。
 constexpr int kBowUltArrowCount = 3;              // 大招激光箭矢数量
 constexpr float kBowUltAngleStep = kPi / 12.0f;   // 相邻激光箭矢夹角 15°
 constexpr float kBowLaserUltRadius = 3.0f;        // 大招激光箭碰撞/光晕半径（世界单位）
-constexpr float kBowLaserUltKnockback = 480.0f;   // 大招激光箭命中时沿光束方向施加的冲量
+constexpr float kBowLaserUltKnockback = 960.0f;   // 大招激光箭命中时沿光束方向施加的冲量
 constexpr int kBowUltDamageFallback = 23;         // JSON 未配置时大招激光箭单发伤害
 
 float BowArrowProbability(const Actor& actor) {
