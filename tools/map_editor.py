@@ -9,11 +9,15 @@
   - 放置/选择/拖动/删除 spawn1..4、弹簧板（spring）、尖刺（spike）、
     加速通道（accel）、虫洞对（wormhole）、移动平台（moving_platform）、
     旋转板（rotating_board），并编辑其属性。
-  - 特殊地形、移动平台与旋转板支持上/下/左/右四向输入（兼容旧 horizontal/vertical 地图）；
-    旋转板朝向决定初始正面角度。虫洞自动成对（两端同 pair id，删除时成对删除）。
+  - 特殊地形、移动平台与旋转板支持上/下/左/右四向朝向（属性面板用下拉框选择，
+    兼容旧 horizontal/vertical 地图）；旋转板朝向由初始角度体现并显示在列表/画布箭头中。
+    虫洞自动成对（两端同 pair id，删除时成对删除）。
   - 旋转板可设置轴心绝对坐标、初始角度、角速度与顺时针/逆时针方向，
-    画布会画出旋转后的板身、正面高亮、轴心与转向标记；角色不可穿过，武器技能按单向平台。
+    画布会画出旋转后的板身、正面高亮与朝向箭头、轴心与转向标记；角色不可穿过，武器技能按单向平台。
     “自身轴心（板中心）”按钮可一键把轴心放回板中心。
+  - 放置任意地形/对象后自动切回“选择”模式；出生点按真实火柴人站立尺寸绘制。
+  - 视图：Shift+滚轮按档位缩放（有上下限）、滚轮竖直平移、横向滚轮水平平移、中键拖拽平移，
+    工具栏“适应”按钮适配窗口；鼠标靠近格线交点时高亮点，并在底部状态栏右侧显示像素坐标。
   - 对象可复制（选中后点“复制”或 Ctrl+D）：特殊地形、移动平台与旋转板均可复制，保留自身属性；
     虫洞按对复制并换新 pair id。**不复制对象绑定**：特殊地形副本放到就近的未绑定位置，
     复制移动平台时不会连同绑定在它上面的特殊地形一起复制。出生点不参与复制。
@@ -74,6 +78,30 @@ DEFAULT_SPECIAL_THICKNESS = 10.0
 DEFAULT_WORMHOLE_W = TILE_SIZE
 DEFAULT_WORMHOLE_H = 16.0
 ATTACH_TOLERANCE = 6.0
+
+# 与 src/sim/types.h 默认 Tuning / ACTOR_HALF_* 一致，用于在出生点按真实火柴
+# 人尺寸绘制站立剪影（仅编辑器预览，不参与保存）。
+STICKMAN_ACTOR_HALF_W = 15.0
+STICKMAN_LEG_LEN = 31.0
+STICKMAN_HIP_HEIGHT_RATIO = 0.85
+STICKMAN_TORSO_LEN = 22.0
+STICKMAN_HEAD_RADIUS = 8.0
+STICKMAN_FOOT_SPREAD = 12.84
+STICKMAN_ARM_LEN = 24.0
+STICKMAN_TOTAL_HEIGHT = (
+    STICKMAN_LEG_LEN * STICKMAN_HIP_HEIGHT_RATIO
+    + STICKMAN_TORSO_LEN
+    + STICKMAN_HEAD_RADIUS * 0.82
+    + STICKMAN_HEAD_RADIUS
+)
+
+# 画布缩放档位（逻辑像素/格，对应 25%~300%）；滚轮按档位切换，避免连续重绘。
+ZOOM_LEVELS = (8, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96)
+DEFAULT_CELL = 24  # 默认 75% -> 24 逻辑像素/格
+ZOOM_MIN = ZOOM_LEVELS[0]
+ZOOM_MAX = ZOOM_LEVELS[-1]
+PAN_STEP_LOGICAL_PX = 72.0
+HOVER_SNAP_LOGICAL_PX = 11.0
 
 DEFAULT_SOLID_GID = 1
 DEFAULT_ONEWAY_GID = 2
@@ -157,6 +185,7 @@ COLOR_WORMHOLE_INNER = "#080a0e"
 COLOR_BINDING = "#b45309"
 COLOR_PENDING = "#7c3aed"
 COLOR_SELECT = "#2563eb"
+COLOR_HOVER = "#e11d48"
 COLOR_UNKNOWN = "#94a3b8"
 COLOR_TEXT = "#334155"
 COLOR_MUTED = "#64748b"
@@ -393,6 +422,25 @@ def rotating_board_direction(obj: dict) -> str:
     return "cw" if property_number_any(obj, ("speed", "angularspeed"), DEFAULT_ROTATING_BOARD_SPEED) < 0 else "ccw"
 
 
+ROTATING_BOARD_FACING_ANGLES = {
+    "up": 0.0,
+    "left": 90.0,
+    "down": 180.0,
+    "right": -90.0,
+}
+
+
+def rotating_board_angle_for_facing(facing: str) -> float:
+    return ROTATING_BOARD_FACING_ANGLES.get(facing, 0.0)
+
+
+def rotating_board_facing(obj: dict) -> str:
+    """由旋转板当前初始角度推导四向朝向（0°上、90°左、180°下、-90°右）。"""
+    angle = rotating_board_angle(obj) % 360.0
+    index = int(math.floor(angle / 90.0 + 0.5)) % 4
+    return ("up", "left", "down", "right")[index]
+
+
 def rotating_board_geometry(
     obj: dict,
 ) -> tuple[tuple[float, float], tuple[float, float], list[tuple[float, float]], tuple[float, float]]:
@@ -441,6 +489,31 @@ def point_in_polygon(x: float, y: float, points: list[tuple[float, float]]) -> b
             if x < cross_x:
                 inside = not inside
     return inside
+
+
+def solve_knee_2d(
+    hip: tuple[float, float],
+    foot: tuple[float, float],
+    l1: float,
+    l2: float,
+    knee_sign: float,
+) -> tuple[float, float]:
+    """两段骨骼解析 IK（与 src/sim/pose.cpp 的 SolveKnee 一致，坐标 Y 向上）。"""
+    dx = foot[0] - hip[0]
+    dy = foot[1] - hip[1]
+    raw_len = math.hypot(dx, dy)
+    min_reach = abs(l1 - l2) + 1e-4
+    max_reach = max(1e-4, l1 + l2 - 1e-4)
+    d = max(min_reach, min(raw_len, max_reach))
+    if dx * dx + dy * dy <= 1e-8:
+        dir_x, dir_y = 0.0, -1.0
+    else:
+        dir_x, dir_y = dx / raw_len, dy / raw_len
+    a = (l1 * l1 - l2 * l2 + d * d) / (2.0 * d)
+    h = math.sqrt(max(0.0, l1 * l1 - a * a))
+    perp_x = -dir_y * knee_sign
+    perp_y = dir_x * knee_sign
+    return hip[0] + dir_x * a + perp_x * h, hip[1] + dir_y * a + perp_y * h
 
 
 def wormhole_pair_id(obj: dict) -> int:
@@ -1385,6 +1458,26 @@ def enable_windows_dpi_awareness() -> None:
         return
 
 
+_USER32 = None
+
+
+def _shift_key_down() -> bool:
+    """检测物理 Shift 是否按下。
+
+    Windows 的 Tk 8.6 会把“横向滚轮”也伪装成 <Shift-MouseWheel>，通过物理按键
+    状态区分：按住 Shift 滚动 = 缩放，未按 Shift 的横向滚轮 = 水平平移。
+    """
+    if sys.platform != "win32":
+        return True
+    global _USER32
+    try:
+        if _USER32 is None:
+            _USER32 = ctypes.WinDLL("user32", use_last_error=True)
+        return (_USER32.GetAsyncKeyState(0x10) & 0x8000) != 0
+    except Exception:
+        return True
+
+
 class MapEditorApp:
     def __init__(self, root: tk.Tk, mapdoc: MapDocument) -> None:
         self.root = root
@@ -1396,13 +1489,19 @@ class MapEditorApp:
 
         # DPI 缩放：self.cell 为逻辑像素/格，画布绘制时乘 dpi_scale 转物理像素。
         self.dpi_scale = max(0.5, float(root.winfo_fpixels("1i")) / 96.0)
-        self.cell = 24  # 逻辑像素/格（75% -> 24，地图逻辑规格仍为 32px/格）
+        self.cell = DEFAULT_CELL  # 逻辑像素/格（地图逻辑规格仍为 32px/格）
         self.mode_var = tk.StringVar(value="select")
         self.orientation_var = tk.StringVar(value="up")
         self.status_var = tk.StringVar(value="")
-        self.zoom_var = tk.StringVar(value="75%")
+        self.coord_var = tk.StringVar(value="")
         self.size_var = tk.StringVar(value="")
         self._pending_wormhole: tuple[int, int, str] | None = None
+
+        # 视图滚动区域与鼠标悬停（网格交点高亮）
+        self._view_region = (0.0, 0.0, 1.0, 1.0)
+        self._mouse_pos: tuple[int, int] | None = None
+        self._hover_key: tuple[int, int, float, float] | None = None
+        self._panning = False
 
         # 鼠标拖动状态
         self._paint_undo_pushed = False
@@ -1415,6 +1514,7 @@ class MapEditorApp:
         self._list_objects: list[dict] = []
         self._refreshing_list = False
         self.prop_vars: dict[str, tk.StringVar] = {}
+        self._combo_maps: dict[str, dict[str, str]] = {}
         self.prop_kind = ""
 
         self._build_ui()
@@ -1477,33 +1577,32 @@ class MapEditorApp:
         self.redo_button = ttk.Button(toolbar, text="重做", command=self.cmd_redo)
         self.redo_button.pack(side=tk.LEFT, padx=2)
         ttk.Separator(toolbar, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
-        ttk.Label(toolbar, text="缩放").pack(side=tk.LEFT, padx=(0, 4))
-        zoom_box = ttk.Combobox(
-            toolbar,
-            textvariable=self.zoom_var,
-            values=("50%", "75%", "100%", "125%", "150%"),
-            width=6,
-            state="readonly",
-        )
-        zoom_box.pack(side=tk.LEFT)
-        zoom_box.bind("<<ComboboxSelected>>", self._on_zoom_changed)
+        ttk.Button(toolbar, text="适应", command=self.fit_view).pack(side=tk.LEFT, padx=2)
         ttk.Button(toolbar, text="测试地图", command=self.cmd_test_map).pack(
             side=tk.RIGHT, padx=2
         )
         ttk.Label(
             toolbar,
-            text="Ctrl+Z/Y 撤销重做 · Ctrl+S 保存 · Ctrl+D 复制 · Delete 删除",
+            text="滚轮平移 · Shift+滚轮缩放 · 中键拖动平移 · Ctrl+Z/Y 撤销重做 · Ctrl+D 复制 · Delete 删除",
             foreground=COLOR_MUTED,
         ).pack(side=tk.RIGHT)
 
-        status = ttk.Label(
-            self.root,
+        status_bar = ttk.Frame(
+            self.root, padding=(round(self._px(8)), round(self._px(4)))
+        )
+        status_bar.pack(side=tk.BOTTOM, fill=tk.X)
+        ttk.Label(
+            status_bar,
+            textvariable=self.coord_var,
+            anchor="e",
+            foreground=COLOR_HOVER,
+        ).pack(side=tk.RIGHT)
+        ttk.Label(
+            status_bar,
             textvariable=self.status_var,
             anchor="w",
-            padding=(round(self._px(8)), round(self._px(4))),
             foreground=COLOR_TEXT,
-        )
-        status.pack(side=tk.BOTTOM, fill=tk.X)
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
 
         main = ttk.Frame(
             self.root, padding=(round(self._px(8)), 0, round(self._px(8)), round(self._px(4)))
@@ -1628,6 +1727,14 @@ class MapEditorApp:
         self.canvas.bind("<ButtonPress-1>", self._on_mouse_down)
         self.canvas.bind("<B1-Motion>", self._on_mouse_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_mouse_up)
+        self.canvas.bind("<Motion>", self._on_mouse_move)
+        self.canvas.bind("<Leave>", self._on_mouse_leave)
+        self.canvas.bind("<ButtonPress-2>", self._on_pan_press)
+        self.canvas.bind("<B2-Motion>", self._on_pan_drag)
+        self.canvas.bind("<ButtonRelease-2>", self._on_pan_release)
+        self.canvas.bind("<MouseWheel>", self._on_mouse_wheel)
+        self.canvas.bind("<Shift-MouseWheel>", self._on_shift_mouse_wheel)
+        self.canvas.bind("<Configure>", self._on_canvas_configure)
         self.root.bind("<Delete>", self._on_delete_key)
         self.root.bind("<Control-d>", self._on_duplicate_key)
         self.root.bind("<Control-D>", self._on_duplicate_key)
@@ -1669,11 +1776,14 @@ class MapEditorApp:
         scale = self._cell_phys() / float(TILE_SIZE)
         return x * scale, y * scale
 
-    def _canvas_to_map(self, event: tk.Event) -> tuple[float, float]:
-        cx = self.canvas.canvasx(event.x)
-        cy = self.canvas.canvasy(event.y)
+    def _screen_to_map(self, sx: float, sy: float) -> tuple[float, float]:
+        cx = self.canvas.canvasx(sx)
+        cy = self.canvas.canvasy(sy)
         scale = float(TILE_SIZE) / self._cell_phys()
         return cx * scale, cy * scale
+
+    def _canvas_to_map(self, event: tk.Event) -> tuple[float, float]:
+        return self._screen_to_map(event.x, event.y)
 
     def _cell_at(self, x: float, y: float) -> tuple[int, int]:
         col = max(0, min(self.mapdoc.width - 1, int(math.floor(x / TILE_SIZE))))
@@ -1956,7 +2066,7 @@ class MapEditorApp:
     def _cancel_pending_wormhole(self) -> None:
         if self._pending_wormhole is not None:
             self._pending_wormhole = None
-            self.redraw()
+            self._redraw_objects_layer()
 
     def _on_orientation_changed(self) -> None:
         self._cancel_pending_wormhole()
@@ -1988,16 +2098,200 @@ class MapEditorApp:
         }
         self._set_status(descriptions.get(mode, ""))
 
-    def _on_zoom_changed(self, _event=None) -> None:
-        text = self.zoom_var.get().rstrip("%")
-        try:
-            percent = int(text)
-        except ValueError:
-            percent = 75
-        self.cell = max(12, int(round(TILE_SIZE * percent / 100.0)))
+    # --- 视图缩放 / 平移 / 网格交点悬停 -----------------------------------
+
+    def _current_zoom_index(self) -> int:
+        if self.cell in ZOOM_LEVELS:
+            return ZOOM_LEVELS.index(self.cell)
+        return min(range(len(ZOOM_LEVELS)), key=lambda i: abs(ZOOM_LEVELS[i] - self.cell))
+
+    def _view_origin(self) -> tuple[float, float]:
+        return float(self.canvas.canvasx(0)), float(self.canvas.canvasy(0))
+
+    def _scroll_origin(self, left: float, top: float) -> None:
+        x0, y0, x1, y1 = self._view_region
+        view_w = max(1.0, float(self.canvas.winfo_width()))
+        view_h = max(1.0, float(self.canvas.winfo_height()))
+        max_left = max(x0, x1 - view_w)
+        max_top = max(y0, y1 - view_h)
+        left = max(x0, min(left, max_left))
+        top = max(y0, min(top, max_top))
+        self.canvas.xview_moveto((left - x0) / max(1e-6, x1 - x0))
+        self.canvas.yview_moveto((top - y0) / max(1e-6, y1 - y0))
+
+    def _update_scrollregion(self) -> None:
+        scale = self._cell_phys() / float(TILE_SIZE)
+        width_px = self.mapdoc.pixel_width * scale
+        height_px = self.mapdoc.pixel_height * scale
+        view_w = float(self.canvas.winfo_width())
+        view_h = float(self.canvas.winfo_height())
+        pad_x = max(0.0, (view_w - width_px) * 0.5) if view_w > 2.0 else 0.0
+        pad_y = max(0.0, (view_h - height_px) * 0.5) if view_h > 2.0 else 0.0
+        self._view_region = (-pad_x, -pad_y, width_px + pad_x, height_px + pad_y)
+        self.canvas.configure(scrollregion=self._view_region)
+
+    def _on_canvas_configure(self, _event=None) -> None:
+        self._update_scrollregion()
+        self._refresh_hover()
+
+    def _zoom_to_level(self, index: int, anchor_x: float, anchor_y: float) -> bool:
+        index = max(0, min(len(ZOOM_LEVELS) - 1, index))
+        new_cell = ZOOM_LEVELS[index]
+        if new_cell == self.cell:
+            return False
+        map_x, map_y = self._screen_to_map(anchor_x, anchor_y)
+        self.cell = new_cell
         self.redraw()
-        self._set_status(
-            f"缩放 {percent}%（逻辑 {self.cell}px/格，物理 {self._cell_phys():.1f}px/格）"
+        scale = self._cell_phys() / float(TILE_SIZE)
+        self._scroll_origin(map_x * scale - anchor_x, map_y * scale - anchor_y)
+        self._refresh_hover(force=True)
+        return True
+
+    def _zoom_by_wheel_direction(self, direction: int, anchor_x: float, anchor_y: float) -> str:
+        index = self._current_zoom_index()
+        if not self._zoom_to_level(index + direction, anchor_x, anchor_y):
+            self._set_status("已达到最大缩放" if direction > 0 else "已达到最小缩放")
+        return "break"
+
+    def _wheel_notches(self, event: tk.Event) -> float:
+        delta = float(getattr(event, "delta", 0) or 0)
+        if delta == 0.0:
+            return 0.0
+        if sys.platform == "darwin":
+            return delta
+        notches = delta / 120.0
+        # 部分平台/驱动可能发送更细的步进，保留最小一档方向。
+        if 0.0 < abs(notches) < 1.0:
+            return math.copysign(1.0, notches)
+        return notches
+
+    def _pan_by_wheel_notches(self, notches: float, horizontal: bool) -> str:
+        if abs(notches) < 1e-6:
+            return "break"
+        left, top = self._view_origin()
+        distance = notches * PAN_STEP_LOGICAL_PX * self.dpi_scale
+        if horizontal:
+            self._scroll_origin(left - distance, top)
+        else:
+            self._scroll_origin(left, top - distance)
+        self._refresh_hover()
+        return "break"
+
+    def _pan_by_wheel_direction(self, direction: int, horizontal: bool) -> str:
+        return self._pan_by_wheel_notches(float(direction), horizontal)
+
+    def _on_mouse_wheel(self, event: tk.Event) -> str:
+        if int(getattr(event, "state", 0)) & 0x0001:
+            return self._on_shift_mouse_wheel(event)
+        return self._pan_by_wheel_notches(self._wheel_notches(event), False)
+
+    def _on_shift_mouse_wheel(self, event: tk.Event) -> str:
+        if sys.platform == "win32" and not _shift_key_down():
+            # 未按物理 Shift：这是横向滚轮（Tk 8.6 Windows 伪装成 Shift-MouseWheel）。
+            return self._pan_by_wheel_notches(self._wheel_notches(event), True)
+        direction = 1 if float(getattr(event, "delta", 0) or 0) > 0.0 else -1
+        return self._zoom_by_wheel_direction(direction, event.x, event.y)
+
+    def fit_view(self) -> None:
+        view_w = float(self.canvas.winfo_width())
+        view_h = float(self.canvas.winfo_height())
+        if view_w <= 2.0 or view_h <= 2.0:
+            view_w, view_h = 900.0 * self.dpi_scale, 650.0 * self.dpi_scale
+        margin = self._px(28.0)
+        usable_w = max(1.0, view_w - 2.0 * margin)
+        usable_h = max(1.0, view_h - 2.0 * margin)
+        fit_cell = min(
+            usable_w / max(1, self.mapdoc.width),
+            usable_h / max(1, self.mapdoc.height),
+        ) / self.dpi_scale
+        chosen = ZOOM_LEVELS[0]
+        for level in ZOOM_LEVELS:
+            if level <= fit_cell + 1e-6:
+                chosen = level
+            else:
+                break
+        self.cell = max(ZOOM_MIN, min(ZOOM_MAX, chosen))
+        self.redraw()
+        scale = self._cell_phys() / float(TILE_SIZE)
+        width_px = self.mapdoc.pixel_width * scale
+        height_px = self.mapdoc.pixel_height * scale
+        self._scroll_origin((width_px - view_w) * 0.5, (height_px - view_h) * 0.5)
+        self._refresh_hover(force=True)
+        self._set_status("已适应窗口")
+
+    def _on_pan_press(self, event: tk.Event) -> str:
+        self.canvas.focus_set()
+        self._panning = True
+        self.canvas.scan_mark(event.x, event.y)
+        self.canvas.configure(cursor="fleur")
+        return "break"
+
+    def _on_pan_drag(self, event: tk.Event) -> str:
+        if self._panning:
+            self.canvas.scan_dragto(event.x, event.y, gain=1)
+            self._mouse_pos = (event.x, event.y)
+            self._refresh_hover()
+        return "break"
+
+    def _on_pan_release(self, event: tk.Event) -> str:
+        self._panning = False
+        self.canvas.configure(cursor="")
+        self._mouse_pos = (event.x, event.y)
+        self._refresh_hover()
+        return "break"
+
+    def _on_mouse_move(self, event: tk.Event) -> None:
+        self._mouse_pos = (event.x, event.y)
+        self._refresh_hover()
+
+    def _on_mouse_leave(self, _event=None) -> None:
+        self._mouse_pos = None
+        self._refresh_hover()
+
+    def _refresh_hover(self, force: bool = False) -> None:
+        canvas = self.canvas
+        if self._mouse_pos is None:
+            if self._hover_key is not None or force:
+                canvas.delete("hover")
+                self._hover_key = None
+                self.coord_var.set("")
+            return
+        sx, sy = self._mouse_pos
+        cell_px = self._cell_phys()
+        if cell_px <= 1e-6:
+            return
+        cx = canvas.canvasx(sx)
+        cy = canvas.canvasy(sy)
+        col = int(round(cx / cell_px))
+        trow = int(round(cy / cell_px))
+        point: tuple[int, int] | None = None
+        ix = iy = 0.0
+        if 0 <= col <= self.mapdoc.width and 0 <= trow <= self.mapdoc.height:
+            ix = col * cell_px
+            iy = trow * cell_px
+            threshold = max(2.0, min(self._px(HOVER_SNAP_LOGICAL_PX), cell_px * 0.45))
+            if math.hypot(cx - ix, cy - iy) <= threshold:
+                point = (col * TILE_SIZE, trow * TILE_SIZE)
+        key = None if point is None else (point[0], point[1], ix, iy)
+        if not force and key == self._hover_key:
+            return
+        self._hover_key = key
+        canvas.delete("hover")
+        if point is None:
+            self.coord_var.set("")
+            return
+        self.coord_var.set(f"坐标：({point[0]}, {point[1]})")
+        radius = max(3.0, self._px(4.5))
+        outline_w = max(1, int(round(self._px(1.5))))
+        canvas.create_oval(
+            ix - radius,
+            iy - radius,
+            ix + radius,
+            iy + radius,
+            fill=COLOR_HOVER,
+            outline="#ffffff",
+            width=outline_w,
+            tags=("hover",),
         )
 
     def _on_delete_key(self, _event=None):
@@ -2050,12 +2344,15 @@ class MapEditorApp:
 
     # --- Refresh ------------------------------------------------------------
 
-    def _refresh_all(self) -> None:
+    def _refresh_all(self, objects_only: bool = False) -> None:
         self._refresh_toolbar()
         self._refresh_object_list()
         self._rebuild_properties()
         self._update_undo_buttons()
-        self.redraw()
+        if objects_only:
+            self._redraw_objects_layer()
+        else:
+            self.redraw()
 
     def _bound_platform(self, obj: dict) -> dict | None:
         return find_bound_platform(self.mapdoc, obj)
@@ -2113,8 +2410,9 @@ class MapEditorApp:
         if kind == "rotating_board":
             px, py = rotating_board_pivot(obj)
             arrow = "CCW" if rotating_board_direction(obj) == "ccw" else "CW"
+            facing = FACING_LABELS[rotating_board_facing(obj)]
             return (
-                f"旋转板[{arrow}] ({format_number(x)}, {format_number(y)}) "
+                f"旋转板[朝向{facing}/{arrow}] ({format_number(x)}, {format_number(y)}) "
                 f"{format_number(rotating_board_angle(obj))}° "
                 f"{format_number(rotating_board_speed(obj))}°/s "
                 f"轴心({format_number(px)}, {format_number(py)})"
@@ -2161,7 +2459,7 @@ class MapEditorApp:
         if 0 <= index < len(self._list_objects):
             self.selected = self._list_objects[index]
             self._rebuild_properties()
-            self.redraw()
+            self._redraw_objects_layer()
 
     def _clear_frame(self, frame: tk.Misc) -> None:
         for child in frame.winfo_children():
@@ -2170,6 +2468,7 @@ class MapEditorApp:
     def _rebuild_properties(self) -> None:
         self._clear_frame(self.prop_frame)
         self.prop_vars = {}
+        self._combo_maps = {}
         self.prop_kind = ""
         if self.selected is None:
             ttk.Label(self.prop_frame, text="尚未选中对象", foreground=COLOR_MUTED).pack(
@@ -2200,7 +2499,7 @@ class MapEditorApp:
                 ("y", "Y (px)"),
                 ("width", "宽 (px)"),
                 ("height", "高 (px)"),
-                ("orientation", "朝向 orientation (up/down/left/right)"),
+                ("orientation", "朝向 orientation"),
                 ("dx", "方向 dx (Tiled)"),
                 ("dy", "方向 dy (Tiled, 下为正)"),
                 ("power", "弹射速度 power"),
@@ -2211,7 +2510,7 @@ class MapEditorApp:
                 ("y", "Y (px)"),
                 ("width", "宽 (px)"),
                 ("height", "高 (px)"),
-                ("orientation", "朝向 orientation (up/down/left/right)"),
+                ("orientation", "朝向 orientation"),
                 ("dx", "尖端方向 dx (Tiled)"),
                 ("dy", "尖端方向 dy (Tiled, 下为正)"),
                 ("damage", "伤害 damage"),
@@ -2222,7 +2521,7 @@ class MapEditorApp:
                 ("y", "Y (px)"),
                 ("width", "宽 (px)"),
                 ("height", "高 (px)"),
-                ("orientation", "朝向 orientation (up/down/left/right)"),
+                ("orientation", "朝向 orientation"),
                 ("dx", "风向 dx (Tiled)"),
                 ("dy", "风向 dy (Tiled, 下为正)"),
                 ("accel", "加速度 accel (px/s²)"),
@@ -2234,7 +2533,7 @@ class MapEditorApp:
                 ("y", "Y (px)"),
                 ("width", "宽 (px)"),
                 ("height", "高 (px)"),
-                ("orientation", "摆放 orientation (up/down/left/right)"),
+                ("orientation", "摆放 orientation"),
             ]
         elif kind == "rotating_board":
             fields = [
@@ -2242,11 +2541,12 @@ class MapEditorApp:
                 ("y", "Y (px)"),
                 ("width", "宽 (px)"),
                 ("height", "高 (px)"),
+                ("orientation", "朝向 orientation"),
                 ("pivotX", "轴心 X（绝对, px）"),
                 ("pivotY", "轴心 Y（绝对, px）"),
                 ("angle", "初始角度 angle (°, 逆时针为正)"),
                 ("speed", "角速度 speed (°/s, 绝对值)"),
-                ("direction", "旋转方向 direction (cw/ccw)"),
+                ("direction", "旋转方向 direction"),
             ]
         else:  # moving_platform
             fields = [
@@ -2254,11 +2554,25 @@ class MapEditorApp:
                 ("y", "Y (px)"),
                 ("width", "宽 (px)"),
                 ("height", "高 (px)"),
-                ("orientation", "朝向 orientation (up/down/left/right)"),
+                ("orientation", "朝向 orientation"),
                 ("dx", "水平偏移 dx (px)"),
                 ("dy", "垂直偏移 dy (px, 下为正)"),
                 ("speed", "速度 speed (px/s)"),
                 ("phase", "初始相位 phase (0..1)"),
+            ]
+
+        combos = {
+            "orientation": [
+                ("up", "上 (up)"),
+                ("down", "下 (down)"),
+                ("left", "左 (left)"),
+                ("right", "右 (right)"),
+            ],
+        }
+        if kind == "rotating_board":
+            combos["direction"] = [
+                ("ccw", "逆时针 (ccw)"),
+                ("cw", "顺时针 (cw)"),
             ]
 
         for row, (key, label) in enumerate(fields):
@@ -2266,19 +2580,40 @@ class MapEditorApp:
                 row=row, column=0, sticky="w", pady=round(self._px(2))
             )
             var = tk.StringVar()
-            entry = ttk.Entry(self.prop_frame, textvariable=var, width=13)
-            entry.grid(
-                row=row, column=1, sticky="ew", padx=(round(self._px(6)), 0),
-                pady=round(self._px(2)),
-            )
             self.prop_vars[key] = var
+            if key in combos:
+                options = combos[key]
+                display_values = [display for _value, display in options]
+                self._combo_maps[key] = {display: value for value, display in options}
+                combo = ttk.Combobox(
+                    self.prop_frame,
+                    textvariable=var,
+                    values=display_values,
+                    state="readonly",
+                    width=14,
+                )
+                combo.grid(
+                    row=row, column=1, sticky="ew", padx=(round(self._px(6)), 0),
+                    pady=round(self._px(2)),
+                )
 
-            def commit_handler(_event, field_key=key):
-                self._commit_field(field_key)
-                return "break"
+                def combo_handler(_event, field_key=key):
+                    self._commit_field(field_key)
 
-            entry.bind("<Return>", commit_handler)
-            entry.bind("<KP_Enter>", commit_handler)
+                combo.bind("<<ComboboxSelected>>", combo_handler)
+            else:
+                entry = ttk.Entry(self.prop_frame, textvariable=var, width=13)
+                entry.grid(
+                    row=row, column=1, sticky="ew", padx=(round(self._px(6)), 0),
+                    pady=round(self._px(2)),
+                )
+
+                def commit_handler(_event, field_key=key):
+                    self._commit_field(field_key)
+                    return "break"
+
+                entry.bind("<Return>", commit_handler)
+                entry.bind("<KP_Enter>", commit_handler)
         self.prop_frame.columnconfigure(1, weight=1)
 
         info_row = len(fields)
@@ -2304,13 +2639,6 @@ class MapEditorApp:
             ).grid(row=info_row, column=0, columnspan=2, sticky="w", pady=(round(self._px(4)), 0))
             info_row += 1
         if kind == "rotating_board":
-            direction = "逆时针 (ccw)" if rotating_board_direction(self.selected) == "ccw" else "顺时针 (cw)"
-            ttk.Label(
-                self.prop_frame,
-                text=f"旋转方向：{direction}",
-                foreground=COLOR_ROTATING_BOARD_PIVOT,
-            ).grid(row=info_row, column=0, columnspan=2, sticky="w", pady=(round(self._px(4)), 0))
-            info_row += 1
             ttk.Button(
                 self.prop_frame,
                 text="自身轴心（板中心）",
@@ -2338,6 +2666,18 @@ class MapEditorApp:
                     justify=tk.LEFT,
                 ).grid(row=info_row, column=0, columnspan=2, sticky="w", pady=(round(self._px(6)), 0))
         self._load_property_values()
+
+    def _set_combo_display(self, key: str, value: str) -> None:
+        var = self.prop_vars.get(key)
+        if var is None:
+            return
+        mapping = self._combo_maps.get(key)
+        if mapping:
+            for display, stored in mapping.items():
+                if stored == value:
+                    var.set(display)
+                    return
+        var.set(str(value))
 
     def _load_property_values(self) -> None:
         obj = self.selected
@@ -2385,8 +2725,10 @@ class MapEditorApp:
                 default_h = float(TILE_SIZE) if vertical_axis else DEFAULT_SPIKE_H
             self.prop_vars["width"].set(format_number(obj.get("width", default_w), default_w))
             self.prop_vars["height"].set(format_number(obj.get("height", default_h), default_h))
-        if kind in SPECIAL_KINDS or kind == "moving_platform":
-            self.prop_vars["orientation"].set(object_facing(obj, kind))
+        if kind == "rotating_board":
+            self._set_combo_display("orientation", rotating_board_facing(obj))
+        elif kind in SPECIAL_KINDS or kind == "moving_platform":
+            self._set_combo_display("orientation", object_facing(obj, kind))
         if kind in ("spring", "spike", "accel_lane"):
             dx, dy = object_direction_tiled(obj, kind)
             self.prop_vars["dx"].set(format_number(dx))
@@ -2427,7 +2769,7 @@ class MapEditorApp:
             self.prop_vars["pivotY"].set(format_number(py))
             self.prop_vars["angle"].set(format_number(rotating_board_angle(obj)))
             self.prop_vars["speed"].set(format_number(rotating_board_speed(obj)))
-            self.prop_vars["direction"].set(rotating_board_direction(obj))
+            self._set_combo_display("direction", rotating_board_direction(obj))
 
     # --- Property commit / delete ------------------------------------------
 
@@ -2482,11 +2824,11 @@ class MapEditorApp:
         self._update_undo_buttons()
         self._rebuild_properties()
         self._refresh_object_list()
-        self.redraw()
+        self._redraw_objects_layer()
         self._set_status(message)
 
     def _commit_field(self, key: str) -> None:
-        """回车确认单个属性字段（无效时恢复原值，不修改地图）。"""
+        """回车或选择下拉项确认单个属性字段（无效时恢复原值，不修改地图）。"""
         obj = self.selected
         if obj is None or key not in self.prop_vars:
             return
@@ -2494,6 +2836,8 @@ class MapEditorApp:
         if kind in ("", "unknown"):
             return
         raw = self.prop_vars[key].get().strip()
+        if key in self._combo_maps:
+            raw = self._combo_maps[key].get(raw, raw)
         if key == "orientation":
             facing = normalize_facing(raw)
             if facing is None:
@@ -2502,6 +2846,19 @@ class MapEditorApp:
                     facing = default_facing_for_axis(kind, legacy_axis)
             if facing is None:
                 self._prop_error("朝向必须是 up/down/left/right（或 上/下/左/右）")
+                return
+            if kind == "rotating_board":
+                target_angle = rotating_board_angle_for_facing(facing)
+                old_angle = rotating_board_angle(obj)
+                diff = abs((old_angle - target_angle + 180.0) % 360.0 - 180.0)
+                if diff < 1e-6 and find_property(obj, "angle") is not None:
+                    self._load_property_values()
+                    return
+                self._push_undo()
+                set_property(obj, "angle", "float", target_angle)
+                self._after_property_change(
+                    f"已更新旋转板朝向为 {FACING_LABELS[facing]} ({facing})，初始角度 {format_number(target_angle)}°"
+                )
                 return
             old_facing = object_facing(obj, kind)
             old_stored = normalize_facing(property_string(obj, "orientation", ""))
@@ -2822,7 +3179,7 @@ class MapEditorApp:
             return
         self._set_dirty(True)
         self.selected = clones[0]
-        self._refresh_all()
+        self._refresh_all(objects_only=True)
         label = (
             "虫洞对"
             if kind == "wormhole"
@@ -2856,23 +3213,90 @@ class MapEditorApp:
             self.mapdoc.delete_object(partner)
         self.selected = None
         self._set_dirty(True)
-        self._refresh_all()
+        self._refresh_all(objects_only=True)
         self._set_status("已删除虫洞对" if partner is not None else "已删除对象")
 
     # --- Canvas drawing -----------------------------------------------------
 
-    def redraw(self) -> None:
+    def _tag_new_items(self, tag: str, before: set[int]) -> None:
         canvas = self.canvas
-        canvas.delete("all")
-        cell_px = self._cell_phys()
-        scale = cell_px / float(TILE_SIZE)
+        for item in canvas.find_all():
+            if item not in before:
+                canvas.addtag_withtag(tag, item)
+
+    def _draw_tile_cell(
+        self,
+        canvas: tk.Canvas,
+        col: int,
+        trow: int,
+        cell_px: float,
+        *,
+        lower: bool = True,
+    ) -> None:
+        cell_tag = f"cell_{col}_{trow}"
+        if lower:
+            canvas.delete(cell_tag)
+        map_w = self.mapdoc.width
+        map_h = self.mapdoc.height
+        if col < 0 or col >= map_w or trow < 0 or trow >= map_h:
+            return
+        index = trow * map_w + col
+        if self.mapdoc.solid_layer["data"][index] == 0 and self.mapdoc.one_way_layer["data"][index] == 0:
+            return
+        x0 = col * cell_px
+        y0 = trow * cell_px
+        x1 = x0 + cell_px
+        y1 = y0 + cell_px
+        tags = ("tiles", cell_tag)
+        if self.mapdoc.solid_layer["data"][index] != 0:
+            canvas.create_rectangle(
+                x0,
+                y0,
+                x1,
+                y1,
+                fill=COLOR_SOLID,
+                outline=COLOR_SOLID_OUTLINE,
+                tags=tags,
+            )
+        else:
+            canvas.create_rectangle(
+                x0,
+                y0,
+                x1,
+                y1,
+                fill=COLOR_ONEWAY,
+                outline=COLOR_ONEWAY_OUTLINE,
+                tags=tags,
+            )
+            top_h = max(1.0, 2.0 / 32.0 * cell_px)
+            canvas.create_rectangle(
+                x0 + 1,
+                y0 + 1,
+                x1 - 1,
+                y0 + 1 + top_h,
+                fill=COLOR_ONEWAY_TOP,
+                outline="",
+                tags=tags,
+            )
+        if not lower:
+            return
+        # 增量刷新时把新瓦片放回对象/路径/悬停标记下面。
+        for overlay_tag in ("paths", "objects", "bindings", "pending", "hover"):
+            if canvas.find_withtag(overlay_tag):
+                canvas.tag_lower(cell_tag, overlay_tag)
+                break
+
+    def _refresh_tile_cell(self, col: int, trow: int) -> None:
+        self._draw_tile_cell(self.canvas, col, trow, self._cell_phys())
+
+    def _draw_grid_and_tiles(self, canvas: tk.Canvas, cell_px: float) -> None:
         map_w = self.mapdoc.width
         map_h = self.mapdoc.height
         width_px = map_w * cell_px
         height_px = map_h * cell_px
-        canvas.configure(scrollregion=(0, 0, width_px, height_px))
-
-        canvas.create_rectangle(0, 0, width_px, height_px, fill=COLOR_BG, outline="")
+        canvas.create_rectangle(
+            0, 0, width_px, height_px, fill=COLOR_BG, outline="", tags=("map_bg",)
+        )
         grid_width = max(1, int(round(self._px(1.0))))
 
         # 背景网格
@@ -2886,6 +3310,7 @@ class MapEditorApp:
                 height_px,
                 fill=COLOR_GRID_MAJOR if major else COLOR_GRID,
                 width=grid_width,
+                tags=("grid",),
             )
         for row in range(map_h + 1):
             y = row * cell_px
@@ -2897,58 +3322,56 @@ class MapEditorApp:
                 y,
                 fill=COLOR_GRID_MAJOR if major else COLOR_GRID,
                 width=grid_width,
+                tags=("grid",),
             )
 
         # 瓦片
-        solid_data = self.mapdoc.solid_layer["data"]
-        oneway_data = self.mapdoc.one_way_layer["data"]
         for trow in range(map_h):
-            base = trow * map_w
             for col in range(map_w):
-                index = base + col
-                x0 = col * cell_px
-                y0 = trow * cell_px
-                x1 = x0 + cell_px
-                y1 = y0 + cell_px
-                if solid_data[index] != 0:
-                    canvas.create_rectangle(
-                        x0,
-                        y0,
-                        x1,
-                        y1,
-                        fill=COLOR_SOLID,
-                        outline=COLOR_SOLID_OUTLINE,
-                    )
-                elif oneway_data[index] != 0:
-                    canvas.create_rectangle(
-                        x0,
-                        y0,
-                        x1,
-                        y1,
-                        fill=COLOR_ONEWAY,
-                        outline=COLOR_ONEWAY_OUTLINE,
-                    )
-                    top_h = max(1.0, 2.0 / 32.0 * cell_px)
-                    canvas.create_rectangle(
-                        x0 + 1,
-                        y0 + 1,
-                        x1 - 1,
-                        y0 + 1 + top_h,
-                        fill=COLOR_ONEWAY_TOP,
-                        outline="",
-                    )
+                self._draw_tile_cell(canvas, col, trow, cell_px, lower=False)
+
+    def _redraw_objects_layer(self, refresh_hover: bool = True) -> None:
+        canvas = self.canvas
+        canvas.delete("paths")
+        canvas.delete("objects")
+        canvas.delete("bindings")
+        canvas.delete("pending")
+        scale = self._cell_phys() / float(TILE_SIZE)
 
         # 移动平台路径预览先画在对象下面
+        before = set(canvas.find_all())
         for obj in self.mapdoc.objects:
             if classify_object(obj) == "moving_platform":
                 self._draw_platform_path(canvas, obj, scale)
+        self._tag_new_items("paths", before)
 
         # 对象（按列表顺序绘制，后画的在上）
+        before = set(canvas.find_all())
         for obj in self.mapdoc.objects:
             self._draw_object(canvas, obj, obj is self.selected, scale)
+        self._tag_new_items("objects", before)
+
         # 特殊地形绑定到移动平台时，在设计器中明确标出连线与标签。
+        before = set(canvas.find_all())
         self._draw_binding_marks(canvas, scale)
+        self._tag_new_items("bindings", before)
+        before = set(canvas.find_all())
         self._draw_pending_wormhole(canvas, scale)
+        self._tag_new_items("pending", before)
+
+        if refresh_hover:
+            self._hover_key = None
+            self._refresh_hover(force=True)
+
+    def redraw(self) -> None:
+        canvas = self.canvas
+        canvas.delete("all")
+        self._hover_key = None
+        cell_px = self._cell_phys()
+        self._update_scrollregion()
+        self._draw_grid_and_tiles(canvas, cell_px)
+        self._redraw_objects_layer(refresh_hover=False)
+        self._refresh_hover(force=True)
 
     def _object_rect_canvas(self, obj: dict, scale: float) -> tuple[float, float, float, float]:
         x = _finite(obj.get("x", 0.0))
@@ -3259,6 +3682,19 @@ class MapEditorApp:
             )
             pivot_px = (pivot[0] * scale, pivot[1] * scale)
             center_px = (center[0] * scale, center[1] * scale)
+            front_mid = (
+                (points[3][0] + points[2][0]) * 0.5,
+                (points[3][1] + points[2][1]) * 0.5,
+            )
+            canvas.create_line(
+                center_px[0],
+                center_px[1],
+                front_mid[0],
+                front_mid[1],
+                fill=COLOR_ROTATING_BOARD_TOP,
+                width=max(1, round(self._px(1.8))),
+                arrow=tk.LAST,
+            )
             canvas.create_line(
                 pivot_px[0],
                 pivot_px[1],
@@ -3343,37 +3779,111 @@ class MapEditorApp:
             self._draw_selection_rect(canvas, x0, y0, x1, y1)
 
     def _draw_spawn(self, canvas: tk.Canvas, obj: dict, scale: float) -> None:
-        x = _finite(obj.get("x", 0.0)) * scale
-        y = _finite(obj.get("y", 0.0)) * scale
-        radius = max(self._px(7.0), self._cell_phys() * 0.34)
-        line_w = max(1, round(self._px(1.5)))
+        """按游戏内默认火柴人尺寸绘制站立剪影，脚底位于出生点坐标。"""
+        origin_x = _finite(obj.get("x", 0.0)) * scale
+        origin_y = _finite(obj.get("y", 0.0)) * scale
         index = parse_spawn_index(obj)
-        canvas.create_oval(
-            x - radius,
-            y - radius,
-            x + radius,
-            y + radius,
-            fill=COLOR_SPAWN,
-            outline=COLOR_SPAWN_TEXT,
-            width=line_w,
+
+        def P(dx: float, up: float) -> tuple[float, float]:
+            return origin_x + dx * scale, origin_y - up * scale
+
+        leg_len = STICKMAN_LEG_LEN
+        leg_seg = leg_len * 0.5
+        hip_height = leg_len * STICKMAN_HIP_HEIGHT_RATIO
+        hip = (0.0, hip_height)
+        foot_l = (-STICKMAN_FOOT_SPREAD, 0.0)
+        foot_r = (STICKMAN_FOOT_SPREAD, 0.0)
+        knee_l = solve_knee_2d(hip, foot_l, leg_seg, leg_seg, -1.0)
+        knee_r = solve_knee_2d(hip, foot_r, leg_seg, leg_seg, +1.0)
+        neck = (0.0, hip_height + STICKMAN_TORSO_LEN)
+        head = (0.0, neck[1] + STICKMAN_HEAD_RADIUS * 0.82)
+        shoulder = (0.0, hip_height + STICKMAN_TORSO_LEN * 0.86)
+        arm_seg = STICKMAN_ARM_LEN * 0.5
+        out_x = STICKMAN_ARM_LEN * 0.32
+        upper_y = math.sqrt(max(0.0, arm_seg * arm_seg - out_x * out_x))
+        elbow_l = (-out_x, shoulder[1] - upper_y)
+        hand_l = (-out_x, elbow_l[1] - arm_seg)
+        elbow_r = (out_x, shoulder[1] - upper_y)
+        hand_r = (out_x, elbow_r[1] - arm_seg)
+
+        body_w = max(1, int(round(4.2 * scale)))
+        arm_w = max(1, int(round(3.4 * scale)))
+        halo_pad = max(1, int(round(1.4 * scale)))
+        bones = (
+            (hip, knee_l, body_w),
+            (knee_l, foot_l, body_w),
+            (hip, knee_r, body_w),
+            (knee_r, foot_r, body_w),
+            (hip, neck, body_w),
+            (shoulder, elbow_l, arm_w),
+            (elbow_l, hand_l, arm_w),
+            (shoulder, elbow_r, arm_w),
+            (elbow_r, hand_r, arm_w),
         )
-        canvas.create_text(
-            x,
-            y,
-            text=f"P{index + 1}" if index >= 0 else "P?",
+
+        def draw_bone(p1: tuple[float, float], p2: tuple[float, float], width: int, color: str) -> None:
+            x1, y1 = P(*p1)
+            x2, y2 = P(*p2)
+            canvas.create_line(
+                x1, y1, x2, y2, fill=color, width=width, capstyle=tk.ROUND, joinstyle=tk.ROUND
+            )
+
+        head_px = P(*head)
+        head_radius = max(1.5, STICKMAN_HEAD_RADIUS * scale)
+        # 白色描边光晕提高在实心块/背景上的对比度。
+        for p1, p2, width in bones:
+            draw_bone(p1, p2, width + halo_pad * 2, COLOR_SPAWN_TEXT)
+        halo_r = head_radius + halo_pad * 1.5
+        canvas.create_oval(
+            head_px[0] - halo_r,
+            head_px[1] - halo_r,
+            head_px[0] + halo_r,
+            head_px[1] + halo_r,
             fill=COLOR_SPAWN_TEXT,
+            outline="",
+        )
+        for p1, p2, width in bones:
+            draw_bone(p1, p2, width, COLOR_SPAWN)
+        canvas.create_oval(
+            head_px[0] - head_radius,
+            head_px[1] - head_radius,
+            head_px[0] + head_radius,
+            head_px[1] + head_radius,
+            fill=COLOR_SPAWN,
+            outline="",
+        )
+
+        label_text = f"P{index + 1}" if index >= 0 else "P?"
+        label_x, label_y = P(0.0, head[1] + STICKMAN_HEAD_RADIUS)
+        label_y -= self._px(2.0)
+        label_id = canvas.create_text(
+            label_x,
+            label_y,
+            text=label_text,
+            anchor="s",
+            fill=COLOR_SPAWN,
             font=self._canvas_font(8, "bold"),
         )
+        bbox = canvas.bbox(label_id)
+        if bbox is not None:
+            rect_id = canvas.create_rectangle(
+                bbox[0] - 2,
+                bbox[1] - 1,
+                bbox[2] + 2,
+                bbox[3] + 1,
+                fill="#ffffff",
+                outline="",
+            )
+            canvas.tag_lower(rect_id, label_id)
+
         if obj is self.selected:
-            gap = self._px(3.0)
-            canvas.create_oval(
-                x - radius - gap,
-                y - radius - gap,
-                x + radius + gap,
-                y + radius + gap,
-                outline=COLOR_SELECT,
-                dash=(max(2, round(self._px(4.0))), max(2, round(self._px(3.0)))),
-                width=line_w,
+            half_w = STICKMAN_ACTOR_HALF_W * scale
+            self._draw_selection_rect(
+                canvas,
+                origin_x - half_w,
+                origin_y - STICKMAN_TOTAL_HEIGHT * scale,
+                origin_x + half_w,
+                origin_y,
             )
 
     def _draw_selection_rect(
@@ -3398,7 +3908,10 @@ class MapEditorApp:
             x = _finite(obj.get("x", 0.0))
             y = _finite(obj.get("y", 0.0))
             if kind == "spawn":
-                if math.hypot(mx - x, my - y) <= max(12.0, TILE_SIZE * 0.45):
+                if (
+                    x - STICKMAN_ACTOR_HALF_W - 2.0 <= mx <= x + STICKMAN_ACTOR_HALF_W + 2.0
+                    and y - STICKMAN_TOTAL_HEIGHT - 2.0 <= my <= y + 2.0
+                ):
                     return obj
             elif kind == "rotating_board":
                 _pivot, _center, corners, _normal = rotating_board_geometry(obj)
@@ -3418,7 +3931,7 @@ class MapEditorApp:
         self.selected = obj
         self._refresh_object_list()
         self._rebuild_properties()
-        self.redraw()
+        self._redraw_objects_layer()
 
     def _on_mouse_down(self, event: tk.Event) -> None:
         mx, my = self._canvas_to_map(event)
@@ -3447,10 +3960,7 @@ class MapEditorApp:
                 my - _finite(hit.get("y", 0.0)),
             )
             kind = classify_object(hit)
-            if kind == "spawn":
-                # 出生点按脚底标记拖动更直观
-                self._drag_offset = (0.0, 0.0)
-            elif kind == "rotating_board":
+            if kind == "rotating_board":
                 # 旋转板按旋转后的视觉中心拖动，避免轴心固定时鼠标与板身脱节。
                 _pivot, center, _corners, _normal = rotating_board_geometry(hit)
                 self._drag_offset = (mx - center[0], my - center[1])
@@ -3483,7 +3993,7 @@ class MapEditorApp:
                 changed = True
             if changed:
                 self._set_dirty(True)
-                self.redraw()
+                self._refresh_tile_cell(col, trow)
             return
         current = self.mapdoc.get_tile(layer, col, trow)
         new_gid = self.mapdoc.solid_gid if kind == "solid" else self.mapdoc.one_way_gid
@@ -3494,7 +4004,7 @@ class MapEditorApp:
             self._paint_undo_pushed = True
         self.mapdoc.set_tile(layer, col, trow, kind)
         self._set_dirty(True)
-        self.redraw()
+        self._refresh_tile_cell(col, trow)
 
     def _place_object(self, mode: str, col: int, trow: int) -> None:
         orientation = normalize_facing(self.orientation_var.get()) or "up"
@@ -3504,7 +4014,7 @@ class MapEditorApp:
                 self._set_status(
                     "已标记第 1 个虫洞：请点击第 2 个格子完成配对（Esc 取消）"
                 )
-                self.redraw()
+                self._redraw_objects_layer()
                 return
             first_col, first_trow, first_orient = self._pending_wormhole
             if first_col == col and first_trow == trow:
@@ -3522,15 +4032,16 @@ class MapEditorApp:
                 self.undo_stack.pop()
                 self._update_undo_buttons()
                 self._pending_wormhole = None
-                self.redraw()
+                self._redraw_objects_layer()
                 messagebox.showerror("虫洞对无效", str(exc))
                 return
             self._pending_wormhole = None
             self._set_dirty(True)
             self.selected = second
-            self._refresh_all()
+            self.mode_var.set("select")
+            self._refresh_all(objects_only=True)
             self._set_status(
-                f"已放置虫洞对 #{wormhole_pair_id(second)}：两个虫洞已自动配对"
+                f"已放置虫洞对 #{wormhole_pair_id(second)}：两个虫洞已自动配对，已切换到选择模式"
             )
             return
         if mode.startswith("place_spawn"):
@@ -3577,8 +4088,9 @@ class MapEditorApp:
             return
         self._set_dirty(True)
         self.selected = obj
-        self._refresh_all()
-        self._set_status(f"已放置：{self._object_label(obj)}（格 {col},{trow}）")
+        self.mode_var.set("select")
+        self._refresh_all(objects_only=True)
+        self._set_status(f"已放置：{self._object_label(obj)}（格 {col},{trow}），已切换到选择模式")
 
     def _on_mouse_drag(self, event: tk.Event) -> None:
         mx, my = self._canvas_to_map(event)
@@ -3658,8 +4170,8 @@ class MapEditorApp:
         self._set_dirty(True)
         if self.prop_vars:
             self._load_property_values()
-        # 拖动过程中不重建 Listbox，只重画画布
-        self.redraw()
+        # 拖动过程中不重建 Listbox，只重画对象层
+        self._redraw_objects_layer()
         self._set_status(
             f"移动 {self._object_label(obj)}  尺寸 {format_number(width)}×{format_number(height)}"
         )
@@ -3675,7 +4187,7 @@ class MapEditorApp:
         if moved_or_edited:
             self._refresh_object_list()
             self._rebuild_properties()
-            self.redraw()
+            self._redraw_objects_layer()
 
 
 def main() -> int:
