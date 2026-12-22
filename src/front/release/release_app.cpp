@@ -1690,7 +1690,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     ReleaseSessionStats stats{};
     bool paused = false;
     int currentBotCount = 3;
-    bool mapTestMode = false;      // CLI `map <name>`：Bot 保持静止，仅玩家操控角色
+    bool mapTestMode = false;      // CLI `map <name>`：Bot 静止、相机固定显示全图
     std::string pinnedMapPath;     // CLI `map <name>`：整场固定在该地图
     std::string currentMapPath;
     std::string currentMapLabel = "MAP: UNKNOWN";
@@ -3337,67 +3337,77 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 alpha = Clamp(static_cast<float>(acc / kTickDt), 0.0f, 1.0f);
             }
 
-            float targetCx = 0.0f;
-            float targetCy = 0.0f;
-            float targetW = kDynamicViewWidth;
-            float targetH = kDynamicViewHeight;
-            if (sessionMode == SessionMode::Bot) {
-                const Actor& player = world.actors[0];
-                const sf::Vec2 center = player.active != 0 ? sf::Lerp(player.prevPos, player.pos, alpha) : player.pos;
-                targetCx = center.x;
-                targetCy = center.y;
-            } else {
-                bool hasPlayer = false;
-                float minX = 0.0f;
-                float minY = 0.0f;
-                float maxX = 0.0f;
-                float maxY = 0.0f;
-                for (int i = 0; i < MAX_ACTORS; ++i) {
-                    const Actor& actor = world.actors[i];
-                    if (actor.active == 0 || actor.dead != 0) {
-                        continue; // 阵亡人物不参与联机镜头范围计算
-                    }
-                    const sf::Vec2 p = sf::Lerp(actor.prevPos, actor.pos, alpha);
-                    const float x0 = p.x - ACTOR_HALF_W;
-                    const float x1 = p.x + ACTOR_HALF_W;
-                    const float y0 = p.y - ACTOR_HALF_H;
-                    const float y1 = p.y + ACTOR_HALF_H;
-                    if (!hasPlayer) {
-                        minX = x0;
-                        minY = y0;
-                        maxX = x1;
-                        maxY = y1;
-                        hasPlayer = true;
-                    } else {
-                        minX = std::min(minX, x0);
-                        minY = std::min(minY, y0);
-                        maxX = std::max(maxX, x1);
-                        maxY = std::max(maxY, y1);
-                    }
-                }
-                if (hasPlayer) {
-                    minX -= kLanViewMargin;
-                    minY -= kLanViewMargin;
-                    maxX += kLanViewMargin;
-                    maxY += kLanViewMargin;
-                    targetCx = (minX + maxX) * 0.5f;
-                    targetCy = (minY + maxY) * 0.5f;
-                    targetW = std::max(kDynamicViewWidth, maxX - minX);
-                    targetH = std::max(kDynamicViewHeight, maxY - minY);
-                } else {
-                    const float worldW = static_cast<float>(std::max(world.map.width, 1) * TILE_SIZE);
-                    const float worldH = static_cast<float>(std::max(world.map.height, 1) * TILE_SIZE);
-                    targetCx = worldW * 0.5f;
-                    targetCy = worldH * 0.5f;
-                    targetW = worldW;
-                    targetH = worldH;
-                }
-            }
-            dynamicView.Update(targetCx, targetCy, targetW, targetH, static_cast<float>(frameDt));
             Camera cam{};
             cam.screenW = screenW;
             cam.screenH = screenH;
-            cam.FocusView(dynamicView.centerX, dynamicView.centerY, dynamicView.viewW, dynamicView.viewH);
+            if (mapTestMode) {
+                cam.FitWorld(static_cast<float>(std::max(world.map.width, 1) * TILE_SIZE),
+                             static_cast<float>(std::max(world.map.height, 1) * TILE_SIZE));
+            } else {
+                float targetCx = 0.0f;
+                float targetCy = 0.0f;
+                float targetW = kDynamicViewWidth;
+                float targetH = kDynamicViewHeight;
+                if (sessionMode == SessionMode::Bot) {
+                    const Actor& player = world.actors[0];
+                    const sf::Vec2 center =
+                        player.active != 0 ? sf::Lerp(player.prevPos, player.pos, alpha) : player.pos;
+                    targetCx = center.x;
+                    targetCy = center.y;
+                } else {
+                    bool hasPlayer = false;
+                    float minX = 0.0f;
+                    float minY = 0.0f;
+                    float maxX = 0.0f;
+                    float maxY = 0.0f;
+                    for (int i = 0; i < MAX_ACTORS; ++i) {
+                        const Actor& actor = world.actors[i];
+                        if (actor.active == 0 || actor.dead != 0) {
+                            continue; // 阵亡人物不参与联机镜头范围计算
+                        }
+                        const sf::Vec2 p = sf::Lerp(actor.prevPos, actor.pos, alpha);
+                        const float x0 = p.x - ACTOR_HALF_W;
+                        const float x1 = p.x + ACTOR_HALF_W;
+                        const float y0 = p.y - ACTOR_HALF_H;
+                        const float y1 = p.y + ACTOR_HALF_H;
+                        if (!hasPlayer) {
+                            minX = x0;
+                            minY = y0;
+                            maxX = x1;
+                            maxY = y1;
+                            hasPlayer = true;
+                        } else {
+                            minX = std::min(minX, x0);
+                            minY = std::min(minY, y0);
+                            maxX = std::max(maxX, x1);
+                            maxY = std::max(maxY, y1);
+                        }
+                    }
+                    if (hasPlayer) {
+                        minX -= kLanViewMargin;
+                        minY -= kLanViewMargin;
+                        maxX += kLanViewMargin;
+                        maxY += kLanViewMargin;
+                        targetCx = (minX + maxX) * 0.5f;
+                        targetCy = (minY + maxY) * 0.5f;
+                        targetW = std::max(kDynamicViewWidth, maxX - minX);
+                        targetH = std::max(kDynamicViewHeight, maxY - minY);
+                    } else {
+                        const float worldW =
+                            static_cast<float>(std::max(world.map.width, 1) * TILE_SIZE);
+                        const float worldH =
+                            static_cast<float>(std::max(world.map.height, 1) * TILE_SIZE);
+                        targetCx = worldW * 0.5f;
+                        targetCy = worldH * 0.5f;
+                        targetW = worldW;
+                        targetH = worldH;
+                    }
+                }
+                dynamicView.Update(targetCx, targetCy, targetW, targetH,
+                                   static_cast<float>(frameDt));
+                cam.FocusView(dynamicView.centerX, dynamicView.centerY, dynamicView.viewW,
+                              dynamicView.viewH);
+            }
             lastCam = cam;
 
             if (sessionMode == SessionMode::LanHost) {
