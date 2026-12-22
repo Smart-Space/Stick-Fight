@@ -13,13 +13,13 @@ namespace {
 constexpr float kRuyiStaffExtendProbabilityFallback = 70.0f; // 未配置时伸长技能概率（%）
 constexpr int kRuyiStaffExtendDamageFallback = 12; // 未配置时伸长技能伤害
 constexpr float kRuyiStaffExtendLengthScale = 3.0f; // 伸长期间的武器长度倍率
-constexpr int kRuyiStaffExtendDurationTicks = 36; // 伸长持续时间（tick，0.6 秒）
+constexpr int kRuyiStaffExtendDurationTicks = 24; // 伸长持续时间（tick，0.4 秒）
 constexpr float kRuyiStaffExtendKnockback = 900.0f; // 伸长攻击命中冲量
 
 constexpr int kRuyiStaffOrbDamageFallback = 8; // 未配置时金色光球伤害
 constexpr float kRuyiStaffOrbSpeed = 430.0f; // 光球飞行速度（世界单位/秒）
 constexpr float kRuyiStaffOrbMaxDistance = 240.0f; // 光球最大飞行距离（世界单位）
-constexpr float kRuyiStaffOrbRadius = 17.0f; // 光球碰撞半径（世界单位）
+constexpr float kRuyiStaffOrbRadius = 15.0f; // 光球碰撞半径（世界单位）
 constexpr int kRuyiStaffOrbMaxLifeTicks = 600; // 光球最大存活时间（tick）
 constexpr float kRuyiStaffOrbKnockback = 1000.0f; // 光球命中击退冲量
 

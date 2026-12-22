@@ -2,7 +2,7 @@
   "id": "throwing_knife",
   "name": "Throwing Knife",
   "class": "projectile",
-  "dmg": 7,
+  "dmg": 9,
   "range": 420,
   "arc": 0.0,
   "windup": 4,
@@ -14,7 +14,7 @@
   "skills": [
     {
       "probability": 100.0,
-      "dmg": 10
+      "dmg": 14
     }
   ],
   "ultimate_dmg": 15,
@@ -33,7 +33,7 @@
     "aimFollowMul": 4.0,
     "gravityScale": 1.0,
     "accelCoupling": 1.0,
-    "collisionRadius": 3.0,
+    "collisionRadius": 4.5,
     "restitution": 0.35
   }
 }

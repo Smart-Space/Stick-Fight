@@ -188,6 +188,10 @@ void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS],
     // 技能实体命中与高速冲击结算在姿态更新后、普通攻击结算前完成；
     // 这样技能击杀也能使用当前 tick 的姿态初始化死亡布娃娃。
     StepSkillEntities(world);
+    // 毒滩/毒气团的保底残留毒素：技能实体结算后逐角色推进离场跳伤。
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        skill::UpdatePoisonLinger(world, i);
+    }
     StepCombat(world);
     StepMapTriggers(world); // D10 弹簧板/尖刺触发（使用本 tick 更新后的姿态与位置）
     ++world.tick;

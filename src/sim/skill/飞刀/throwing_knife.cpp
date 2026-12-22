@@ -10,7 +10,7 @@ namespace {
 
 // 飞刀小技能：掷出后飞回（M）。
 constexpr int kThrowingKnifeThrowDamageFallback = 10;     // JSON 未配置时的飞刀投掷伤害
-constexpr float kThrowingKnifeThrowSpeed = 560.0f;        // 掷出初速度（世界单位/秒）
+constexpr float kThrowingKnifeThrowSpeed = 640.0f;        // 掷出初速度（世界单位/秒）
 constexpr float kThrowingKnifeThrowMaxDistance = 460.0f; // 掷出最大距离（世界单位）
 constexpr float kThrowingKnifeThrowReturnSpeed = 640.0f; // 飞回速度（世界单位/秒）
 constexpr float kThrowingKnifeThrowCatchRadius = 15.0f;  // 回到手心的捕获半径（世界单位）

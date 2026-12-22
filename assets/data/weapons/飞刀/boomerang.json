@@ -2,7 +2,7 @@
   "id": "boomerang",
   "name": "Boomerang",
   "class": "projectile",
-  "dmg": 7,
+  "dmg": 9,
   "range": 420,
   "arc": 0.0,
   "windup": 4,
@@ -14,11 +14,11 @@
   "skills": [
     {
       "probability": 60.0,
-      "dmg": 10
+      "dmg": 14
     },
     {
       "probability": 40.0,
-      "dmg": 15
+      "dmg": 18
     }
   ],
   "ultimate_dmg": 20,
@@ -37,7 +37,7 @@
     "aimFollowMul": 4.0,
     "gravityScale": 1.0,
     "accelCoupling": 1.0,
-    "collisionRadius": 3.0,
+    "collisionRadius": 4.0,
     "restitution": 0.35
   }
 }

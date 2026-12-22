@@ -396,6 +396,12 @@ struct Actor {
     int ruyiStaffExtendTicks = 0; // 金箍棒伸长技能剩余 tick
     float ruyiStaffExtendLength = 0.0f; // 金箍棒伸长期间的有效长度
     uint8_t ruyiStaffExtendHitMask = 0; // 本次伸长技能当前连续接触中已命中的角色位掩码
+    // 残留毒素保底（毒滩/毒气团命中后离开区域仍跳伤）：剩余 tick、跳间隔计数、
+    // 每跳伤害与伤害归属者（0xFF = 无）。
+    int poisonLingerTicks = 0;
+    int poisonLingerTickTimer = 0;
+    int poisonLingerDamage = 0;
+    uint8_t poisonLingerOwner = 0xFF;
 
     // D9 技能冷却剩余 tick（0 = 可用；技能成功施放时写入完整冷却，每 tick 递减）。
     int skillCooldown = 0;    // M 小技能剩余冷却（开局即可用）

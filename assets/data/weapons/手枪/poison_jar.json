@@ -14,21 +14,21 @@
   "pierce": 0,
   "skills": [
     {
-      "probability": 70.0,
-      "dmg": 18
+      "probability": 30.0,
+      "dmg": 20
     },
     {
       "probability": 30.0,
-      "dmg": 12
+      "dmg": 16
     }
   ],
   "ultimate_dmg": 28,
-  "skill_cooldown_sec": 3.0,
-  "ultimate_cooldown_sec": 15.0,
+  "skill_cooldown_sec": 2.0,
+  "ultimate_cooldown_sec": 12.0,
   "pendulum": {
     "length": 32.0,
     "weight": 1.2,
-    "force": 0.8,
+    "force": 0.9,
     "followStiffness": 130000.0,
     "followDamping": 6000.0,
     "aimFollowMul": 4.0,

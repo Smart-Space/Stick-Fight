@@ -21,7 +21,7 @@ constexpr float kPoisonDropProbabilityFallback = 70.0f; // JSON 未配置时毒�
 constexpr int kPoisonDropDamageFallback = 15;           // JSON 未配置时毒液滴伤害
 constexpr float kPoisonDropSpeed = 540.0f;              // 毒液滴初速度（世界单位/秒）
 constexpr float kPoisonDropGravity = 480.0f;            // 毒液滴重力加速度（世界单位/秒²）
-constexpr float kPoisonDropRadius = 4.5f;               // 毒液滴碰撞半径（世界单位）
+constexpr float kPoisonDropRadius = 5.5f;               // 毒液滴碰撞半径（世界单位）
 constexpr int kPoisonDropLifeTicks = 600;               // 毒液滴安全存活上限（tick）
 
 // 小技能 2：射线毒液（30%）—— 无限射程直线毒液，直接命中造成伤害；碰到地形/墙壁后
@@ -29,9 +29,15 @@ constexpr int kPoisonDropLifeTicks = 600;               // 毒液滴安全存活
 constexpr float kPoisonRaySpeed = 1600.0f;      // 射线毒液飞行速度（世界单位/秒）
 constexpr float kPoisonRayRadius = 3.0f;        // 射线毒液碰撞半径（世界单位）
 constexpr int kPoisonRayDamageFallback = 7;     // JSON 未配置时射线毒液直接伤害
-constexpr int kPoisonPuddleDamage = 9;          // 毒液滩伤害（同一连续接触每个目标一次）
+constexpr int kPoisonPuddleDamage = 12;         // 毒液滩伤害（同一连续接触每个目标一次）
 constexpr int kPoisonPuddleLifeTicks = 120;     // 毒液滩持续 tick（2 秒）
-constexpr float kPoisonPuddleRadius = 34.0f;    // 毒液滩伤害半径（世界单位）
+constexpr float kPoisonPuddleRadius = 42.0f;    // 毒液滩伤害半径（世界单位）
+
+// 保底残留毒素：毒滩/毒气团命中后，目标即使立刻离开区域也会继续跳伤，
+// 避免区域技能因对方走出范围而完全落空。每次区域命中只刷新，不叠加。
+constexpr int kPoisonLingerDurationTicks = 180; // 残留毒素持续时间（3 秒）
+constexpr int kPoisonLingerIntervalTicks = 30;  // 跳伤间隔（0.5 秒，共 6 跳）
+constexpr int kPoisonLingerDamageDivisor = 4;   // 每跳伤害 = 区域单次伤害 / 该值（总跳伤约等于一次区域伤害）
 
 // 大招：毒气罐（Space）—— 抛物线投出，达到有限射程或撞到角色/地形/墙壁后爆炸，
 // 原地形成持续 4 秒的毒物气团，每个目标结算一次伤害。
@@ -404,6 +410,14 @@ void UpdatePoisonZone(World& world, SkillEntity& entity) {
         entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
         skill::ApplySkillDamage(world, entity.ownerIndex, ti, entity.damage, point, normal,
                                 entity.weaponKind, entity.spawnHitEffect != 0);
+        // 保底残留毒素：区域命中后刷新离场跳伤（不叠加，只取更强的一跳）。
+        target.poisonLingerDamage = std::max(
+            target.poisonLingerDamage, std::max(1, entity.damage / kPoisonLingerDamageDivisor));
+        target.poisonLingerTicks = kPoisonLingerDurationTicks;
+        target.poisonLingerOwner = entity.ownerIndex;
+        if (target.poisonLingerTickTimer <= 0) {
+            target.poisonLingerTickTimer = kPoisonLingerIntervalTicks;
+        }
     }
     if (entity.lifeTicks > 0 && entity.ageTicks >= entity.lifeTicks) {
         entity.active = 0;
@@ -550,6 +564,39 @@ void UpdatePoisonJarSkillEntity(World& world, int entityIndex) {
     if (entity.kind == SKILL_ENTITY_POISON_DROP || entity.kind == SKILL_ENTITY_POISON_RAY ||
         entity.kind == SKILL_ENTITY_POISON_JAR) {
         UpdatePoisonProjectile(world, entity);
+    }
+}
+
+void UpdatePoisonLinger(World& world, int actorIndex) {
+    if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
+        return;
+    }
+    Actor& actor = world.actors[actorIndex];
+    if (actor.active == 0 || actor.dead != 0) {
+        actor.poisonLingerTicks = 0;
+        actor.poisonLingerDamage = 0;
+        actor.poisonLingerOwner = 0xFF;
+        return;
+    }
+    if (actor.poisonLingerTicks <= 0) {
+        return;
+    }
+    // 先走跳伤计时，再递减总时长：最后一跳与持续时间结束在同一 tick 结算。
+    if (actor.poisonLingerTickTimer > 0) {
+        --actor.poisonLingerTickTimer;
+    }
+    if (actor.poisonLingerTickTimer == 0) {
+        actor.poisonLingerTickTimer = kPoisonLingerIntervalTicks;
+        if (actor.poisonLingerOwner < MAX_ACTORS && actor.poisonLingerDamage > 0) {
+            ApplySkillDamage(world, actor.poisonLingerOwner, actorIndex,
+                             actor.poisonLingerDamage, actor.pos, Vec2{0.0f, 1.0f},
+                             static_cast<uint8_t>(WeaponKind::PoisonJar), false);
+        }
+    }
+    --actor.poisonLingerTicks;
+    if (actor.poisonLingerTicks <= 0) {
+        actor.poisonLingerDamage = 0;
+        actor.poisonLingerOwner = 0xFF;
     }
 }
 

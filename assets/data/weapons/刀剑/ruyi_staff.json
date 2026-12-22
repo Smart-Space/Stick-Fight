@@ -2,7 +2,7 @@
   "id": "ruyi_staff",
   "name": "金箍棒",
   "class": "swing",
-  "dmg": 5,
+  "dmg": 3,
   "range": 64,
   "arc": 1.6,
   "windup": 5,
@@ -14,7 +14,7 @@
   "skills": [
     {
       "probability": 70.0,
-      "dmg": 12
+      "dmg": 9
     },
     {
       "probability": 30.0,
@@ -27,7 +27,7 @@
   "pendulum": {
     "length": 53.0,
     "weight": 2.0,
-    "force": 1.15,
+    "force": 1.0,
     "followStiffness": 200000.0,
     "followDamping": 6000.0,
     "aimFollowMul": 4.0,

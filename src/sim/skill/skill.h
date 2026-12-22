@@ -102,6 +102,8 @@ void UpdateMeteorHammerThrown(World& world, int entityIndex);
 
 // 毒药罐技能实体推进（毒液滴/射线毒液/毒液滩/毒气罐/毒物气团，位于 sim/skill/手枪/poison_jar.cpp）。
 void UpdatePoisonJarSkillEntity(World& world, int entityIndex);
+// 残留毒素保底：毒滩/毒气团命中后逐 tick 结算的离场持续伤害。
+void UpdatePoisonLinger(World& world, int actorIndex);
 
 } // namespace skill
 
