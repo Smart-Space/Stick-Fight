@@ -20,13 +20,15 @@ constexpr float kLaserMuzzleOffset = 2.0f; // 枪口越过武器长度的距离�
 constexpr float kLaserLightningRange = 300.0f; // 闪电最大射程（世界单位，短距离）
 constexpr float kLaserLightningRadius = 5.0f;  // 闪电命中判定半径（世界单位）
 constexpr int kLaserLightningLifeTicks = 12;   // 闪电特效存活 tick
-constexpr int kLaserLightningDamageFallback = 6; // JSON 未配置时闪电伤害
+constexpr int kLaserLightningDamageFallback = 16; // JSON 未配置时闪电伤害
+constexpr float kLaserLightningKnockback = 180.0f; // 闪电命中沿弹道方向施加的冲量
 
 // 小技能 2：细小激光（50%）—— 持续激光线，有限总射程，碰到地形 / 武器 / 其他技能实体会反射。
 constexpr float kLaserThinRadius = 2.2f;            // 细小激光碰撞半径（世界单位）
 constexpr float kLaserThinMaxDistance = 960.0f;     // 持续激光总射程上限（含反射，原 480 翻倍）
 constexpr float kLaserThinRestitution = 1.0f;       // 反射速度保持系数（完全弹性）
-constexpr int kLaserThinDamageFallback = 11;        // JSON 未配置时细小激光伤害
+constexpr int kLaserThinDamageFallback = 20;        // JSON 未配置时细小激光伤害
+constexpr float kLaserThinKnockback = 150.0f;       // 细小激光命中沿弹道方向施加的冲量
 constexpr int kLaserThinDurationTicks = 30;         // 激光线持续 tick（约 0.5 秒，连续接触每目标只命中一次，断开后可再次命中）
 constexpr int kLaserThinMaxBounces = MAX_SKILL_ENTITY_PATH_POINTS - 1; // 最大反射次数（受路径点上限约束）
 constexpr float kLaserCollisionSkin = 0.75f;        // 反射后离开表面的额外偏移（世界单位）
@@ -34,12 +36,12 @@ constexpr float kLaserTerrainSweepStep = 1.5f;      // 细小激光地形扫掠�
 constexpr int kLaserWeaponClashSamples = 6;         // 手持武器碰撞采样点数量
 
 // 大招：粗激光（Space）—— 先显示标准三箭头 >>> 预警，随后沿瞄准方向发射粗光束。
-constexpr float kLaserUltRange = 620.0f;      // 粗激光最大射程（世界单位）
+// 射程在无障碍时无限（覆盖整张地图及其外侧），遇到地形仍会截断。
 constexpr float kLaserUltRadius = 8.0f;       // 粗激光半宽 / 碰撞半径（世界单位）
 constexpr int kLaserUltWarningTicks = 24;     // 三箭头预警持续 tick（约 0.4 秒）
 constexpr int kLaserUltBeamTicks = 14;        // 粗激光发射后的特效持续 tick
-constexpr int kLaserUltDamageFallback = 30;   // JSON 未配置时大招伤害
-constexpr float kLaserUltKnockback = 320.0f;  // 粗激光命中击退冲量
+constexpr int kLaserUltDamageFallback = 38;   // JSON 未配置时大招伤害
+constexpr float kLaserUltKnockback = 420.0f;  // 粗激光命中击退冲量
 constexpr float kLaserUltTraceStep = 2.0f;    // 粗激光寻找地形阻挡的采样间距（世界单位）
 constexpr float kLaserUltMinKnockbackLengthSq = 1e-6f;
 
@@ -254,10 +256,14 @@ void ApplyLaserDamage(World& world, const SkillEntity& entity, int targetIndex, 
                       Vec2 normal) {
     skill::ApplySkillDamage(world, entity.ownerIndex, targetIndex, entity.damage, point, normal,
                             entity.weaponKind, entity.spawnHitEffect != 0);
-    if (entity.knockback > 0.0f && LengthSq(normal) > 1e-8f) {
-        ApplyActorBodyImpulse(world, targetIndex,
-                              normal * (entity.knockback * entity.knockbackScale), point,
-                              BODY_TORSO, LIMB_NONE, 0, 0.5f, normal);
+    if (entity.knockback > 0.0f) {
+        // 小技能命中沿光束/弹道方向施加冲量，避免按碰撞体法向产生侧向偏差。
+        const Vec2 knockDir = NormalizeOr(entity.dir, normal);
+        if (LengthSq(knockDir) > 1e-8f) {
+            ApplyActorBodyImpulse(world, targetIndex,
+                                  knockDir * (entity.knockback * entity.knockbackScale), point,
+                                  BODY_TORSO, LIMB_NONE, 0, 0.5f, knockDir);
+        }
     }
 }
 
@@ -285,6 +291,13 @@ void ApplyLaserLightningDamage(World& world, int ownerIndex, SkillEntity& entity
         entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
         ApplyLaserDamage(world, entity, ti, point, normal);
     }
+}
+
+// 大招无障碍时的无限射程追踪上限：覆盖整张地图及其外侧。
+float LaserInfiniteTraceRange(const World& world) {
+    const float worldW = static_cast<float>(world.map.width * TILE_SIZE);
+    const float worldH = static_cast<float>(world.map.height * TILE_SIZE);
+    return std::max(512.0f, std::sqrt(worldW * worldW + worldH * worldH) * 2.0f);
 }
 
 // 粗激光遇到地形时截断射程：按圆半径扫掠，返回光束中心能到达的最大距离。
@@ -497,7 +510,8 @@ void UpdateLaserEntity(World& world, SkillEntity& entity, int selfIndex) {
             entity.angle = std::atan2(dir.y, dir.x);
             entity.prevAngle = entity.angle;
             const float radius = std::max(1.0f, entity.radius);
-            const float maxRange = entity.maxDistance > 0.0f ? entity.maxDistance : kLaserUltRange;
+            const float maxRange =
+                entity.maxDistance > 0.0f ? entity.maxDistance : LaserInfiniteTraceRange(world);
             const float reach = TraceLaserUltReach(world, entity.origin, dir, maxRange, radius);
             const Vec2 end = entity.origin + dir * reach;
             entity.pos = end;
@@ -543,7 +557,8 @@ bool ActivateLaserSmall(World& world, int actorIndex, const StickSkeleton& skele
     entity->ownerIndex = static_cast<uint8_t>(actorIndex);
     entity->weaponKind = static_cast<uint8_t>(WeaponKind::Laser);
     entity->spawnHitEffect = 1; // 命中写入 HitEvent，渲染层播放激光枪打击特效
-    entity->knockback = 0.0f;   // 小技能只结算伤害
+    entity->knockback = 0.0f;   // 下面按分支写入对应撞击冲量
+    entity->knockbackScale = 1.0f;
     entity->origin = origin;
     entity->dir = dir;
     entity->angle = std::atan2(dir.y, dir.x);
@@ -554,6 +569,7 @@ bool ActivateLaserSmall(World& world, int actorIndex, const StickSkeleton& skele
         const float range = kLaserLightningRange;
         const Vec2 end = origin + dir * range;
         entity->damage = LaserLightningDamage(actor);
+        entity->knockback = kLaserLightningKnockback; // 闪电命中冲量
         entity->radius = kLaserLightningRadius;
         entity->lifeTicks = kLaserLightningLifeTicks;
         entity->maxDistance = range;
@@ -565,6 +581,7 @@ bool ActivateLaserSmall(World& world, int actorIndex, const StickSkeleton& skele
     }
 
     entity->damage = LaserThinDamage(actor);
+    entity->knockback = kLaserThinKnockback; // 细小激光命中冲量
     entity->radius = kLaserThinRadius;
     entity->lifeTicks = kLaserThinDurationTicks;
     entity->maxDistance = kLaserThinMaxDistance;
@@ -610,7 +627,7 @@ bool ActivateLaserUltimate(World& world, int actorIndex, const StickSkeleton& sk
     entity->angle = std::atan2(dir.y, dir.x);
     entity->prevAngle = entity->angle;
     entity->radius = kLaserUltRadius;
-    entity->maxDistance = kLaserUltRange;
+    entity->maxDistance = 0.0f; // 无障碍时无限射程；遇到地形仍由 TraceLaserUltReach 截断
     entity->lifeTicks = kLaserUltWarningTicks; // 预警阶段用 lifeTicks 记录预警时长
     entity->ageTicks = 0;
     entity->spawnTick = world.tick;
