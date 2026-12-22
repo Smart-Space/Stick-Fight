@@ -65,6 +65,7 @@ void DrawBow(const WeaponRenderContext& ctx);
 void DrawHammer(const WeaponRenderContext& ctx);
 void DrawMeteorHammer(const WeaponRenderContext& ctx);
 void DrawIceCone(const WeaponRenderContext& ctx);
+void DrawPlayingCard(const WeaponRenderContext& ctx);
 // 流星锤球头（供手持、技能抛掷与纯拟色大招共用）。
 void DrawMeteorHammerBall(const Camera& cam, Vec2 center, float radius, float angle,
                           Color actorColor, bool pureColor);

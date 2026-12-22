@@ -1114,6 +1114,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 if (skill::ActivatePoisonJarSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 毒药罐专属小技能冷却（4 秒）
                 }
+            } else if (actor.weaponKind == WeaponKind::PlayingCard && actor.skillCooldown == 0) {
+                if (skill::ActivatePlayingCardSmall(world, i, skel)) {
+                    actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 扑克牌专属小技能冷却（4 秒）
+                }
             }
             actor.skillInputBufferTicks = 0; // 本次尝试后消费缓冲
         }
@@ -1180,6 +1184,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 } else if (actor.weaponKind == WeaponKind::PoisonJar) {
                     if (skill::ActivatePoisonJarUltimate(world, i, skel)) {
                         actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 毒药罐专属大招冷却（16 秒）
+                    }
+                } else if (actor.weaponKind == WeaponKind::PlayingCard) {
+                    if (skill::ActivatePlayingCardUltimate(world, i, skel)) {
+                        actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 扑克牌专属大招冷却（11 秒）
                     }
                 }
             }
@@ -1284,6 +1292,13 @@ void StepSkillEntities(World& world) {
         if (entity.kind == SKILL_ENTITY_BOW_ARROW ||
             entity.kind == SKILL_ENTITY_BOW_LASER_ARROW) {
             skill::UpdateBowSkillEntity(world, ei);
+            continue;
+        }
+
+        // 扑克牌小技能/大招：普通纸牌 / 魔法牌。
+        if (entity.kind == SKILL_ENTITY_PLAYING_CARD_THROWN ||
+            entity.kind == SKILL_ENTITY_PLAYING_CARD_MAGIC) {
+            skill::UpdatePlayingCardSkillEntity(world, ei);
             continue;
         }
 

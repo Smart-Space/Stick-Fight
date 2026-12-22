@@ -1362,6 +1362,50 @@ void DrawBowLaserArrow(const World& world, const SkillEntity& entity, const Came
     weapon::DrawPolygon(cam, headCore, 4, core);
 }
 
+// 扑克牌技能：普通纸牌为白底红心牌；魔法牌（含大招）以持有者主题色绘制牌面与光晕。
+void DrawPlayingCardEntity(const World& world, const SkillEntity& entity, Vec2 pos,
+                           const Camera& cam, const WorldRenderStyle* style) {
+    const bool magic = entity.kind == SKILL_ENTITY_PLAYING_CARD_MAGIC;
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
+    const Vec2 dir = (LengthSq(entity.vel) > 1e-6f)
+                         ? Normalize(entity.vel)
+                         : LaserNormalizeOr(entity.dir, {1.0f, 0.0f});
+    const Vec2 side{-dir.y, dir.x};
+    const float halfLen = 7.0f;
+    const float halfW = 4.6f;
+
+    if (magic) {
+        // 主题色光晕：魔法牌整体使用持有者颜色。
+        DrawFilledCircle(cam.ToScreen(pos), std::max(2.0f, 6.5f * cam.zoom),
+                         Color{base.r, base.g, base.b, 55});
+    }
+
+    // 深色描边底牌 + 牌面（普通牌白底，魔法牌持有者色）。
+    const Vec2 edge[] = {
+        pos + dir * (halfLen + 0.8f) + side * (halfW + 0.8f),
+        pos - dir * (halfLen + 0.8f) + side * (halfW + 0.8f),
+        pos - dir * (halfLen + 0.8f) - side * (halfW + 0.8f),
+        pos + dir * (halfLen + 0.8f) - side * (halfW + 0.8f),
+    };
+    weapon::DrawPolygon(cam, edge, 4, Color{40, 40, 48, 255});
+    const Vec2 face[] = {
+        pos + dir * halfLen + side * halfW,
+        pos - dir * halfLen + side * halfW,
+        pos - dir * halfLen - side * halfW,
+        pos + dir * halfLen - side * halfW,
+    };
+    weapon::DrawPolygon(cam, face, 4, magic ? base : Color{242, 240, 232, 255});
+
+    // 中央花纹：普通牌红色菱形，魔法牌白色菱形。
+    const Vec2 pip[] = {
+        pos + dir * 2.6f,
+        pos + side * 2.1f,
+        pos - dir * 2.6f,
+        pos - side * 2.1f,
+    };
+    weapon::DrawPolygon(cam, pip, 4, magic ? Color{255, 255, 255, 235} : Color{188, 28, 40, 255});
+}
+
 } // namespace
 
 void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
@@ -1460,6 +1504,10 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
             break;
         case SKILL_ENTITY_BOW_LASER_ARROW:
             DrawBowLaserArrow(world, entity, cam, style);
+            break;
+        case SKILL_ENTITY_PLAYING_CARD_THROWN:
+        case SKILL_ENTITY_PLAYING_CARD_MAGIC:
+            DrawPlayingCardEntity(world, entity, pos, cam, style);
             break;
         case SKILL_ENTITY_NONE:
         default:

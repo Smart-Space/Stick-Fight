@@ -122,7 +122,7 @@ SkillCollisionDesc ResolveSkillCollisionDesc(uint8_t kind) {
         d.mass = 1.0f;
         break;
     case SKILL_ENTITY_LASER_ULT:
-        // 预警阶段只阻挡普通弹道，不参与细小激光反射；发射时在 UpdateLaserEntity 中补上反射层。
+        // 预警阶段只阻挡普通弹道；发射阶段在 UpdateLaserEntity 中清空碰撞层（无视碰撞）。
         d.layer = SCOL_SHOT_BLOCKER;
         d.shape = SCS_LINE_BEAM;
         d.mass = 1.0f;
@@ -178,6 +178,15 @@ SkillCollisionDesc ResolveSkillCollisionDesc(uint8_t kind) {
         d.layer = SCOL_SHOT_BLOCKER | SCOL_LASER_REFLECT;
         d.shape = SCS_POLYLINE;
         d.mass = 1.0f;
+        break;
+
+    // --- 扑克牌 ---
+    case SKILL_ENTITY_PLAYING_CARD_THROWN:
+    case SKILL_ENTITY_PLAYING_CARD_MAGIC:
+        // 普通纸牌与魔法牌都是普通弹道：阻挡普通弹道/细小激光，也会被手持武器与武器本体格挡。
+        // 不带 SCF_RING_BOUNCE：盾牌大招光圈会把它们直接消除。
+        d.layer = kProjectileLayer;
+        d.mass = 0.5f;
         break;
 
     default:

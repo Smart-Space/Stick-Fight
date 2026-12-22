@@ -76,6 +76,7 @@ void SpawnThrowingKnife(const HitEvent& event);
 void SpawnBoomerang(const HitEvent& event);
 void SpawnShield(const HitEvent& event);
 void SpawnMeteorHammer(const HitEvent& event);
+void SpawnPlayingCard(const HitEvent& event);
 void SpawnGenericSmoke(const HitEvent& event);
 
 } // namespace hit_effect

@@ -86,6 +86,9 @@ bool ActivateMeteorHammerSmall(World& world, int actorIndex, const StickSkeleton
 bool ActivateMeteorHammerUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivatePoisonJarSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivatePoisonJarUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivatePlayingCardSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivatePlayingCardUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
+void UpdatePlayingCardSkillEntity(World& world, int entityIndex);
 
 // 回旋镖抛掷实体逐 tick 推进与碰撞结算（实现位于 sim/skill/飞刀/boomerang.cpp）。
 void UpdateBoomerangThrown(World& world, int entityIndex);

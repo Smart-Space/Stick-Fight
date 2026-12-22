@@ -45,6 +45,8 @@ enum SkillEntityKind : uint8_t {
     SKILL_ENTITY_ICE_CONE_BIG = 30,          // 冰锥小技能 2：大冰锥（无视地形、有限射程、可与其他技能物理碰撞）
     SKILL_ENTITY_BOW_ARROW = 31,             // 弓箭小技能 1：抛物弓矢（无视地形、无限射程、会被武器格挡）
     SKILL_ENTITY_BOW_LASER_ARROW = 32,       // 弓箭小技能 2 / 大招：可随地形反射的激光箭（不可阻挡）
+    SKILL_ENTITY_PLAYING_CARD_THROWN = 33,   // 扑克牌小技能1：有限射程，考虑地形与实体碰撞的普通纸牌
+    SKILL_ENTITY_PLAYING_CARD_MAGIC = 34,    // 扑克牌小技能2/大招：无限射程，无视地形，持有者色魔法牌
 };
 
 // 激光枪专属技能实体：闪电 / 持续反射细小激光 / 三箭头预警后发射的粗激光。

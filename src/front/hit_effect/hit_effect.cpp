@@ -91,6 +91,9 @@ void SpawnHitEffect(const HitEvent& event) {
     case WeaponKind::MeteorHammer:
         hit_effect::SpawnMeteorHammer(event); // 流星锤专属弯曲血丝
         break;
+    case WeaponKind::PlayingCard:
+        hit_effect::SpawnPlayingCard(event); // 扑克牌所有命中复用打刀血丝特效
+        break;
     case WeaponKind::Generic:
     default:
         break;

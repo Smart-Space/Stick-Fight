@@ -36,13 +36,12 @@ constexpr float kLaserTerrainSweepStep = 1.5f;      // 细小激光地形扫掠�
 constexpr int kLaserWeaponClashSamples = 6;         // 手持武器碰撞采样点数量
 
 // 大招：粗激光（Space）—— 先显示标准三箭头 >>> 预警，随后沿瞄准方向发射粗光束。
-// 射程在无障碍时无限（覆盖整张地图及其外侧），遇到地形仍会截断。
+// 无限射程：无视地形与碰撞，贯穿整张地图。
 constexpr float kLaserUltRadius = 8.0f;       // 粗激光半宽 / 碰撞半径（世界单位）
 constexpr int kLaserUltWarningTicks = 24;     // 三箭头预警持续 tick（约 0.4 秒）
 constexpr int kLaserUltBeamTicks = 14;        // 粗激光发射后的特效持续 tick
 constexpr int kLaserUltDamageFallback = 38;   // JSON 未配置时大招伤害
 constexpr float kLaserUltKnockback = 420.0f;  // 粗激光命中击退冲量
-constexpr float kLaserUltTraceStep = 2.0f;    // 粗激光寻找地形阻挡的采样间距（世界单位）
 constexpr float kLaserUltMinKnockbackLengthSq = 1e-6f;
 
 enum LaserCollisionKind : uint8_t {
@@ -300,24 +299,6 @@ float LaserInfiniteTraceRange(const World& world) {
     return std::max(512.0f, std::sqrt(worldW * worldW + worldH * worldH) * 2.0f);
 }
 
-// 粗激光遇到地形时截断射程：按圆半径扫掠，返回光束中心能到达的最大距离。
-float TraceLaserUltReach(const World& world, Vec2 origin, Vec2 dir, float maxRange, float radius) {
-    const int steps = std::max(1, static_cast<int>(std::ceil(maxRange / kLaserUltTraceStep)));
-    float lastFree = 0.0f;
-    for (int i = 0; i <= steps; ++i) {
-        const float dist = std::min(maxRange, static_cast<float>(i) * kLaserUltTraceStep);
-        const Vec2 pos = origin + dir * dist;
-        Vec2 normal{};
-        float depth = 0.0f;
-        if (TerrainPointContact(world, pos, radius, dir * kLaserUltTraceStep,
-                                TCOL_MASK_WEAPON_BOUNCE, normal, depth)) {
-            return lastFree;
-        }
-        lastFree = dist;
-    }
-    return lastFree;
-}
-
 // 粗激光伤害：贯穿光束路径上的所有存活敌人，同一连续接触每个目标只结算一次伤害并沿光束
 // 方向击退；目标离开光束范围后清除掩码位，再次进入光束可再次造成伤害。
 void ApplyLaserUltDamage(World& world, SkillEntity& entity, Vec2 end) {
@@ -502,17 +483,18 @@ void UpdateLaserEntity(World& world, SkillEntity& entity, int selfIndex) {
             }
             // 预警结束：切换为发射阶段并沿用同一实体绘制粗光束。
             entity.phase = 1;
-            entity.collisionLayer = static_cast<uint16_t>(entity.collisionLayer | SCOL_LASER_REFLECT);
+            // 无视碰撞：发射阶段不再作为其他弹道/激光的碰撞体。
+            entity.collisionLayer = 0;
+            entity.collisionMask = 0;
             entity.ageTicks = 0;
             entity.lifeTicks = kLaserUltBeamTicks;
             const Vec2 dir = NormalizeOr(entity.dir, {1.0f, 0.0f});
             entity.dir = dir;
             entity.angle = std::atan2(dir.y, dir.x);
             entity.prevAngle = entity.angle;
-            const float radius = std::max(1.0f, entity.radius);
-            const float maxRange =
+            // 无视地形：不做地形扫掠，直接贯穿整张地图（或配置的有限射程）。
+            const float reach =
                 entity.maxDistance > 0.0f ? entity.maxDistance : LaserInfiniteTraceRange(world);
-            const float reach = TraceLaserUltReach(world, entity.origin, dir, maxRange, radius);
             const Vec2 end = entity.origin + dir * reach;
             entity.pos = end;
             entity.length = reach;
@@ -627,7 +609,7 @@ bool ActivateLaserUltimate(World& world, int actorIndex, const StickSkeleton& sk
     entity->angle = std::atan2(dir.y, dir.x);
     entity->prevAngle = entity->angle;
     entity->radius = kLaserUltRadius;
-    entity->maxDistance = 0.0f; // 无障碍时无限射程；遇到地形仍由 TraceLaserUltReach 截断
+    entity->maxDistance = 0.0f; // 无限射程：无视地形与碰撞，贯穿整张地图
     entity->lifeTicks = kLaserUltWarningTicks; // 预警阶段用 lifeTicks 记录预警时长
     entity->ageTicks = 0;
     entity->spawnTick = world.tick;

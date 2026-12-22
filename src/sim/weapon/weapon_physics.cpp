@@ -54,6 +54,8 @@ WeaponPhysicsProfile ResolveWeaponPhysics(WeaponKind kind, const WeaponTuning& t
         return weapon_physics::IceConePhysics(tuning);
     case WeaponKind::Bow:
         return weapon_physics::BowPhysics(tuning);
+    case WeaponKind::PlayingCard:
+        return weapon_physics::PlayingCardPhysics(tuning);
     case WeaponKind::Generic:
     default:
         return GenericPhysics(tuning);
