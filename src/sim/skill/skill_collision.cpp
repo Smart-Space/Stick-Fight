@@ -18,6 +18,8 @@ constexpr int kSkillCollisionLaserCapsuleSamples = 4; // 激光反射：线性/�
 constexpr float kSkillCollisionLaserReflectSampleStep = 12.0f; // 持续激光反射面采样间距
 constexpr int kSkillCollisionLaserReflectMinSamples = 2;       // 持续激光每段至少采样点数
 constexpr float kSkillCollisionTerrainBounceSkin = 0.15f;      // 撞地形反弹后的额外分离间隙
+constexpr float kSkillCollisionOutlineSampleStep = 8.0f;       // 空心多边形轮廓采样间距（世界单位）
+constexpr int kSkillCollisionOutlineMinSamples = 2;            // 空心多边形每条边至少采样点数
 
 Vec2 SkillCollisionNormalizeOr(Vec2 v, Vec2 fallback) {
     if (LengthSq(v) > 1e-8f) {
@@ -189,6 +191,19 @@ SkillCollisionDesc ResolveSkillCollisionDesc(uint8_t kind) {
         d.mass = 0.5f;
         break;
 
+    // --- 毛笔 ---
+    case SKILL_ENTITY_BRUSH_INK_BALL:
+        // 墨水球：普通弹道层，自身更新会与角色/手持武器/所有技能实体碰撞，无视地形。
+        d.layer = kProjectileLayer;
+        d.mass = 0.6f;
+        break;
+    case SKILL_ENTITY_BRUSH_GRAFFITI:
+        // 空心涂鸦轮廓：有重量的物理实体（参与物理碰撞），碰撞查询按多边形边线采样。
+        d.layer = SCOL_AREA | SCOL_PHYSICAL;
+        d.shape = SCS_POLYGON_OUTLINE;
+        d.mass = 4.5f;
+        break;
+
     default:
         break;
     }
@@ -274,6 +289,36 @@ bool QuerySkillEntityHit(const World& world, int selfIndex, uint8_t selfOwner, V
         };
 
         const uint8_t shape = other.collisionShape;
+        if (shape == SCS_POLYGON_OUTLINE) {
+            // 空心多边形轮廓：pathPoints 为单位顶点，按 pos + Rotate(vertex, angle) * radius 生成
+            // 当前世界顶点，只沿各条边线采样（内部空心不参与碰撞）；线宽取 bladeRadius。
+            const int sides =
+                ClampInt(static_cast<int>(other.pathPointCount), 0, MAX_SKILL_ENTITY_PATH_POINTS);
+            if (sides < 3) {
+                continue;
+            }
+            const float strokeRadius = std::max(0.5f, other.bladeRadius);
+            const float rotC = std::cos(other.angle);
+            const float rotS = std::sin(other.angle);
+            auto worldVertex = [&](int index) -> Vec2 {
+                const Vec2 local = other.pathPoints[index];
+                const Vec2 rotated{local.x * rotC - local.y * rotS, local.x * rotS + local.y * rotC};
+                return other.pos + rotated * other.radius;
+            };
+            for (int pi = 0; pi < sides; ++pi) {
+                const Vec2 a = worldVertex(pi);
+                const Vec2 b = worldVertex((pi + 1) % sides);
+                const float segLen = Length(b - a);
+                const int samples = std::max(
+                    kSkillCollisionOutlineMinSamples,
+                    static_cast<int>(std::ceil(segLen / kSkillCollisionOutlineSampleStep)) + 1);
+                for (int si = 0; si < samples; ++si) {
+                    const float u = static_cast<float>(si) / static_cast<float>(samples - 1);
+                    consider(a + (b - a) * u, strokeRadius);
+                }
+            }
+            continue;
+        }
         const bool spinCapsule = shape == SCS_SPIN_CAPSULE;
         if (spinCapsule) {
             int samples = kSkillCollisionPistolSpinSamples;

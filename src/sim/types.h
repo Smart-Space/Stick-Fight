@@ -26,6 +26,8 @@ constexpr int DEATH_FADE_TICKS = 12;
 
 // 1v3: four fixed actor slots, no ECS needed.
 constexpr int MAX_ACTORS = 4;
+static_assert(MAX_ACTORS == MAX_SKILL_ENTITY_TARGET_TIMERS,
+              "SkillEntity target timer slots must cover all actor slots");
 
 // D11 对局模式与出生点预留。
 enum MatchMode : uint8_t {

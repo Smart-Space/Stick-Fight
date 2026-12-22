@@ -35,6 +35,7 @@ enum class WeaponKind : uint8_t {
     IceCone,
     Bow,
     PlayingCard,
+    Brush,
 };
 
 WeaponKind WeaponKindFromId(std::string_view id);

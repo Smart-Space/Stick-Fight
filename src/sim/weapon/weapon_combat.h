@@ -53,6 +53,7 @@ WeaponStrikeProfile MeteorHammerStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile IceConeStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile BowStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile PlayingCardStrike(const WeaponTuning& tuning);
+WeaponStrikeProfile BrushStrike(const WeaponTuning& tuning);
 
 } // namespace weapon_combat
 

@@ -94,6 +94,9 @@ void SpawnHitEffect(const HitEvent& event) {
     case WeaponKind::PlayingCard:
         hit_effect::SpawnPlayingCard(event); // 扑克牌所有命中复用打刀血丝特效
         break;
+    case WeaponKind::Brush:
+        hit_effect::SpawnBrush(event); // 毛笔普通攻击与小技能使用涂鸦打击特效
+        break;
     case WeaponKind::Generic:
     default:
         break;
@@ -221,6 +224,18 @@ void DrawHitEffects(const Camera& cam) {
             DrawLineEx(axisA, axisB, lineW, color);
             DrawLineEx(perpA, perpB, lineW, color);
             DrawFilledCircle(center, std::max(0.8f, lineW * 0.62f), color);
+        } else if (p.style == HIT_FX_INK_BLOB) {
+            // 涂鸦墨团：圆润主墨团 + 环绕飞溅的三颗小墨滴，随存续时间略扩散并淡出。
+            const float baseR = std::max(1.2f, (p.width + p.tail * t) * zoom);
+            DrawFilledCircle(ToScreen(p.pos), baseR, color);
+            const float spin = p.curve + p.age * 2.4f;
+            for (int k = 0; k < 3; ++k) {
+                const float angle = spin + static_cast<float>(k) * 2.0943951f;
+                const float dist = (p.width * 1.9f + p.tail * 1.4f) * (0.55f + 0.35f * t);
+                const Vec2 world = p.pos + Vec2{std::cos(angle), std::sin(angle)} * dist;
+                const float dotR = std::max(0.7f, baseR * (k == 0 ? 0.46f : 0.32f));
+                DrawFilledCircle(ToScreen(world), dotR, color);
+            }
         }
     }
 }

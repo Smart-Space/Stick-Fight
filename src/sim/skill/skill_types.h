@@ -9,6 +9,7 @@ namespace sf {
 
 // D9 武器技能实体（全部 POD，随 World 快照直接复制，不动态分配）。
 constexpr int MAX_SKILL_ENTITIES = 96; // 同时存在的技能实体上限（光球/飞剑/波/手枪弹）
+constexpr int MAX_SKILL_ENTITY_TARGET_TIMERS = 4; // 持续接触间隔伤害计时槽位数（与 MAX_ACTORS 保持一致）
 
 // 技能实体类型；None 表示空槽。
 enum SkillEntityKind : uint8_t {
@@ -47,6 +48,8 @@ enum SkillEntityKind : uint8_t {
     SKILL_ENTITY_BOW_LASER_ARROW = 32,       // 弓箭小技能 2 / 大招：可随地形反射的激光箭（不可阻挡）
     SKILL_ENTITY_PLAYING_CARD_THROWN = 33,   // 扑克牌小技能1：有限射程，考虑地形与实体碰撞的普通纸牌
     SKILL_ENTITY_PLAYING_CARD_MAGIC = 34,    // 扑克牌小技能2/大招：无限射程，无视地形，持有者色魔法牌
+    SKILL_ENTITY_BRUSH_INK_BALL = 35,        // 毛笔小技能1：持有者颜色墨水球（无视地形、与所有实体碰撞、有限射程、带拖尾）
+    SKILL_ENTITY_BRUSH_GRAFFITI = 36,        // 毛笔小技能2：随机 3~6 边形空心涂鸦轮廓（有重量的物理实体，弹开内部角色，碰几次伤几次）
 };
 
 // 激光枪专属技能实体：闪电 / 持续反射细小激光 / 三箭头预警后发射的粗激光。
@@ -59,6 +62,7 @@ struct SkillEntity {
     uint8_t weaponKind = 0;  // 来源武器类型（static_cast<uint8_t>(WeaponKind)）
     uint8_t phase = 0;       // 投掷光剑阶段：0=飞出，1=飞回
     uint8_t hitMask = 0;     // 已造成伤害的角色位掩码（同一连续接触只结算一次；接触断开后清除对应位，再次接触可再次造成伤害）
+    uint8_t hitIntervalTimers[MAX_SKILL_ENTITY_TARGET_TIMERS] = {}; // 持续接触类技能对每个角色的下次间隔伤害倒计时（tick）
     uint8_t spawnHitEffect = 0; // 命中时是否写入 HitEvent 播放既有武器打击特效
     uint8_t weaponHitMask = 0;  // 已与哪些角色武器发生过碰撞的位掩码
     uint8_t effectHitMask = 0;  // 已推开过的技能效果所属角色位掩码（光球/其他新月波，每波每目标一次）

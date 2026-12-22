@@ -1406,6 +1406,82 @@ void DrawPlayingCardEntity(const World& world, const SkillEntity& entity, Vec2 p
     weapon::DrawPolygon(cam, pip, 4, magic ? Color{255, 255, 255, 235} : Color{188, 28, 40, 255});
 }
 
+// 毛笔小技能1：持有者颜色墨水球，主体圆润饱满并带渐隐拖尾。
+void DrawBrushInkBall(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam,
+                      const WorldRenderStyle* style) {
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
+    const float zoom = cam.zoom;
+    const int count = ClampInt(static_cast<int>(entity.pathPointCount), 0,
+                               MAX_SKILL_ENTITY_PATH_POINTS);
+
+    // 拖尾：pathPoints[0] 为最新位置，越旧越淡越小；先画旧点与连接线。
+    for (int i = count - 1; i >= 1; --i) {
+        const float u =
+            (count > 1) ? static_cast<float>(i) / static_cast<float>(count - 1) : 1.0f;
+        const unsigned char alpha =
+            static_cast<unsigned char>(Clamp((1.0f - u) * 170.0f + 22.0f, 0.0f, 255.0f));
+        const Vec2 trailPos = entity.pathPoints[i];
+        const float trailR =
+            std::max(1.0f, entity.radius * zoom * (0.58f - 0.38f * u));
+        if (i + 1 <= count - 1) {
+            const Vec2 olderPos = entity.pathPoints[i + 1];
+            DrawLineEx(cam.ToScreen(trailPos), cam.ToScreen(olderPos),
+                       std::max(1.2f, trailR * 1.35f),
+                       Color{base.r, base.g, base.b,
+                             static_cast<unsigned char>(alpha * 0.55f)});
+        }
+        DrawFilledCircle(cam.ToScreen(trailPos), trailR,
+                         Color{base.r, base.g, base.b, alpha});
+    }
+
+    // 主墨球：深色墨边 + 持有者色主体 + 亮面高光。
+    const float radius = std::max(2.0f, entity.radius * zoom);
+    const Color edge = LerpColor(base, Color{10, 10, 14, 255}, 0.58f);
+    const Color highlight = LerpColor(base, Color{255, 255, 255, 255}, 0.62f);
+    const Vector2 center = cam.ToScreen(pos);
+    DrawFilledCircle(center, radius + std::max(1.0f, 1.8f * zoom), edge);
+    DrawFilledCircle(center, radius, Color{base.r, base.g, base.b, 238});
+    const Vec2 dir = LaserNormalizeOr(entity.dir, {1.0f, 0.0f});
+    DrawFilledCircle(cam.ToScreen(pos + dir * (entity.radius * 0.20f) -
+                                  Vec2{-dir.y, dir.x} * (entity.radius * 0.22f)),
+                     std::max(0.8f, radius * 0.34f), Color{highlight.r, highlight.g, highlight.b, 190});
+}
+
+// 毛笔小技能2：持有者颜色空心多边形涂鸦轮廓（三角形~六边形），
+// 只描边不填充内部；成长阶段由 sim 更新 entity.radius，结束前短暂淡出。
+void DrawBrushGraffiti(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam,
+                       const WorldRenderStyle* style) {
+    const int sides =
+        ClampInt(static_cast<int>(entity.pathPointCount), 0, MAX_SKILL_ENTITY_PATH_POINTS);
+    if (sides < 3 || entity.radius <= 0.0f) {
+        return;
+    }
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
+    const int remaining = entity.lifeTicks - entity.ageTicks;
+    const float fade = (remaining < 14)
+                           ? Clamp(static_cast<float>(remaining) / 14.0f, 0.15f, 1.0f)
+                           : 1.0f;
+    const float rotC = std::cos(entity.angle);
+    const float rotS = std::sin(entity.angle);
+    Vec2 outline[MAX_SKILL_ENTITY_PATH_POINTS + 1];
+    for (int i = 0; i <= sides; ++i) {
+        const Vec2 local = entity.pathPoints[i % sides];
+        const Vec2 rotated{local.x * rotC - local.y * rotS, local.x * rotS + local.y * rotC};
+        outline[i] = pos + rotated * entity.radius;
+    }
+    const float thickness =
+        std::max(2.0f, std::max(1.0f, entity.bladeRadius) * 2.1f * cam.zoom);
+    const unsigned char alpha = static_cast<unsigned char>(Clamp(240.0f * fade, 0.0f, 255.0f));
+    // 外层半透明墨晕 + 持有者颜色实体轮廓 + 内侧细亮线，表现湿润墨迹但保持内部空心。
+    weapon::DrawPolyline(cam, outline, sides + 1, thickness * 1.75f,
+                         Color{base.r, base.g, base.b,
+                               static_cast<unsigned char>(alpha * 0.22f)});
+    weapon::DrawPolyline(cam, outline, sides + 1, thickness,
+                         Color{base.r, base.g, base.b, alpha});
+    weapon::DrawPolyline(cam, outline, sides + 1, std::max(1.0f, thickness * 0.30f),
+                         Color{255, 255, 255, static_cast<unsigned char>(alpha * 0.28f)});
+}
+
 } // namespace
 
 void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
@@ -1508,6 +1584,12 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
         case SKILL_ENTITY_PLAYING_CARD_THROWN:
         case SKILL_ENTITY_PLAYING_CARD_MAGIC:
             DrawPlayingCardEntity(world, entity, pos, cam, style);
+            break;
+        case SKILL_ENTITY_BRUSH_INK_BALL:
+            DrawBrushInkBall(world, entity, pos, cam, style);
+            break;
+        case SKILL_ENTITY_BRUSH_GRAFFITI:
+            DrawBrushGraffiti(world, entity, pos, cam, style);
             break;
         case SKILL_ENTITY_NONE:
         default:

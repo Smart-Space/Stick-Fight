@@ -228,6 +228,9 @@ WeaponKind WeaponKindFromId(std::string_view id) {
     if (id == "playing_card") {
         return WeaponKind::PlayingCard;
     }
+    if (id == "brush") {
+        return WeaponKind::Brush;
+    }
     return WeaponKind::Generic;
 }
 

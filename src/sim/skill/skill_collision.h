@@ -19,7 +19,7 @@ enum SkillCollisionLayer : uint16_t {
     SCOL_AREA = 1u << 0,           // 区域效果：毒液滩/毒气团/星光场
     SCOL_SHOT_BLOCKER = 1u << 1,   // 阻挡手枪射线/AK 子弹等普通弹道
     SCOL_WEAPON_BODY = 1u << 2,    // 武器本体：阻挡 weaponsOnly 弹道（投掷武器/飞盾/流星锤）
-    SCOL_PHYSICAL = 1u << 3,       // 参与大冰锥的物理碰撞（可被大冰锥推动/弹开）
+    SCOL_PHYSICAL = 1u << 3,       // 参与物理碰撞（如大冰锥、涂鸦轮廓等有重量的实体）
     SCOL_LASER_REFLECT = 1u << 4,  // 可作为细小激光的反射面
     SCOL_CRESCENT_PUSH = 1u << 5,  // 可被新月冲击波推挤（光球/新月波）
     SCOL_THROW_WEAPON = 1u << 6,   // 投掷武器本体（光剑/飞刀）
@@ -53,6 +53,8 @@ enum SkillCollisionShape : uint8_t {
     SCS_POLYLINE = 3,      // pathPoints + radius（持续细小激光）
     SCS_LINE_BEAM = 4,     // origin + dir * length + radius（粗激光）
     SCS_LINE_BOLT = 5,     // origin + dir * maxDistance + radius（闪电）
+    SCS_POLYGON_OUTLINE = 6, // pos + pathPoints(单位顶点) * radius 的空心多边形轮廓，
+                             // 线宽/碰撞半厚度取 bladeRadius（毛笔涂鸦轮廓）
 };
 
 enum SkillCollisionFlags : uint8_t {

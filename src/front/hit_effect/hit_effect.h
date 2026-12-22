@@ -17,6 +17,7 @@ enum HitEffectStyle : uint8_t {
     HIT_FX_THREAD = 1, // 细长弯曲血丝（刀剑红色丝线）
     HIT_FX_SMOKE = 2,  // 通用白色小烟雾爆炸
     HIT_FX_STAR = 3,   // 银白色四角星点（魔法棒星点特效）
+    HIT_FX_INK_BLOB = 4, // 圆润墨团 + 四周飞溅墨滴（毛笔涂鸦打击特效）
 };
 
 // 单个命中特效粒子（仅存在于 front，不进入 sim/World）。
@@ -77,6 +78,7 @@ void SpawnBoomerang(const HitEvent& event);
 void SpawnShield(const HitEvent& event);
 void SpawnMeteorHammer(const HitEvent& event);
 void SpawnPlayingCard(const HitEvent& event);
+void SpawnBrush(const HitEvent& event);
 void SpawnGenericSmoke(const HitEvent& event);
 
 } // namespace hit_effect

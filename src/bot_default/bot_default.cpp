@@ -171,6 +171,8 @@ float PreferredRange(const sf::Actor& actor) {
         return 58.0f;
     case sf::WeaponKind::IceCone:
         return 48.0f;
+    case sf::WeaponKind::Brush:
+        return 78.0f;
     case sf::WeaponKind::Shield:
         return 42.0f;
     case sf::WeaponKind::Hammer:
@@ -1468,6 +1470,13 @@ bool SkillSafeForTeammates(const sf::World& world, int selfIndex, const sf::Acto
                    !radius(self.pos, 225.0f);
         }
         return !forward(620.0f) && !radius(self.pos, 225.0f);
+    case sf::WeaponKind::Brush:
+        if (!ultimate) {
+            // 墨水球 380 射程；涂鸦轮廓生成在前方约 48~172 范围，附近队友需避开。
+            return !cone(std::max(420.0f, targetDist + 80.0f), 34.0f, 0.06f) &&
+                   !radius(self.pos, 205.0f);
+        }
+        return !forward(900.0f) && !radius(self.pos, 90.0f);
     case sf::WeaponKind::Boomerang:
         if (!ultimate) {
             return !cone(560.0f, 30.0f, 0.08f) && !radius(self.pos, 225.0f);
@@ -1728,6 +1737,8 @@ bool SmallSkillConditionMet(const sf::World& world, int selfIndex, const sf::Act
         return cone(42.0f, 380.0f, 36.0f, 0.0f);
     case sf::WeaponKind::PlayingCard:
         return cone(42.0f, 420.0f, 36.0f, 0.0f);
+    case sf::WeaponKind::Brush:
+        return cone(42.0f, 420.0f, 36.0f, 0.0f);
     case sf::WeaponKind::Boomerang:
         return cone(42.0f, 400.0f, 36.0f, 0.0f);
     case sf::WeaponKind::Shield:
@@ -1768,6 +1779,7 @@ bool UltimateSkillConditionMet(const sf::World& world, int selfIndex, const sf::
     case sf::WeaponKind::RuyiStaff:
     case sf::WeaponKind::MagicWand:
     case sf::WeaponKind::IceCone:
+    case sf::WeaponKind::Brush:
         // 新月冲击波：三道 ±20° 扩散，要求目标在波束覆盖锥内。
         return cone(55.0f, 430.0f, 44.0f, 0.34f);
     case sf::WeaponKind::Bow:

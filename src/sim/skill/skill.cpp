@@ -942,7 +942,7 @@ bool SpawnCrescentUltimate(World& world, int actorIndex, Vec2 origin, Vec2 baseD
         entity->phase = 0;
         entity->hitMask = 0;
         entity->spawnTick = world.tick; // 同一大招批次的新月波组号（组内互不碰撞）
-        entity->spawnHitEffect = kUltimateWaveHitEffect;
+        entity->spawnHitEffect = kUltimateWaveHitEffect; // 刀剑大招统一无额外打击特效
         entity->damage = damage;
         entity->knockbackScale = 1.5f; // 刀剑类大招冲击波击退冲量
         entity->ageTicks = 0;
@@ -1118,6 +1118,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 if (skill::ActivatePlayingCardSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 扑克牌专属小技能冷却（4 秒）
                 }
+            } else if (actor.weaponKind == WeaponKind::Brush && actor.skillCooldown == 0) {
+                if (skill::ActivateBrushSmall(world, i, skel)) {
+                    actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 毛笔专属小技能冷却（4 秒）
+                }
             }
             actor.skillInputBufferTicks = 0; // 本次尝试后消费缓冲
         }
@@ -1188,6 +1192,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 } else if (actor.weaponKind == WeaponKind::PlayingCard) {
                     if (skill::ActivatePlayingCardUltimate(world, i, skel)) {
                         actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 扑克牌专属大招冷却（11 秒）
+                    }
+                } else if (actor.weaponKind == WeaponKind::Brush) {
+                    if (skill::ActivateBrushUltimate(world, i, skel)) {
+                        actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 毛笔专属大招冷却（14 秒）
                     }
                 }
             }
@@ -1292,6 +1300,13 @@ void StepSkillEntities(World& world) {
         if (entity.kind == SKILL_ENTITY_BOW_ARROW ||
             entity.kind == SKILL_ENTITY_BOW_LASER_ARROW) {
             skill::UpdateBowSkillEntity(world, ei);
+            continue;
+        }
+
+        // 毛笔小技能：墨水球 / 随机多边形空心涂鸦轮廓。
+        if (entity.kind == SKILL_ENTITY_BRUSH_INK_BALL ||
+            entity.kind == SKILL_ENTITY_BRUSH_GRAFFITI) {
+            skill::UpdateBrushSkillEntity(world, ei);
             continue;
         }
 

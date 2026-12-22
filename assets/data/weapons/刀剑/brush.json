@@ -1,0 +1,39 @@
+{
+  "id": "brush",
+  "name": "毛笔",
+  "class": "swing",
+  "dmg": 5,
+  "range": 52,
+  "arc": 1.6,
+  "windup": 5,
+  "active": 4,
+  "recovery": 9,
+  "knock": 420,
+  "weight": 1.0,
+  "moveMul": 0.98,
+  "skills": [
+    {
+      "probability": 50.0,
+      "dmg": 14
+    },
+    {
+      "probability": 50.0,
+      "dmg": 11
+    }
+  ],
+  "ultimate_dmg": 12,
+  "skill_cooldown_sec": 4.0,
+  "ultimate_cooldown_sec": 14.0,
+  "pendulum": {
+    "length": 48.0,
+    "weight": 1.0,
+    "force": 1.0,
+    "followStiffness": 90000.0,
+    "followDamping": 2800.0,
+    "aimFollowMul": 4.0,
+    "gravityScale": 1.0,
+    "accelCoupling": 1.0,
+    "collisionRadius": 3.4,
+    "restitution": 0.35
+  }
+}
