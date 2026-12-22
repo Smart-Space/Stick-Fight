@@ -207,17 +207,12 @@ bool IsRangedKind(sf::WeaponKind kind) {
 bool ActorBoxHitsSpikeAt(const sf::World& world, float cx, float cy, float pad) {
     const float halfW = sf::ACTOR_HALF_W + pad;
     const float halfH = sf::ACTOR_HALF_H + pad;
-    const float minX = cx - halfW;
-    const float maxX = cx + halfW;
-    const float minY = cy - halfH;
-    const float maxY = cy + halfH;
     for (int i = 0; i < world.map.entityCount && i < sf::MAX_MAP_ENTITIES; ++i) {
         const sf::MapEntity& entity = world.map.entities[i];
         if (entity.active == 0 || entity.type != sf::MAP_ENTITY_SPIKE) {
             continue;
         }
-        if (maxX > entity.min.x && minX < entity.max.x && maxY > entity.min.y &&
-            minY < entity.max.y) {
+        if (sf::MapEntityOverlapsBox(entity, sf::Vec2{cx, cy}, sf::Vec2{halfW, halfH})) {
             return true;
         }
     }

@@ -33,7 +33,7 @@ float MapPixelH(const TileMap& map) {
 }
 
 constexpr float kDefaultSpringPower = 620.0f;
-constexpr int kDefaultSpikeDamage = 2;
+constexpr int kDefaultSpikeDamage = 5;
 constexpr int kSpikeHitCooldownTicks = 45;
 constexpr float kDefaultPlatformSpeed = 60.0f;
 constexpr float kDefaultAccelPower = 5200.0f;
@@ -536,6 +536,34 @@ void CarryActorsWithRotatingBoard(World& world, const MapEntity& board, float de
     }
 }
 
+// 附着在旋转板上的特殊地形：保持初始矩形的真实朝向，绕板轴心刚体旋转。
+// min/max 仅作为旋转后的紧致 AABB（宽相/粗略查询用），实际触发与渲染使用
+// attachAngle + 初始矩形半尺寸表示的 OBB。触发方向同步旋转。
+void UpdateEntityAttachedToRotatingBoard(MapEntity& entity, const MapEntity& board) {
+    entity.prevMin = entity.min;
+    entity.prevMax = entity.max;
+    entity.prevAttachAngle = entity.attachAngle;
+    const float delta = board.angle - board.initialAngle;
+    const Vec2 baseCenter{(entity.baseMin.x + entity.baseMax.x) * 0.5f,
+                          (entity.baseMin.y + entity.baseMax.y) * 0.5f};
+    const Vec2 baseHalf{(entity.baseMax.x - entity.baseMin.x) * 0.5f,
+                        (entity.baseMax.y - entity.baseMin.y) * 0.5f};
+    const Vec2 center = board.pivot + Rotate(baseCenter - board.pivot, delta);
+    const float c = std::fabs(std::cos(delta));
+    const float s = std::fabs(std::sin(delta));
+    const Vec2 extent{c * baseHalf.x + s * baseHalf.y, s * baseHalf.x + c * baseHalf.y};
+    entity.min = center - extent;
+    entity.max = center + extent;
+    entity.attachAngle = delta;
+    if (entity.type == MAP_ENTITY_SPRING) {
+        entity.springDir = Rotate(entity.attachBaseDir, delta);
+    } else if (entity.type == MAP_ENTITY_SPIKE) {
+        entity.spikeDir = Rotate(entity.attachBaseDir, delta);
+    } else if (entity.type == MAP_ENTITY_ACCEL_LANE) {
+        entity.accelDir = Rotate(entity.attachBaseDir, delta);
+    }
+}
+
 MapEntity& AllocateEntity(TileMap& map, uint8_t type) {
     if (map.entityCount < 0 || map.entityCount >= MAX_MAP_ENTITIES) {
         throw std::runtime_error("too many Tiled map entities (max 32)");
@@ -777,6 +805,7 @@ void ParseObjectLayer(const Json& layer, TileMap& map) {
             }
             speed = Clamp(speed, -720.0f, 720.0f);
             entity.angularSpeed = speed * kPi / 180.0f;
+            entity.initialAngle = entity.angle;
             UpdateRotatingBoardGeometry(entity);
             entity.prevMin = entity.min;
             entity.prevMax = entity.max;
@@ -849,37 +878,85 @@ void LinkWormholes(TileMap& map) {
     }
 }
 
-// 特殊地形（弹簧/尖刺/加速通道/虫洞）可以放在任意瓦片平台或移动平台上；
-// 若任意一边与某移动平台对应边贴合（6px 内且投影有重叠），则记录父平台，
-// 之后随平台一起平移。支持放在平台上方、下方、左侧和右侧。
+// 两个轴对齐矩形在某方向投影重叠时，对应边之间的最小距离（不重叠返回无穷大）。
+float EdgeAttachDistance(float ax0, float ay0, float ax1, float ay1, float bx0, float by0,
+                         float bx1, float by1) {
+    const bool overlapX = ax0 < bx1 && ax1 > bx0;
+    const bool overlapY = ay0 < by1 && ay1 > by0;
+    float best = 1e9f;
+    if (overlapX) {
+        best = std::min(best, std::min(std::fabs(ay0 - by1), std::fabs(ay1 - by0)));
+    }
+    if (overlapY) {
+        best = std::min(best, std::min(std::fabs(ax0 - bx1), std::fabs(ax1 - bx0)));
+    }
+    return best;
+}
+
+// 把特殊地形的初始 AABB 变换到旋转板局部坐标系（板初始角度下的中心与轴向），
+// 与板局部矩形 [-halfExtents, +halfExtents] 做贴合距离判定。
+float EdgeAttachDistanceToRotatingBoard(const MapEntity& entity, const MapEntity& board) {
+    const Vec2 initialCenter = EntityInitialCenter(board);
+    const Vec2 center = board.pivot + Rotate(initialCenter - board.pivot, board.angle);
+    const float c = std::cos(board.angle);
+    const float s = std::sin(board.angle);
+    const Vec2 axisX{c, s};
+    const Vec2 axisY{-s, c};
+    const Vec2 corners[4] = {
+        {entity.baseMin.x, entity.baseMin.y},
+        {entity.baseMax.x, entity.baseMin.y},
+        {entity.baseMax.x, entity.baseMax.y},
+        {entity.baseMin.x, entity.baseMax.y},
+    };
+    float minX = 1e9f;
+    float maxX = -1e9f;
+    float minY = 1e9f;
+    float maxY = -1e9f;
+    for (const Vec2& corner : corners) {
+        const Vec2 rel = corner - center;
+        const float lx = Dot(rel, axisX);
+        const float ly = Dot(rel, axisY);
+        minX = std::min(minX, lx);
+        maxX = std::max(maxX, lx);
+        minY = std::min(minY, ly);
+        maxY = std::max(maxY, ly);
+    }
+    const float hx = board.halfExtents.x;
+    const float hy = board.halfExtents.y;
+    return EdgeAttachDistance(minX, minY, maxX, maxY, -hx, -hy, hx, hy);
+}
+
+// 特殊地形（弹簧/尖刺/加速通道/虫洞）可以放在任意瓦片平台、移动平台或旋转板上；
+// 若任意一边与某移动平台（未旋转矩形）或旋转板（初始姿态局部矩形）对应边贴合
+// （6px 内且投影有重叠），则记录父平台：移动平台平移时整体跟随，旋转板旋转时
+// 绕轴心旋转并同步旋转触发方向。支持放在平台/板的上方、下方、左侧和右侧。
 void AttachEntitiesToPlatforms(TileMap& map) {
     for (int i = 0; i < map.entityCount; ++i) {
         MapEntity& entity = map.entities[i];
         if (!IsSpecialTerrainEntity(entity.type)) {
             continue;
         }
+        if (entity.type == MAP_ENTITY_SPRING) {
+            entity.attachBaseDir = entity.springDir;
+        } else if (entity.type == MAP_ENTITY_SPIKE) {
+            entity.attachBaseDir = entity.spikeDir;
+        } else if (entity.type == MAP_ENTITY_ACCEL_LANE) {
+            entity.attachBaseDir = entity.accelDir;
+        }
         entity.parentPlatform = -1;
         int bestPlatform = -1;
         float bestDist = 1e9f;
         for (int j = 0; j < map.entityCount; ++j) {
             const MapEntity& platform = map.entities[j];
-            if (platform.type != MAP_ENTITY_MOVING_PLATFORM) {
-                continue;
-            }
-            const float distTop = std::fabs(entity.baseMin.y - platform.baseMax.y);
-            const float distBottom = std::fabs(entity.baseMax.y - platform.baseMin.y);
-            const float distLeft = std::fabs(entity.baseMin.x - platform.baseMax.x);
-            const float distRight = std::fabs(entity.baseMax.x - platform.baseMin.x);
-            const bool overlapX = entity.baseMin.x < platform.baseMax.x &&
-                                  entity.baseMax.x > platform.baseMin.x;
-            const bool overlapY = entity.baseMin.y < platform.baseMax.y &&
-                                  entity.baseMax.y > platform.baseMin.y;
             float best = 1e9f;
-            if (overlapX) {
-                best = std::min(best, std::min(distTop, distBottom));
-            }
-            if (overlapY) {
-                best = std::min(best, std::min(distLeft, distRight));
+            if (platform.type == MAP_ENTITY_MOVING_PLATFORM) {
+                best = EdgeAttachDistance(entity.baseMin.x, entity.baseMin.y, entity.baseMax.x,
+                                          entity.baseMax.y, platform.baseMin.x, platform.baseMin.y,
+                                          platform.baseMax.x, platform.baseMax.y);
+            } else if (platform.type == MAP_ENTITY_ROTATING_BOARD) {
+                best = EdgeAttachDistanceToRotatingBoard(entity, platform);
+            } else {
+                continue;
             }
             if (best <= kAttachTolerance && best < bestDist) {
                 bestDist = best;
@@ -889,9 +966,14 @@ void AttachEntitiesToPlatforms(TileMap& map) {
         if (bestPlatform >= 0) {
             entity.parentPlatform = static_cast<int16_t>(bestPlatform);
             const MapEntity& platform = map.entities[bestPlatform];
-            const Vec2 offset = platform.min - platform.baseMin;
-            entity.min = entity.baseMin + offset;
-            entity.max = entity.baseMax + offset;
+            if (platform.type == MAP_ENTITY_MOVING_PLATFORM) {
+                const Vec2 offset = platform.min - platform.baseMin;
+                entity.min = entity.baseMin + offset;
+                entity.max = entity.baseMax + offset;
+            } else {
+                entity.min = entity.baseMin;
+                entity.max = entity.baseMax;
+            }
             entity.prevMin = entity.min;
             entity.prevMax = entity.max;
         }
@@ -924,23 +1006,18 @@ void TranslateActorForTeleport(const World& world, Actor& actor, Vec2 delta) {
     actor.onGround = 0;
 }
 
-bool ActorOverlapsRect(const Actor& actor, Vec2 min, Vec2 max) {
-    return actor.pos.x + ACTOR_HALF_W > min.x && actor.pos.x - ACTOR_HALF_W < max.x &&
-           actor.pos.y + ACTOR_HALF_H > min.y && actor.pos.y - ACTOR_HALF_H < max.y;
+bool ActorOverlapsEntity(const Actor& actor, const MapEntity& entity) {
+    return MapEntityOverlapsBox(entity, actor.pos, Vec2{ACTOR_HALF_W, ACTOR_HALF_H});
 }
 
-// 检查人物真正进入虫洞范围。
-bool ActorEntersWormhole(const Actor& actor, Vec2 min, Vec2 max) {
+// 检查人物真正进入虫洞范围（支持绑定旋转板后旋转的虫洞矩形）。
+bool ActorEntersWormhole(const Actor& actor, const MapEntity& entity) {
     constexpr float kWormholePad = 4.0f;
-    auto pointInside = [&](Vec2 p) {
-        return p.x > min.x - kWormholePad && p.x < max.x + kWormholePad &&
-               p.y > min.y - kWormholePad && p.y < max.y + kWormholePad;
-    };
-    if (pointInside(actor.pos)) {
+    if (MapEntityContainsPoint(entity, actor.pos, kWormholePad)) {
         return true;
     }
     const Vec2 feet{actor.pos.x, actor.pos.y - ACTOR_HALF_H};
-    return pointInside(feet);
+    return MapEntityContainsPoint(entity, feet, kWormholePad);
 }
 
 } // namespace
@@ -1330,7 +1407,8 @@ void StepMapEntities(World& world) {
         }
     }
 
-    // 附着在移动平台上的特殊地形（弹簧/尖刺/加速通道/虫洞）跟随父平台位移。
+    // 附着在移动平台/旋转板上的特殊地形（弹簧/尖刺/加速通道/虫洞）跟随父平台：
+    // 移动平台平移，旋转板绕轴心旋转并同步旋转触发方向。
     for (int i = 0; i < world.map.entityCount && i < MAX_MAP_ENTITIES; ++i) {
         MapEntity& entity = world.map.entities[i];
         if (entity.active == 0 || entity.parentPlatform < 0 ||
@@ -1338,6 +1416,10 @@ void StepMapEntities(World& world) {
             continue;
         }
         const MapEntity& platform = world.map.entities[entity.parentPlatform];
+        if (platform.type == MAP_ENTITY_ROTATING_BOARD) {
+            UpdateEntityAttachedToRotatingBoard(entity, platform);
+            continue;
+        }
         if (platform.type != MAP_ENTITY_MOVING_PLATFORM) {
             continue;
         }
@@ -1363,7 +1445,7 @@ void StepMapTriggers(World& world) {
                     entity.overlapMask = static_cast<uint8_t>(entity.overlapMask & ~bit);
                     continue;
                 }
-                const bool overlap = ActorOverlapsRect(actor, entity.min, entity.max);
+                const bool overlap = ActorOverlapsEntity(actor, entity);
                 if (!overlap) {
                     entity.overlapMask = static_cast<uint8_t>(entity.overlapMask & ~bit);
                     continue;
@@ -1394,7 +1476,7 @@ void StepMapTriggers(World& world) {
                 if (actor.active == 0 || actor.dead != 0 || entity.spikeCooldown[ai] > 0) {
                     continue;
                 }
-                if (!ActorOverlapsRect(actor, entity.min, entity.max)) {
+                if (!ActorOverlapsEntity(actor, entity)) {
                     continue;
                 }
                 entity.spikeCooldown[ai] = static_cast<uint16_t>(kSpikeHitCooldownTicks);
@@ -1407,7 +1489,7 @@ void StepMapTriggers(World& world) {
                 if (LengthSq(normal) <= 0.5f) {
                     normal = {0.0f, 1.0f};
                 }
-                const Vec2 center{(entity.min.x + entity.max.x) * 0.5f, (entity.min.y + entity.max.y) * 0.5f};
+                const Vec2 center = MapEntityVisualCenter(entity);
                 const Vec2 tangent{-normal.y, normal.x};
                 const float side = Dot(actor.pos - center, tangent) >= 0.0f ? 1.0f : -1.0f;
                 // 沿尖刺朝向弹开（不减慢已有更快速度），再沿切线方向略微推开。
@@ -1434,7 +1516,7 @@ void StepMapTriggers(World& world) {
                 if (actor.active == 0 || actor.dead != 0) {
                     continue;
                 }
-                if (!ActorOverlapsRect(actor, entity.min, entity.max)) {
+                if (!ActorOverlapsEntity(actor, entity)) {
                     continue;
                 }
                 const float along = Dot(actor.vel, dir);
@@ -1465,7 +1547,7 @@ void StepMapTriggers(World& world) {
                     entity.overlapMask = static_cast<uint8_t>(entity.overlapMask & ~bit);
                     continue;
                 }
-                if (!ActorEntersWormhole(actor, entity.min, entity.max)) {
+                if (!ActorEntersWormhole(actor, entity)) {
                     entity.overlapMask = static_cast<uint8_t>(entity.overlapMask & ~bit);
                     continue;
                 }
@@ -1474,10 +1556,8 @@ void StepMapTriggers(World& world) {
                 }
                 entity.overlapMask = static_cast<uint8_t>(entity.overlapMask | bit);
                 target.overlapMask = static_cast<uint8_t>(target.overlapMask | bit);
-                const Vec2 sourceCenter{(entity.min.x + entity.max.x) * 0.5f,
-                                        (entity.min.y + entity.max.y) * 0.5f};
-                const Vec2 targetCenter{(target.min.x + target.max.x) * 0.5f,
-                                        (target.min.y + target.max.y) * 0.5f};
+                const Vec2 sourceCenter = MapEntityVisualCenter(entity);
+                const Vec2 targetCenter = MapEntityVisualCenter(target);
                 TranslateActorForTeleport(world, actor, targetCenter - sourceCenter);
             }
         }

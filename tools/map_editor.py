@@ -20,9 +20,9 @@
     工具栏“适应”按钮适配窗口；鼠标靠近格线交点时高亮点，并在底部状态栏右侧显示像素坐标。
   - 对象可复制（选中后点“复制”或 Ctrl+D）：特殊地形、移动平台与旋转板均可复制，保留自身属性；
     虫洞按对复制并换新 pair id。**不复制对象绑定**：特殊地形副本放到就近的未绑定位置，
-    复制移动平台时不会连同绑定在它上面的特殊地形一起复制。出生点不参与复制。
-  - 弹簧板/尖刺/加速通道/虫洞可贴在移动平台任意一边（6px 内）并随平台移动；
-    设计器用对象列表标签、画布连线和属性面板标明绑定的移动平台。
+    复制移动平台或旋转板时不会连同绑定在它上面的特殊地形一起复制。出生点不参与复制。
+  - 弹簧板/尖刺/加速通道/虫洞可贴在移动平台或旋转板任意一边（6px 内）并随平台平移/随板旋转；
+    设计器用对象列表标签、画布连线和属性面板标明绑定的平台或旋转板。
   - 撤销/重做（Ctrl+Z / Ctrl+Y）、保存（Ctrl+S）、打开（Ctrl+O）、新建（Ctrl+N）。
 
 用法：
@@ -62,7 +62,7 @@ DRAG_SNAP = 4  # 拖动对象时吸附到的像素网格
 
 DEFAULT_SPRING_POWER = 620.0
 DEFAULT_SPRING_H = 10.0
-DEFAULT_SPIKE_DAMAGE = 15
+DEFAULT_SPIKE_DAMAGE = 5
 DEFAULT_SPIKE_H = 10.0
 DEFAULT_PLATFORM_W = 3.0 * TILE_SIZE
 DEFAULT_PLATFORM_H = 14.0
@@ -642,8 +642,63 @@ def classify_object(obj: dict) -> str:
     return "unknown"
 
 
+def rect_edge_attach_distance(
+    ax0: float,
+    ay0: float,
+    ax1: float,
+    ay1: float,
+    bx0: float,
+    by0: float,
+    bx1: float,
+    by1: float,
+) -> float:
+    """两个轴对齐矩形投影重叠时对应边的最小距离（不重叠返回无穷大）。"""
+    overlap_x = ax0 < bx1 and ax1 > bx0
+    overlap_y = ay0 < by1 and ay1 > by0
+    best = float("inf")
+    if overlap_x:
+        best = min(best, abs(ay0 - by1), abs(ay1 - by0))
+    if overlap_y:
+        best = min(best, abs(ax0 - bx1), abs(ax1 - bx0))
+    return best
+
+
+def rotating_board_attach_distance(obj: dict, board: dict) -> float:
+    """特殊地形到旋转板（按初始角度旋转后的局部矩形）的贴合距离。"""
+    _pivot, center, corners, normal = rotating_board_geometry(board)
+    axis_x = (corners[1][0] - corners[0][0], corners[1][1] - corners[0][1])
+    axis_len = math.hypot(axis_x[0], axis_x[1])
+    if axis_len > 1e-9:
+        axis_x = (axis_x[0] / axis_len, axis_x[1] / axis_len)
+    else:
+        axis_x = (1.0, 0.0)
+    normal_len = math.hypot(normal[0], normal[1])
+    if normal_len > 1e-9:
+        normal = (normal[0] / normal_len, normal[1] / normal_len)
+    else:
+        normal = (0.0, -1.0)
+    x = _finite(obj.get("x", 0.0))
+    y = _finite(obj.get("y", 0.0))
+    x1 = x + _finite(obj.get("width", 0.0))
+    y1 = y + _finite(obj.get("height", 0.0))
+    min_lx = min_ly = float("inf")
+    max_lx = max_ly = float("-inf")
+    for cx, cy in ((x, y), (x1, y), (x1, y1), (x, y1)):
+        rel_x = cx - center[0]
+        rel_y = cy - center[1]
+        lx = rel_x * axis_x[0] + rel_y * axis_x[1]
+        ly = rel_x * normal[0] + rel_y * normal[1]
+        min_lx = min(min_lx, lx)
+        max_lx = max(max_lx, lx)
+        min_ly = min(min_ly, ly)
+        max_ly = max(max_ly, ly)
+    hw = max(1.0, _finite(board.get("width", DEFAULT_ROTATING_BOARD_W), DEFAULT_ROTATING_BOARD_W)) * 0.5
+    hh = max(1.0, _finite(board.get("height", DEFAULT_ROTATING_BOARD_H), DEFAULT_ROTATING_BOARD_H)) * 0.5
+    return rect_edge_attach_distance(min_lx, min_ly, max_lx, max_ly, -hw, -hh, hw, hh)
+
+
 def find_bound_platform(mapdoc: "MapDocument", obj: dict) -> dict | None:
-    """返回特殊地形贴合绑定的移动平台（与模拟层 AttachEntitiesToPlatforms 规则一致）。"""
+    """返回特殊地形贴合绑定的移动平台或旋转板（与模拟层 AttachEntitiesToPlatforms 规则一致）。"""
     kind = classify_object(obj)
     if kind not in SPECIAL_KINDS:
         return None
@@ -654,23 +709,27 @@ def find_bound_platform(mapdoc: "MapDocument", obj: dict) -> dict | None:
     best: dict | None = None
     best_dist = ATTACH_TOLERANCE + 1e-6
     for platform in mapdoc.objects:
-        if platform is obj or classify_object(platform) != "moving_platform":
+        if platform is obj:
             continue
-        px = _finite(platform.get("x", 0.0))
-        py = _finite(platform.get("y", 0.0))
-        px1 = px + _finite(platform.get("width", 0.0))
-        py1 = py + _finite(platform.get("height", 0.0))
-        overlap_x = x < px1 and x1 > px
-        overlap_y = y < py1 and y1 > py
-        dist = float("inf")
-        if overlap_x:
-            dist = min(dist, abs(y1 - py), abs(y - py1))
-        if overlap_y:
-            dist = min(dist, abs(x1 - px), abs(x - px1))
+        platform_kind = classify_object(platform)
+        if platform_kind == "moving_platform":
+            px = _finite(platform.get("x", 0.0))
+            py = _finite(platform.get("y", 0.0))
+            px1 = px + _finite(platform.get("width", 0.0))
+            py1 = py + _finite(platform.get("height", 0.0))
+            dist = rect_edge_attach_distance(x, y, x1, y1, px, py, px1, py1)
+        elif platform_kind == "rotating_board":
+            dist = rotating_board_attach_distance(obj, platform)
+        else:
+            continue
         if dist <= ATTACH_TOLERANCE and dist < best_dist:
             best_dist = dist
             best = platform
     return best
+
+
+def platform_kind_label(platform: dict) -> str:
+    return "旋转板" if classify_object(platform) == "rotating_board" else "移动平台"
 
 
 def validate_map_size(width: object, height: object) -> tuple[int, int]:
@@ -1364,7 +1423,7 @@ class MapDocument:
             return False
 
     def _duplicate_offset(self, source: dict) -> tuple[float, float]:
-        """为副本挑选一个不与移动平台绑定的就近偏移（绑定由几何贴合决定）。"""
+        """为副本挑选一个不与平台/旋转板绑定的就近偏移（绑定由几何贴合决定）。"""
         x = _finite(source.get("x", 0.0))
         y = _finite(source.get("y", 0.0))
         w = _finite(source.get("width", 0.0))
@@ -1403,8 +1462,8 @@ class MapDocument:
 
         副本保留自身属性（power/damage/accel/方向/移动/旋转参数等），分配新 id；
         不复制对象绑定关系：
-          - 特殊地形副本会被放到不再贴合移动平台的就近位置；
-          - 复制移动平台时不会连同绑定在它上面的特殊地形一起复制。
+          - 特殊地形副本会被放到不再贴合移动平台/旋转板的就近位置；
+          - 复制移动平台或旋转板时不会连同绑定在它上面的特殊地形一起复制。
         虫洞按对复制并使用新的 pair id，保证仍然成对。
         """
         kind = classify_object(obj)
@@ -2089,8 +2148,8 @@ class MapEditorApp:
             "place_spawn2": "放置出生点 2（spawn2）",
             "place_spawn3": "放置出生点 3（spawn3）",
             "place_spawn4": "放置出生点 4（spawn4）",
-            "place_spring": "放置弹簧板（按所选上/下/左/右朝向贴格边摆放，可贴在移动平台任意边）",
-            "place_spike": "放置尖刺（按所选上/下/左/右朝向贴格边摆放，可贴在移动平台任意边）",
+            "place_spring": "放置弹簧板（按所选上/下/左/右朝向贴格边摆放，可贴在移动平台/旋转板任意边）",
+            "place_spike": "放置尖刺（按所选上/下/左/右朝向贴格边摆放，可贴在移动平台/旋转板任意边）",
             "place_accel": "放置加速通道（长条渐变，按所选上/下/左/右朝向摆放）",
             "place_platform": "放置移动平台（按所选上/下/左/右朝向贴格边摆放，横 96×14 / 竖 14×96）",
             "place_rotating_board": "放置旋转板（朝向设为初始正面方向，默认轴心在板中心；属性面板可设置绝对轴心、角度、速度与顺/逆时针，另有“自身轴心”快捷按钮）",
@@ -2369,7 +2428,7 @@ class MapEditorApp:
         platform = self._bound_platform(obj)
         if platform is None:
             return ""
-        return f" [绑定 移动平台#{platform.get('id', '?')}]"
+        return f" [绑定 {platform_kind_label(platform)}#{platform.get('id', '?')}]"
 
     def _object_label(self, obj: dict) -> str:
         kind = classify_object(obj)
@@ -2411,11 +2470,13 @@ class MapEditorApp:
             px, py = rotating_board_pivot(obj)
             arrow = "CCW" if rotating_board_direction(obj) == "ccw" else "CW"
             facing = FACING_LABELS[rotating_board_facing(obj)]
+            bound_count = len(self._bound_specials(obj))
+            bound_text = f" [绑定地形 {bound_count}]" if bound_count else ""
             return (
                 f"旋转板[朝向{facing}/{arrow}] ({format_number(x)}, {format_number(y)}) "
                 f"{format_number(rotating_board_angle(obj))}° "
                 f"{format_number(rotating_board_speed(obj))}°/s "
-                f"轴心({format_number(px)}, {format_number(py)})"
+                f"轴心({format_number(px)}, {format_number(py)}){bound_text}"
             )
         if kind == "moving_platform":
             dx = property_number(obj, "dx", 0.0)
@@ -2619,11 +2680,12 @@ class MapEditorApp:
         info_row = len(fields)
         if kind in SPECIAL_KINDS:
             platform = self._bound_platform(self.selected)
-            binding_text = (
-                f"绑定移动平台：#{platform.get('id', '?')}（随平台移动）"
-                if platform is not None
-                else "绑定移动平台：无（静止）"
-            )
+            if platform is not None:
+                pkind = platform_kind_label(platform)
+                suffix = "随板旋转" if pkind == "旋转板" else "随平台移动"
+                binding_text = f"绑定{pkind}：#{platform.get('id', '?')}（{suffix}）"
+            else:
+                binding_text = "绑定平台：无（静止）"
             ttk.Label(
                 self.prop_frame,
                 text=binding_text,
@@ -2651,7 +2713,7 @@ class MapEditorApp:
                 pady=(round(self._px(4)), 0),
             )
             info_row += 1
-        if kind == "moving_platform":
+        if kind in KINEMATIC_KINDS:
             bound = self._bound_specials(self.selected)
             if bound:
                 ids = ", ".join(
@@ -3189,16 +3251,14 @@ class MapEditorApp:
             if kind == "rotating_board"
             else "特殊地形"
         )
-        if kind == "moving_platform":
+        if kind in KINEMATIC_KINDS:
             suffix = "（不复制绑定在其上的特殊地形）"
-        elif kind == "rotating_board":
-            suffix = ""
         else:
             still_bound = any(self._bound_platform(clone) is not None for clone in clones)
             suffix = (
                 "（当前位置有限，副本可能仍贴合平台）"
                 if still_bound
-                else "（不继承移动平台绑定）"
+                else "（不继承平台绑定）"
             )
         self._set_status(f"已复制{label}：{self._object_label(clones[0])}{suffix}")
 
@@ -3351,7 +3411,7 @@ class MapEditorApp:
             self._draw_object(canvas, obj, obj is self.selected, scale)
         self._tag_new_items("objects", before)
 
-        # 特殊地形绑定到移动平台时，在设计器中明确标出连线与标签。
+        # 特殊地形绑定到移动平台/旋转板时，在设计器中明确标出连线与标签。
         before = set(canvas.find_all())
         self._draw_binding_marks(canvas, scale)
         self._tag_new_items("bindings", before)
@@ -3418,6 +3478,14 @@ class MapEditorApp:
         mixed = tuple(int(round(a[i] + (b[i] - a[i]) * t)) for i in range(3))
         return f"#{mixed[0]:02x}{mixed[1]:02x}{mixed[2]:02x}"
 
+    def _object_bounds_canvas(self, obj: dict, scale: float) -> tuple[float, float, float, float]:
+        if classify_object(obj) == "rotating_board":
+            _pivot, _center, corners, _normal = rotating_board_geometry(obj)
+            xs = [point[0] * scale for point in corners]
+            ys = [point[1] * scale for point in corners]
+            return min(xs), min(ys), max(xs), max(ys)
+        return self._object_rect_canvas(obj, scale)
+
     def _draw_binding_marks(self, canvas: tk.Canvas, scale: float) -> None:
         line_w = max(1, round(self._px(1.5)))
         dash = (max(2, round(self._px(4.0))), max(2, round(self._px(3.0))))
@@ -3428,7 +3496,7 @@ class MapEditorApp:
             if platform is None:
                 continue
             sx0, sy0, sx1, sy1 = self._object_rect_canvas(obj, scale)
-            px0, py0, px1, py1 = self._object_rect_canvas(platform, scale)
+            px0, py0, px1, py1 = self._object_bounds_canvas(platform, scale)
             scx, scy = (sx0 + sx1) * 0.5, (sy0 + sy1) * 0.5
             pcx, pcy = (px0 + px1) * 0.5, (py0 + py1) * 0.5
             highlight = obj is self.selected or platform is self.selected
@@ -3448,7 +3516,7 @@ class MapEditorApp:
             canvas.create_text(
                 label_x,
                 max(self._px(7.0), label_y),
-                text=f"绑定平台#{platform.get('id', '?')}",
+                text=f"绑定{platform_kind_label(platform)}#{platform.get('id', '?')}",
                 fill=color,
                 font=self._canvas_font(8, "bold"),
             )
@@ -4153,8 +4221,9 @@ class MapEditorApp:
         old_y = _finite(obj.get("y", 0.0))
         if nx == old_x and ny == old_y:
             return
+        obj_kind = classify_object(obj)
         bound_specials: list[dict] = []
-        if classify_object(obj) == "moving_platform":
+        if obj_kind in KINEMATIC_KINDS:
             bound_specials = self._bound_specials(obj)
         if not self._drag_undo_pushed:
             self._push_undo()
@@ -4163,10 +4232,21 @@ class MapEditorApp:
         dy_move = ny - old_y
         obj["x"] = nx
         obj["y"] = ny
-        # 拖动移动平台时，连同当前绑定在它上面的特殊地形一起平移，保持绑定关系。
+        # 拖动移动平台/旋转板时，连同当前绑定在它上面的特殊地形一起平移，保持绑定关系。
+        # 旋转板有绝对轴心时，板身视觉位移是未旋转 x/y 位移按当前角度旋转后的结果。
+        move_x, move_y = dx_move, dy_move
+        if obj_kind == "rotating_board" and (
+            find_property(obj, "pivotX") is not None
+            or find_property(obj, "pivotY") is not None
+        ):
+            screen_angle = -math.radians(rotating_board_angle(obj))
+            c = math.cos(screen_angle)
+            s = math.sin(screen_angle)
+            move_x = dx_move * c - dy_move * s
+            move_y = dx_move * s + dy_move * c
         for special in bound_specials:
-            special["x"] = _finite(special.get("x", 0.0)) + dx_move
-            special["y"] = _finite(special.get("y", 0.0)) + dy_move
+            special["x"] = round(_finite(special.get("x", 0.0)) + move_x, 4)
+            special["y"] = round(_finite(special.get("y", 0.0)) + move_y, 4)
         self._set_dirty(True)
         if self.prop_vars:
             self._load_property_values()

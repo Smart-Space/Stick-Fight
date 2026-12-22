@@ -2046,7 +2046,7 @@
       {
        "name": "damage",
        "type": "int",
-       "value": 10
+       "value": 5
       }
      ]
     },

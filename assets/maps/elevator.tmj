@@ -1377,7 +1377,7 @@
       {
        "name": "damage",
        "type": "int",
-       "value": 12
+       "value": 5
       }
      ]
     },
@@ -1446,7 +1446,7 @@
       {
        "name": "damage",
        "type": "int",
-       "value": 8
+       "value": 5
       }
      ]
     },
@@ -1469,7 +1469,7 @@
       {
        "name": "damage",
        "type": "int",
-       "value": 8
+       "value": 5
       }
      ]
     },
@@ -1515,7 +1515,7 @@
       {
        "name": "damage",
        "type": "int",
-       "value": 12
+       "value": 5
       }
      ]
     },
@@ -1538,7 +1538,7 @@
       {
        "name": "damage",
        "type": "int",
-       "value": 12
+       "value": 5
       }
      ]
     },
@@ -1561,7 +1561,7 @@
       {
        "name": "damage",
        "type": "int",
-       "value": 12
+       "value": 5
       }
      ]
     },

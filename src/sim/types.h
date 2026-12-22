@@ -225,7 +225,8 @@ struct MapEntity {
     // spring：已触发接触的角色位掩码（离开后清除，用于 onEnter 边沿触发）。
     uint8_t overlapMask = 0;
     uint8_t reserved = 0;
-    // 弹簧/尖刺附着在移动平台上时的父平台下标（-1 = 不附着，随平台一起移动）。
+    // 特殊地形附着在移动平台/旋转板上时的父平台下标（-1 = 不附着）；
+    // 移动平台随平台平移，旋转板随板绕轴心旋转。
     int16_t parentPlatform = -1;
     uint16_t attachPad = 0;
 
@@ -273,8 +274,76 @@ struct MapEntity {
     float angle = 0.0f;
     float prevAngle = 0.0f;
     float angularSpeed = 0.0f;
+    float initialAngle = 0.0f;
+
+    // 附着在旋转板上的特殊地形：initialAngle 为旋转板加载时的初始角度，
+    // attachBaseDir 保存特殊地形初始触发方向，attachAngle 为当前相对初始姿态的旋转角
+    // （弧度，逆时针为正）；prevAttachAngle 供渲染插值。
+    Vec2 attachBaseDir{};
+    float attachAngle = 0.0f;
+    float prevAttachAngle = 0.0f;
 };
 static_assert(std::is_trivially_copyable_v<MapEntity>, "MapEntity must stay trivially copyable");
+
+// 地图实体的真实朝向几何：旋转板用 halfExtents/angle，其余实体初始为轴对齐矩形
+// （baseMin/baseMax），绑定旋转板后以 attachAngle 绕自身中心旋转。
+inline Vec2 MapEntityVisualCenter(const MapEntity& entity) {
+    return {(entity.min.x + entity.max.x) * 0.5f, (entity.min.y + entity.max.y) * 0.5f};
+}
+
+inline Vec2 MapEntityPrevVisualCenter(const MapEntity& entity) {
+    return {(entity.prevMin.x + entity.prevMax.x) * 0.5f,
+            (entity.prevMin.y + entity.prevMax.y) * 0.5f};
+}
+
+inline Vec2 MapEntityVisualHalfExtents(const MapEntity& entity) {
+    if (entity.type == MAP_ENTITY_ROTATING_BOARD) {
+        return entity.halfExtents;
+    }
+    return {(entity.baseMax.x - entity.baseMin.x) * 0.5f,
+            (entity.baseMax.y - entity.baseMin.y) * 0.5f};
+}
+
+inline float MapEntityVisualAngle(const MapEntity& entity) {
+    return entity.type == MAP_ENTITY_ROTATING_BOARD ? entity.angle : entity.attachAngle;
+}
+
+inline float MapEntityPrevVisualAngle(const MapEntity& entity) {
+    return entity.type == MAP_ENTITY_ROTATING_BOARD ? entity.prevAngle : entity.prevAttachAngle;
+}
+
+// 轴对齐盒与旋转矩形（实体中心、旋转角、半尺寸）的分离轴重叠测试。
+inline bool OrientedRectOverlapsBox(Vec2 rectCenter, float rectAngle, Vec2 rectHalf,
+                                    Vec2 boxCenter, Vec2 boxHalf) {
+    const float c = std::cos(rectAngle);
+    const float s = std::sin(rectAngle);
+    const Vec2 rectAxisX{c, s};
+    const Vec2 rectAxisY{-s, c};
+    const Vec2 delta = boxCenter - rectCenter;
+    const Vec2 axes[4] = {rectAxisX, rectAxisY, Vec2{1.0f, 0.0f}, Vec2{0.0f, 1.0f}};
+    for (const Vec2& axis : axes) {
+        const float dist = std::fabs(Dot(delta, axis));
+        const float r1 = rectHalf.x * std::fabs(Dot(rectAxisX, axis)) +
+                         rectHalf.y * std::fabs(Dot(rectAxisY, axis));
+        const float r2 = boxHalf.x * std::fabs(axis.x) + boxHalf.y * std::fabs(axis.y);
+        if (dist >= r1 + r2) {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline bool MapEntityOverlapsBox(const MapEntity& entity, Vec2 boxCenter, Vec2 boxHalf) {
+    return OrientedRectOverlapsBox(MapEntityVisualCenter(entity), MapEntityVisualAngle(entity),
+                                   MapEntityVisualHalfExtents(entity), boxCenter, boxHalf);
+}
+
+inline bool MapEntityContainsPoint(const MapEntity& entity, Vec2 point, float pad) {
+    const Vec2 center = MapEntityVisualCenter(entity);
+    const Vec2 half = MapEntityVisualHalfExtents(entity);
+    const Vec2 local = Rotate(point - center, -MapEntityVisualAngle(entity));
+    return std::fabs(local.x) < half.x + pad && std::fabs(local.y) < half.y + pad;
+}
 
 // Tile collision grid. Row 0 is the bottom row in sim space (Y up).
 // 数组按最大尺寸分配，只有 [0, height) x [0, width) 是当前地图的有效范围。

@@ -46,8 +46,7 @@ bool InAccelLane(const World& w, int self) {
         if (e.active == 0 || e.type != MAP_ENTITY_ACCEL_LANE) {
             continue;
         }
-        if (a.pos.x + ACTOR_HALF_W > e.min.x && a.pos.x - ACTOR_HALF_W < e.max.x &&
-            a.pos.y + ACTOR_HALF_H > e.min.y && a.pos.y - ACTOR_HALF_H < e.max.y) {
+        if (MapEntityOverlapsBox(e, a.pos, Vec2{ACTOR_HALF_W, ACTOR_HALF_H})) {
             return true;
         }
     }

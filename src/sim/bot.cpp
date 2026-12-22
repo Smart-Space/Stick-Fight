@@ -15,8 +15,7 @@ bool FallbackSpikeAt(const sf::World& world, float cx, float cy, float pad) {
         if (entity.active == 0 || entity.type != sf::MAP_ENTITY_SPIKE) {
             continue;
         }
-        if (cx + halfW > entity.min.x && cx - halfW < entity.max.x &&
-            cy + halfH > entity.min.y && cy - halfH < entity.max.y) {
+        if (MapEntityOverlapsBox(entity, Vec2{cx, cy}, Vec2{halfW, halfH})) {
             return true;
         }
     }

@@ -1862,7 +1862,7 @@
       {
        "name": "damage",
        "type": "int",
-       "value": 8
+       "value": 5
       }
      ]
     },

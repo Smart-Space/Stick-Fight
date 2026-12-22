@@ -36,6 +36,20 @@ Color WithAlpha(Color color, float strength) {
     return {color.r, color.g, color.b, static_cast<unsigned char>(a)};
 }
 
+Color LerpEntityColor(Color a, Color b, float t) {
+    t = sf::Clamp(t, 0.0f, 1.0f);
+    return {
+        static_cast<unsigned char>(std::lround(static_cast<float>(a.r) +
+                                               (static_cast<float>(b.r) - static_cast<float>(a.r)) * t)),
+        static_cast<unsigned char>(std::lround(static_cast<float>(a.g) +
+                                               (static_cast<float>(b.g) - static_cast<float>(a.g)) * t)),
+        static_cast<unsigned char>(std::lround(static_cast<float>(a.b) +
+                                               (static_cast<float>(b.b) - static_cast<float>(a.b)) * t)),
+        static_cast<unsigned char>(std::lround(static_cast<float>(a.a) +
+                                               (static_cast<float>(b.a) - static_cast<float>(a.a)) * t)),
+    };
+}
+
 // 联机开局本地玩家高亮：角色身后的光晕与脚下光环。
 void DrawHighlightAura(const World& world, const Actor& actor, float alpha, const Camera& cam,
                        Color color, float strength) {
@@ -403,6 +417,35 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
             continue;
         }
         const Rectangle r = WorldRectToScreen(cam, center, w, h);
+
+        // 特殊地形使用真实朝向矩形（绑定旋转板后绕板轴心旋转，而不是撑大 AABB）。
+        const float frameAngle = sf::MapEntityPrevVisualAngle(entity) +
+                                 (sf::MapEntityVisualAngle(entity) -
+                                  sf::MapEntityPrevVisualAngle(entity)) *
+                                     a;
+        const sf::Vec2 frameCenter = sf::Lerp(sf::MapEntityPrevVisualCenter(entity),
+                                              sf::MapEntityVisualCenter(entity), a);
+        const sf::Vec2 frameHalf = sf::MapEntityVisualHalfExtents(entity);
+        const float frameC = std::cos(frameAngle);
+        const float frameS = std::sin(frameAngle);
+        const float frameHx = frameHalf.x;
+        const float frameHy = frameHalf.y;
+        auto ToWorld = [&](float lx, float ly) -> sf::Vec2 {
+            return {frameCenter.x + frameC * lx - frameS * ly,
+                    frameCenter.y + frameS * lx + frameC * ly};
+        };
+        auto ToScreen = [&](float lx, float ly) -> Vector2 {
+            return cam.ToScreen(ToWorld(lx, ly));
+        };
+        auto DrawQuad = [&](float x0, float y0, float x1, float y1, Color color) {
+            const Vector2 p0 = ToScreen(x0, y0);
+            const Vector2 p1 = ToScreen(x1, y0);
+            const Vector2 p2 = ToScreen(x1, y1);
+            const Vector2 p3 = ToScreen(x0, y1);
+            DrawTriangleVisible(p0, p1, p2, color);
+            DrawTriangleVisible(p0, p2, p3, color);
+        };
+
         if (entity.type == MAP_ENTITY_MOVING_PLATFORM) {
             DrawRectangleRec(r, kMovingPlatform);
             const float surfaceW = std::max(1.0f, 3.0f * cam.zoom);
@@ -446,99 +489,143 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
             DrawLineEx(points[3], points[2], std::max(1.0f, 3.0f * cam.zoom), kRotatingBoardTop);
             DrawCircleV(cam.ToScreen(entity.pivot), std::max(2.0f, 2.5f * cam.zoom), kRotatingBoardPivot);
         } else if (entity.type == MAP_ENTITY_SPRING) {
-            DrawRectangleRec(r, kSpringBody);
-            const float capSize = std::max(1.0f, 3.0f * cam.zoom);
+            if (frameHx <= 0.0f || frameHy <= 0.0f) {
+                continue;
+            }
+            DrawQuad(-frameHx, -frameHy, frameHx, frameHy, kSpringBody);
+            const float capSize = 3.0f;
             sf::Vec2 dir = sf::Normalize(entity.springDir);
             if (sf::LengthSq(dir) <= 0.5f) {
                 dir = {0.0f, 1.0f};
             }
-            const bool horizontalFacing = std::fabs(dir.x) > std::fabs(dir.y);
-            if (horizontalFacing) {
-                const bool capLeft = dir.x < 0.0f;
-                DrawRectangleRec({capLeft ? r.x : r.x + r.width - capSize, r.y, capSize, r.height},
-                                 kSpringTop);
+            const sf::Vec2 localDir = sf::Rotate(dir, -frameAngle);
+            if (std::fabs(localDir.x) > std::fabs(localDir.y)) {
+                if (localDir.x < 0.0f) {
+                    DrawQuad(-frameHx, -frameHy, -frameHx + capSize, frameHy, kSpringTop);
+                } else {
+                    DrawQuad(frameHx - capSize, -frameHy, frameHx, frameHy, kSpringTop);
+                }
             } else {
-                const bool capTop = dir.y > 0.0f;
-                DrawRectangleRec({r.x, capTop ? r.y : r.y + r.height - capSize, r.width, capSize},
-                                 kSpringTop);
+                if (localDir.y > 0.0f) {
+                    DrawQuad(-frameHx, frameHy - capSize, frameHx, frameHy, kSpringTop);
+                } else {
+                    DrawQuad(-frameHx, -frameHy, frameHx, -frameHy + capSize, kSpringTop);
+                }
             }
         } else if (entity.type == MAP_ENTITY_SPIKE) {
+            if (frameHx <= 0.0f || frameHy <= 0.0f) {
+                continue;
+            }
             sf::Vec2 dir = sf::Normalize(entity.spikeDir);
             if (sf::LengthSq(dir) <= 0.5f) {
                 dir = {0.0f, 1.0f};
             }
-            if (std::fabs(dir.x) > std::fabs(dir.y)) {
+            const sf::Vec2 localDir = sf::Rotate(dir, -frameAngle);
+            if (std::fabs(localDir.x) > std::fabs(localDir.y)) {
                 // 朝左/朝右：竖向排列锯齿，底座在朝向的反侧。
-                const bool pointLeft = dir.x < 0.0f;
-                const float baseW = r.width * 0.42f;
-                const float baseX = pointLeft ? r.x + r.width - baseW : r.x;
+                const bool pointLeft = localDir.x < 0.0f;
+                const float baseW = frameHx * 2.0f * 0.42f;
+                const float baseX = pointLeft ? frameHx - baseW : -frameHx;
                 const float baseEdgeX = pointLeft ? baseX : baseX + baseW;
-                const float tipX = pointLeft ? r.x : r.x + r.width;
-                DrawRectangleRec({baseX, r.y, baseW, r.height}, kSpikeBase);
-                const int teeth = std::max(1, static_cast<int>(std::lround(h / 10.0f)));
+                const float tipX = pointLeft ? -frameHx : frameHx;
+                DrawQuad(baseX, -frameHy, baseX + baseW, frameHy, kSpikeBase);
+                const int teeth = std::max(1, static_cast<int>(std::lround((frameHy * 2.0f) / 10.0f)));
                 for (int t = 0; t < teeth; ++t) {
                     const float y0 =
-                        r.y + r.height * static_cast<float>(t) / static_cast<float>(teeth);
-                    const float y1 =
-                        r.y + r.height * static_cast<float>(t + 1) / static_cast<float>(teeth);
+                        -frameHy + frameHy * 2.0f * static_cast<float>(t) / static_cast<float>(teeth);
+                    const float y1 = -frameHy + frameHy * 2.0f * static_cast<float>(t + 1) /
+                                                   static_cast<float>(teeth);
                     const float mid = (y0 + y1) * 0.5f;
-                    DrawTriangleVisible({tipX, mid}, {baseEdgeX, y0}, {baseEdgeX, y1}, kSpikeBody);
+                    DrawTriangleVisible(ToScreen(tipX, mid), ToScreen(baseEdgeX, y0),
+                                        ToScreen(baseEdgeX, y1), kSpikeBody);
                 }
             } else {
                 // 朝上/朝下：横向排列锯齿，底座在朝向的反侧。
-                const bool pointUp = dir.y > 0.0f;
-                const float baseH = r.height * 0.42f;
-                const float baseY = pointUp ? r.y + r.height - baseH : r.y;
-                const float baseEdgeY = pointUp ? baseY : baseY + baseH;
-                const float tipY = pointUp ? r.y : r.y + r.height;
-                DrawRectangleRec({r.x, baseY, r.width, baseH}, kSpikeBase);
-                const int teeth = std::max(1, static_cast<int>(std::lround(w / 10.0f)));
+                const bool pointUp = localDir.y > 0.0f;
+                const float baseH = frameHy * 2.0f * 0.42f;
+                const float baseY = pointUp ? -frameHy : frameHy - baseH;
+                const float baseEdgeY = pointUp ? baseY + baseH : baseY;
+                const float tipY = pointUp ? frameHy : -frameHy;
+                DrawQuad(-frameHx, baseY, frameHx, baseY + baseH, kSpikeBase);
+                const int teeth = std::max(1, static_cast<int>(std::lround((frameHx * 2.0f) / 10.0f)));
                 for (int t = 0; t < teeth; ++t) {
                     const float x0 =
-                        r.x + r.width * static_cast<float>(t) / static_cast<float>(teeth);
-                    const float x1 =
-                        r.x + r.width * static_cast<float>(t + 1) / static_cast<float>(teeth);
+                        -frameHx + frameHx * 2.0f * static_cast<float>(t) / static_cast<float>(teeth);
+                    const float x1 = -frameHx + frameHx * 2.0f * static_cast<float>(t + 1) /
+                                                   static_cast<float>(teeth);
                     const float mid = (x0 + x1) * 0.5f;
-                    DrawTriangleVisible({mid, tipY}, {x0, baseEdgeY}, {x1, baseEdgeY}, kSpikeBody);
+                    DrawTriangleVisible(ToScreen(mid, tipY), ToScreen(x0, baseEdgeY),
+                                        ToScreen(x1, baseEdgeY), kSpikeBody);
                 }
             }
         } else if (entity.type == MAP_ENTITY_ACCEL_LANE) {
-            Vector2 dir = {entity.accelDir.x, entity.accelDir.y};
-            const float len = std::sqrt(dir.x * dir.x + dir.y * dir.y);
-            if (len > 1e-4f) {
-                dir.x /= len;
-                dir.y /= len;
-            } else {
-                dir = (w >= h) ? Vector2{1.0f, 0.0f} : Vector2{0.0f, 1.0f};
+            if (frameHx <= 0.0f || frameHy <= 0.0f) {
+                continue;
             }
-            const int rx = static_cast<int>(std::lround(r.x));
-            const int ry = static_cast<int>(std::lround(r.y));
-            const int rw = std::max(1, static_cast<int>(std::lround(r.width)));
-            const int rh = std::max(1, static_cast<int>(std::lround(r.height)));
-            if (std::fabs(dir.x) >= std::fabs(dir.y)) {
-                const Color left = (dir.x >= 0.0f) ? kAccelLaneTail : kAccelLaneHead;
-                const Color right = (dir.x >= 0.0f) ? kAccelLaneHead : kAccelLaneTail;
-                DrawRectangleGradientH(rx, ry, rw, rh, left, right);
+            sf::Vec2 dir = sf::Normalize(entity.accelDir);
+            if (sf::LengthSq(dir) <= 0.5f) {
+                dir = (frameHx >= frameHy) ? sf::Vec2{1.0f, 0.0f} : sf::Vec2{0.0f, 1.0f};
+            }
+            const sf::Vec2 localDir = sf::Rotate(dir, -frameAngle);
+            constexpr int kSegments = 28;
+            if (std::fabs(localDir.x) >= std::fabs(localDir.y)) {
+                const float sign = localDir.x >= 0.0f ? 1.0f : -1.0f;
+                const float tailX = -sign * frameHx;
+                const float headX = sign * frameHx;
+                for (int i = 0; i < kSegments; ++i) {
+                    const float t0 = static_cast<float>(i) / static_cast<float>(kSegments);
+                    const float t1 = static_cast<float>(i + 1) / static_cast<float>(kSegments);
+                    const float xa = tailX + (headX - tailX) * t0;
+                    const float xb = tailX + (headX - tailX) * t1;
+                    const Color color =
+                        LerpEntityColor(kAccelLaneTail, kAccelLaneHead, (t0 + t1) * 0.5f);
+                    DrawQuad(std::min(xa, xb), -frameHy, std::max(xa, xb), frameHy, color);
+                }
             } else {
-                const Color top = (dir.y > 0.0f) ? kAccelLaneHead : kAccelLaneTail;
-                const Color bottom = (dir.y > 0.0f) ? kAccelLaneTail : kAccelLaneHead;
-                DrawRectangleGradientV(rx, ry, rw, rh, top, bottom);
+                const float sign = localDir.y > 0.0f ? 1.0f : -1.0f;
+                const float tailY = -sign * frameHy;
+                const float headY = sign * frameHy;
+                for (int i = 0; i < kSegments; ++i) {
+                    const float t0 = static_cast<float>(i) / static_cast<float>(kSegments);
+                    const float t1 = static_cast<float>(i + 1) / static_cast<float>(kSegments);
+                    const float ya = tailY + (headY - tailY) * t0;
+                    const float yb = tailY + (headY - tailY) * t1;
+                    const Color color =
+                        LerpEntityColor(kAccelLaneTail, kAccelLaneHead, (t0 + t1) * 0.5f);
+                    DrawQuad(-frameHx, std::min(ya, yb), frameHx, std::max(ya, yb), color);
+                }
             }
         } else if (entity.type == MAP_ENTITY_WORMHOLE) {
+            if (frameHx <= 0.0f || frameHy <= 0.0f) {
+                continue;
+            }
             const int pairIndex = entity.wormholePair > 0 ? entity.wormholePair - 1 : ei / 2;
             constexpr int kFrameCount =
                 static_cast<int>(sizeof(kWormholeFrames) / sizeof(kWormholeFrames[0]));
             const Color frame = kWormholeFrames[pairIndex % kFrameCount];
-            const float cx = r.x + r.width * 0.5f;
-            const float cy = r.y + r.height * 0.5f;
-            const float rx = std::max(2.0f, r.width * 0.5f);
-            const float ry = std::max(2.0f, r.height * 0.5f);
-            DrawEllipse(static_cast<int>(std::lround(cx)), static_cast<int>(std::lround(cy)), rx, ry,
-                        frame);
-            DrawEllipse(static_cast<int>(std::lround(cx)), static_cast<int>(std::lround(cy)),
-                        rx * 0.72f, ry * 0.72f, kWormholeInner);
-            DrawEllipseLines(static_cast<int>(std::lround(cx)), static_cast<int>(std::lround(cy)), rx,
-                             ry, Color{255, 255, 255, 90});
+            const float rx = std::max(2.0f, frameHx);
+            const float ry = std::max(2.0f, frameHy);
+            constexpr int kSides = 32;
+            auto FillEllipse = [&](float ex, float ey, Color color) {
+                const Vector2 c = ToScreen(0.0f, 0.0f);
+                Vector2 prev = ToScreen(ex, 0.0f);
+                for (int i = 1; i <= kSides; ++i) {
+                    const float ang = sf::kTwoPi * static_cast<float>(i) / static_cast<float>(kSides);
+                    const Vector2 next = ToScreen(ex * std::cos(ang), ey * std::sin(ang));
+                    DrawTriangleVisible(c, prev, next, color);
+                    prev = next;
+                }
+            };
+            FillEllipse(rx, ry, frame);
+            FillEllipse(rx * 0.72f, ry * 0.72f, kWormholeInner);
+            const Color outline{255, 255, 255, 90};
+            Vector2 prev = ToScreen(rx, 0.0f);
+            for (int i = 1; i <= kSides; ++i) {
+                const float ang = sf::kTwoPi * static_cast<float>(i) / static_cast<float>(kSides);
+                const Vector2 next = ToScreen(rx * std::cos(ang), ry * std::sin(ang));
+                DrawLineEx(prev, next, 1.0f, outline);
+                prev = next;
+            }
         }
     }
 
