@@ -167,6 +167,19 @@ SkillCollisionDesc ResolveSkillCollisionDesc(uint8_t kind) {
         d.mass = 1.0f;
         break;
 
+    // --- 弓箭 ---
+    case SKILL_ENTITY_BOW_ARROW:
+        // 弓矢是普通抛射物：阻挡普通弹道/细小激光，也会被手持武器与武器本体格挡。
+        d.layer = kProjectileLayer;
+        d.mass = 0.5f;
+        break;
+    case SKILL_ENTITY_BOW_LASER_ARROW:
+        // 激光箭复用持续细小激光的折线形态；自身更新只查询地形，因此不可被武器/技能实体阻挡。
+        d.layer = SCOL_SHOT_BLOCKER | SCOL_LASER_REFLECT;
+        d.shape = SCS_POLYLINE;
+        d.mass = 1.0f;
+        break;
+
     default:
         break;
     }

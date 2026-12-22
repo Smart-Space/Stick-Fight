@@ -21,7 +21,7 @@
       "dmg": 8
     }
   ],
-  "ultimate_dmg": 20,
+  "ultimate_dmg": 12,
   "skill_cooldown_sec": 5.0,
   "ultimate_cooldown_sec": 15.0,
   "pendulum": {

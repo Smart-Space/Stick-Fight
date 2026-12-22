@@ -10,9 +10,12 @@ namespace sf {
 // 手持武器本体的碰撞形状：所有“武器本体 vs 身体/武器/技能实体”的碰撞采样共用。
 // - Line：沿握点(0)到尖端(Length)的胶囊长条（刀剑/飞刀等默认长条武器）；
 // - Disc：以握点为圆心的圆盘（盾牌：盾面中心与握点重合，抛掷时也是圆形盾体）。
+// - PerpendicularLine：沿握点局部 +Y/-Y 展开的横向线段胶囊（弯弓：弓臂垂直于瞄准方向），
+//   半长 = Length * bodyRadiusScale；各采样点半径取 pendulum.collisionRadius。
 enum class WeaponBodyShape : uint8_t {
     Line = 0,
     Disc = 1,
+    PerpendicularLine = 2,
 };
 
 // 单把武器的普通攻击接触剖面（POD）：由 sim/weapon/<武器类型>/<武器名>.cpp 实现。
@@ -48,6 +51,7 @@ WeaponStrikeProfile ShieldStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile HammerStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile MeteorHammerStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile IceConeStrike(const WeaponTuning& tuning);
+WeaponStrikeProfile BowStrike(const WeaponTuning& tuning);
 
 } // namespace weapon_combat
 

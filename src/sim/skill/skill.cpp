@@ -1074,6 +1074,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 if (skill::ActivateIceConeSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 冰锥专属小技能冷却（4 秒）
                 }
+            } else if (actor.weaponKind == WeaponKind::Bow && actor.skillCooldown == 0) {
+                if (skill::ActivateBowSmall(world, i, skel)) {
+                    actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 弓箭专属小技能冷却（2 秒）
+                }
             } else if (actor.weaponKind == WeaponKind::Pistol && actor.skillCooldown == 0) {
                 if (skill::ActivatePistolSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 手枪专属小技能冷却
@@ -1136,6 +1140,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 } else if (actor.weaponKind == WeaponKind::IceCone) {
                     if (skill::ActivateIceConeUltimate(world, i, skel)) {
                         actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 冰锥专属大招冷却（14 秒）
+                    }
+                } else if (actor.weaponKind == WeaponKind::Bow) {
+                    if (skill::ActivateBowUltimate(world, i, skel)) {
+                        actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 弓箭专属大招冷却（15 秒）
                     }
                 } else if (actor.weaponKind == WeaponKind::Pistol) {
                     if (skill::ActivatePistolUltimate(world, i, skel)) {
@@ -1269,6 +1277,13 @@ void StepSkillEntities(World& world) {
         if (entity.kind == SKILL_ENTITY_ICE_CONE_SHARD ||
             entity.kind == SKILL_ENTITY_ICE_CONE_BIG) {
             skill::UpdateIceConeSkillEntity(world, ei);
+            continue;
+        }
+
+        // 弓箭小技能/大招：抛物弓矢 / 随地形反射的激光箭。
+        if (entity.kind == SKILL_ENTITY_BOW_ARROW ||
+            entity.kind == SKILL_ENTITY_BOW_LASER_ARROW) {
+            skill::UpdateBowSkillEntity(world, ei);
             continue;
         }
 

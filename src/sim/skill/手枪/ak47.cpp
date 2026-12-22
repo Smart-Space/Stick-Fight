@@ -22,6 +22,9 @@ constexpr int kAkBurstDamageFallback = 7;   // JSON 未配置时三连发单发�
 constexpr int kAkSingleDamageFallback = 11; // JSON 未配置时单发黄铜弹伤害
 constexpr int kAkUltDamageFallback = 20;    // JSON 未配置时大招单发伤害
 constexpr float kAkBurstProbabilityFallback = 80.0f; // JSON 未配置时三连发概率（百分比）
+constexpr float kAkBurstKnockback = 170.0f; // 三连发每发命中沿弹道方向施加的冲量
+constexpr float kAkSingleKnockback = 300.0f; // 单发黄铜弹命中沿弹道方向施加的冲量
+constexpr float kAkUltKnockback = 260.0f;   // 大招每发反弹子弹命中沿弹道方向施加的冲量
 
 float AkBurstProbability(const Actor& actor) {
     if (actor.weaponSkills.smallCount > 0) {
@@ -61,14 +64,15 @@ Vec2 AkMuzzle(const Actor& actor, const StickSkeleton& skeleton, Vec2& outDirect
 }
 
 void InitAkBullet(SkillEntity& entity, int actorIndex, uint8_t kind, Vec2 origin, Vec2 direction,
-                  float speed, float radius, int damage) {
+                  float speed, float radius, int damage, float knockback) {
     entity.kind = kind;
     ConfigureSkillCollision(entity);
     entity.ownerIndex = static_cast<uint8_t>(actorIndex);
     entity.weaponKind = static_cast<uint8_t>(WeaponKind::AK47);
     entity.spawnHitEffect = 1; // 命中写入 HitEvent，渲染层按 AK47 复用手机枪打击特效
     entity.damage = damage;
-    entity.knockback = 0.0f; // 规格未要求击退：只结算伤害
+    entity.knockback = knockback; // 命中沿弹道方向施加撞击冲量
+    entity.knockbackScale = 1.0f;
     entity.lifeTicks = 0;    // 无限射程：不按时间/距离过期，飞出地图后才回收
     entity.pos = origin;
     entity.prevPos = origin;
@@ -115,7 +119,8 @@ bool ActivateAk47Small(World& world, int actorIndex, const StickSkeleton& skelet
                 return false;
             }
             InitAkBullet(*entity, actorIndex, SKILL_ENTITY_AK47_BURST, origin, direction,
-                         kAkBulletSpeed, kAkBulletRadius, AkBurstDamage(actor));
+                         kAkBulletSpeed, kAkBulletRadius, AkBurstDamage(actor),
+                         kAkBurstKnockback);
             entity->phase = static_cast<uint8_t>(shot * kAkBurstSpacingTicks); // 依次出膛
         }
         return true;
@@ -127,7 +132,7 @@ bool ActivateAk47Small(World& world, int actorIndex, const StickSkeleton& skelet
         return false;
     }
     InitAkBullet(*entity, actorIndex, SKILL_ENTITY_AK47_BULLET, origin, direction,
-                 kAkBulletSpeed, kAkBulletRadius, AkSingleDamage(actor));
+                 kAkBulletSpeed, kAkBulletRadius, AkSingleDamage(actor), kAkSingleKnockback);
     return true;
 }
 
@@ -157,7 +162,7 @@ bool ActivateAk47Ultimate(World& world, int actorIndex, const StickSkeleton& ske
             return false;
         }
         InitAkBullet(*entity, actorIndex, SKILL_ENTITY_AK47_ULT_BULLET, origin, dir, kAkUltSpeed,
-                     kAkUltRadius, AkUltDamage(actor));
+                     kAkUltRadius, AkUltDamage(actor), kAkUltKnockback);
         entity->restitution = 1.0f; // 大招子弹碰到实体/武器/地形时完全弹性反弹
         entity->bounceCount = 0;    // 反弹计数从零开始
     }

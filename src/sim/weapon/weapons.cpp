@@ -222,6 +222,9 @@ WeaponKind WeaponKindFromId(std::string_view id) {
     if (id == "ice_cone") {
         return WeaponKind::IceCone;
     }
+    if (id == "bow") {
+        return WeaponKind::Bow;
+    }
     return WeaponKind::Generic;
 }
 

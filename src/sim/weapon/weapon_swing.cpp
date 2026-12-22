@@ -208,7 +208,6 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
             }
             RefreshWeaponSampleCache(profileA, wp, sampleCaches[ownerIndex]);
             const WeaponSampleCache& weaponA = sampleCaches[ownerIndex];
-            const Vec2 dir = weaponA.dir;
             // 整把武器的 AABB 粗筛：不相交时无需逐节点测试。
             if (weaponA.maxX < bodyEntry.minX || weaponA.minX > bodyEntry.maxX ||
                 weaponA.maxY < bodyEntry.minY || weaponA.minY > bodyEntry.maxY) {
@@ -220,7 +219,7 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
             float bestDepth = 0.0f;
             Vec2 bestNormal{0.0f, 1.0f};
             Vec2 bestContact{};
-            float bestAlong = 0.0f;
+            Vec2 bestLever{}; // 采样点相对握点的实际向量（兼容横向弓臂等非轴向形状）
             BodyNode bestBodyNode{};
             const int sampleCount = weaponA.count;
             for (int si = 0; si < sampleCount; ++si) {
@@ -248,7 +247,7 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
                         bestDepth = depth;
                         bestNormal = normal; // 从武器指向对方身体
                         bestContact = node.center;
-                        bestAlong = weaponA.along[si];
+                        bestLever = point - wp.grip;
                         bestBodyNode = node;
                     }
                 }
@@ -272,7 +271,7 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
                 }
             }
 
-            const Vec2 r = dir * bestAlong;
+            const Vec2 r = bestLever;
             const float j = Cross2(r, bestNormal); // r x n，旋转对法向速度的力臂
             const float invWeapon = (j * j) / inertiaA;
             const float invOther = 1.0f; // 角色总质量视为 1
@@ -334,14 +333,10 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
             RefreshWeaponSampleCache(profileB, owp, sampleCaches[otherIndex]);
             const WeaponSampleCache& weaponA = sampleCaches[ownerIndex];
             const WeaponSampleCache& weaponB = sampleCaches[otherIndex];
-            const Vec2 dirA = weaponA.dir;
-            const Vec2 dirB = weaponB.dir;
             const Vec2* pointsA = weaponA.points;
             const float* radiiA = weaponA.radii;
-            const float* alongA = weaponA.along;
             const Vec2* pointsB = weaponB.points;
             const float* radiiB = weaponB.radii;
-            const float* alongB = weaponB.along;
             const int countA = weaponA.count;
             const int countB = weaponB.count;
             if (weaponA.maxX < weaponB.minX || weaponB.maxX < weaponA.minX ||
@@ -352,8 +347,8 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
             bool found = false;
             float bestDepth = 0.0f;
             Vec2 bestNormal{1.0f, 0.0f};
-            float bestSA = 0.0f;
-            float bestSB = 0.0f;
+            Vec2 bestLeverA{};
+            Vec2 bestLeverB{};
             for (int si = 0; si < countA; ++si) {
                 for (int sj = 0; sj < countB; ++sj) {
                     const Vec2 delta = pointsB[sj] - pointsA[si];
@@ -372,8 +367,8 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
                         found = true;
                         bestDepth = depth;
                         bestNormal = normal; // 从武器 A 指向武器 B
-                        bestSA = alongA[si];
-                        bestSB = alongB[sj];
+                        bestLeverA = pointsA[si] - wp.grip;
+                        bestLeverB = pointsB[sj] - owp.grip;
                     }
                 }
             }
@@ -383,8 +378,8 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
 
             anyContact = true;
 
-            const Vec2 rA = dirA * bestSA;
-            const Vec2 rB = dirB * bestSB;
+            const Vec2 rA = bestLeverA;
+            const Vec2 rB = bestLeverB;
             const float jA = Cross2(rA, bestNormal);
             const float jB = Cross2(rB, bestNormal);
             const float invA = (jA * jA) / inertiaA;
@@ -486,6 +481,24 @@ int SampleHeldWeaponBody(const WeaponTuning& wt, const WeaponPose& pose,
             outAlong[0] = 0.0f; // 法向过圆心，不产生绕握点的力臂
         }
         return 1;
+    }
+    if (strike.bodyShape == WeaponBodyShape::PerpendicularLine) {
+        // 横向线段武器（弯弓）：采样点沿握点局部 +Y/-Y 展开，半长 = Length * bodyRadiusScale。
+        // 弓臂在瞄准方向两侧竖立，因此可格挡从正面/上下靠近的近战武器与投射物。
+        const Vec2 dir = {std::cos(pose.angle), std::sin(pose.angle)};
+        const Vec2 side = {-dir.y, dir.x};
+        const float halfSpan = length * std::max(0.0f, strike.bodyRadiusScale);
+        const float radius = std::max(0.0f, wt.collisionRadius);
+        for (int i = 0; i < count; ++i) {
+            const float u = (count > 1) ? static_cast<float>(i) / static_cast<float>(count - 1) : 0.5f;
+            const float offset = (-1.0f + 2.0f * u) * halfSpan;
+            outPoints[i] = pose.grip + side * offset;
+            outRadii[i] = radius;
+            if (outAlong != nullptr) {
+                outAlong[i] = 0.0f; // 力臂垂直于武器轴，碰撞解算直接使用采样点相对握点的向量
+            }
+        }
+        return count;
     }
     const Vec2 dir = {std::cos(pose.angle), std::sin(pose.angle)};
     const float start = Clamp(startRatio, 0.0f, 1.0f);
@@ -662,18 +675,16 @@ bool ResolveWeaponVsCircleEntity(World& world, int ownerIndex, Vec2& entityPos, 
     const float forceScale = std::max(0.0f, wt.force) * physics.impactScale;
 
     WeaponPose& wp = owner.weaponPose;
-    const Vec2 dir = {std::cos(wp.angle), std::sin(wp.angle)};
 
     bool found = false;
     float bestDepth = 0.0f;
     Vec2 bestNormal{1.0f, 0.0f};
-    float bestSA = 0.0f;
+    Vec2 bestLever{};
     Vec2 samplePoints[kWeaponCollisionSamples];
     float sampleRadii[kWeaponCollisionSamples];
-    float sampleAlong[kWeaponCollisionSamples];
     const int sampleCount =
         SampleHeldWeaponBody(wt, wp, strike, sampleStart, sampleEnd, kWeaponCollisionSamples,
-                             samplePoints, sampleRadii, sampleAlong);
+                             samplePoints, sampleRadii, nullptr);
     for (int si = 0; si < sampleCount; ++si) {
         const Vec2 point = samplePoints[si];
         const Vec2 delta = entityPos - point;
@@ -689,14 +700,14 @@ bool ResolveWeaponVsCircleEntity(World& world, int ownerIndex, Vec2& entityPos, 
             found = true;
             bestDepth = depth;
             bestNormal = normal; // 从武器指向实体
-            bestSA = sampleAlong[si];
+            bestLever = point - wp.grip;
         }
     }
     if (!found) {
         return false;
     }
 
-    const Vec2 r = dir * bestSA;
+    const Vec2 r = bestLever;
     const float j = Cross2(r, bestNormal);
     const float invWeapon = (j * j) / inertia;
     const float invEntity = (entityMass > 1e-4f) ? (1.0f / entityMass) : 0.0f;

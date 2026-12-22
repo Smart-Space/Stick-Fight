@@ -79,6 +79,9 @@ void SpawnHitEffect(const HitEvent& event) {
     case WeaponKind::PoisonJar:
         hit_effect::SpawnPoisonJar(event); // 毒药罐绿色毒液飞溅与毒雾
         break;
+    case WeaponKind::Bow:
+        hit_effect::SpawnBow(event); // 弓箭暖木色/白色冲击火星与短血丝
+        break;
     case WeaponKind::Shield:
         hit_effect::SpawnShield(event);
         break;

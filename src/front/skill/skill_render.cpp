@@ -1234,6 +1234,134 @@ void DrawIceConeBig(const World& world, const SkillEntity& entity, Vec2 pos, con
                std::max(1.2f, 1.7f * zoom), Color{246, 253, 255, 205});
 }
 
+// 弓箭小技能 1：抛物木箭（木色箭杆 + 铁色箭头 + 持有者颜色箭羽）。
+void DrawBowArrow(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam,
+                  const WorldRenderStyle* style) {
+    const Color fletch = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
+    const Color fletchLight = LaserEffectColor(world, entity, 0.36f, 255, style);
+    const Vec2 dir = (LengthSq(entity.vel) > 1e-6f)
+                         ? Normalize(entity.vel)
+                         : LaserNormalizeOr(entity.dir, {1.0f, 0.0f});
+    const Vec2 side{-dir.y, dir.x};
+    const float zoom = cam.zoom;
+
+    // 1) 淡木色尾迹：表现抛物线飞行方向，不遮挡箭身。
+    DrawLineEx(cam.ToScreen(pos - dir * 30.0f), cam.ToScreen(pos - dir * 14.0f),
+               std::max(1.2f, 2.2f * zoom), Color{222, 190, 142, 58});
+
+    // 2) 箭杆：深木色描边 + 浅木色杆身。
+    DrawLineEx(cam.ToScreen(pos - dir * 15.0f), cam.ToScreen(pos + dir * 9.0f),
+               std::max(1.8f, 3.4f * zoom), Color{62, 40, 22, 230});
+    DrawLineEx(cam.ToScreen(pos - dir * 15.0f), cam.ToScreen(pos + dir * 9.0f),
+               std::max(1.0f, 1.9f * zoom), Color{208, 162, 98, 255});
+
+    // 3) 铁色三角形箭头与白色刃口高光。
+    const Vec2 head[] = {
+        pos + dir * 16.0f,
+        pos + dir * 8.0f + side * 4.2f,
+        pos + dir * 9.6f,
+        pos + dir * 8.0f - side * 4.2f,
+    };
+    weapon::DrawPolygon(cam, head, 4, Color{44, 48, 56, 235});
+    const Vec2 headInner[] = {
+        pos + dir * 14.2f,
+        pos + dir * 8.8f + side * 2.8f,
+        pos + dir * 10.2f,
+        pos + dir * 8.8f - side * 2.8f,
+    };
+    weapon::DrawPolygon(cam, headInner, 4, Color{208, 214, 222, 255});
+    const Vec2 edge[] = {
+        pos + dir * 14.2f,
+        pos + dir * 9.0f,
+        pos + dir * 8.8f + side * 2.6f,
+    };
+    weapon::DrawPolygon(cam, edge, 3, Color{246, 249, 253, 235});
+
+    // 4) 持有者颜色箭羽：尾部上下两片，主色 + 偏白高光。
+    const Vec2 upperFletch[] = {
+        pos - dir * 14.8f + side * 0.8f,
+        pos - dir * 8.0f + side * 1.0f,
+        pos - dir * 10.0f + side * 5.4f,
+        pos - dir * 15.2f + side * 4.2f,
+    };
+    weapon::DrawPolygon(cam, upperFletch, 4, fletch);
+    const Vec2 lowerFletch[] = {
+        pos - dir * 14.8f - side * 0.8f,
+        pos - dir * 8.0f - side * 1.0f,
+        pos - dir * 12.8f - side * 4.8f,
+        pos - dir * 16.0f - side * 3.6f,
+    };
+    weapon::DrawPolygon(cam, lowerFletch, 4, fletch);
+    const Vec2 fletchGlint[] = {
+        pos - dir * 13.6f + side * 1.5f,
+        pos - dir * 9.4f + side * 1.6f,
+        pos - dir * 11.0f + side * 4.0f,
+    };
+    weapon::DrawPolygon(cam, fletchGlint, 3, fletchLight);
+}
+
+// 弓箭小技能 2 / 大招：持有者颜色的可反射激光箭。
+// 光束形态复用激光枪细小激光（含沿反射折线的持有者色/白芯层），末端叠加箭头强化“激光箭矢”。
+void DrawBowLaserArrow(const World& world, const SkillEntity& entity, const Camera& cam,
+                       const WorldRenderStyle* style) {
+    // 复用激光枪细小激光的折线光束绘制（颜色由 LaserEffectColor 取持有者颜色叠加白色）。
+    DrawLaserThin(world, entity, cam, style);
+
+    const int pointCount =
+        ClampInt(static_cast<int>(entity.pathPointCount), 0, MAX_SKILL_ENTITY_PATH_POINTS);
+    if (pointCount < 2) {
+        return;
+    }
+    // 根据存活时间得到与 DrawLaserThin 相同的淡出系数。
+    const int life = std::max(1, entity.lifeTicks);
+    const float t = Clamp(static_cast<float>(entity.ageTicks) / static_cast<float>(life), 0.0f, 1.0f);
+    const float fade = Clamp(1.0f - t * t, 0.0f, 1.0f);
+    if (fade <= 0.001f) {
+        return;
+    }
+
+    // 以最后一段路径方向绘制箭头（若最后一段退化，向前找最近的有效段）。
+    Vec2 tipDir = LaserNormalizeOr(entity.dir, {1.0f, 0.0f});
+    for (int i = pointCount - 1; i > 0; --i) {
+        const Vec2 delta = entity.pathPoints[i] - entity.pathPoints[i - 1];
+        if (LengthSq(delta) > 1e-6f) {
+            tipDir = Normalize(delta);
+            break;
+        }
+    }
+    const Vec2 tipPos = entity.pathPoints[pointCount - 1];
+    const Vec2 side{-tipDir.y, tipDir.x};
+    const float size = std::max(1.0f, entity.radius) * (entity.phase != 0 ? 3.6f : 3.1f);
+    const Color main = LaserEffectColor(
+        world, entity, 0.54f, static_cast<unsigned char>(Clamp(235.0f * fade, 0.0f, 255.0f)), style);
+    const Color glow = LaserEffectColor(
+        world, entity, 0.18f, static_cast<unsigned char>(Clamp(82.0f * fade, 0.0f, 255.0f)), style);
+    const Color core{255, 255, 255,
+                     static_cast<unsigned char>(Clamp(225.0f * fade, 0.0f, 255.0f))};
+
+    const Vec2 glowHead[] = {
+        tipPos + tipDir * (size * 1.28f),
+        tipPos - tipDir * (size * 0.62f) + side * (size * 0.72f),
+        tipPos - tipDir * (size * 0.22f),
+        tipPos - tipDir * (size * 0.62f) - side * (size * 0.72f),
+    };
+    weapon::DrawPolygon(cam, glowHead, 4, glow);
+    const Vec2 head[] = {
+        tipPos + tipDir * size,
+        tipPos - tipDir * (size * 0.46f) + side * (size * 0.48f),
+        tipPos - tipDir * (size * 0.14f),
+        tipPos - tipDir * (size * 0.46f) - side * (size * 0.48f),
+    };
+    weapon::DrawPolygon(cam, head, 4, main);
+    const Vec2 headCore[] = {
+        tipPos + tipDir * (size * 0.62f),
+        tipPos - tipDir * (size * 0.10f),
+        tipPos + tipDir * (size * 0.08f) + side * (size * 0.17f),
+        tipPos + tipDir * (size * 0.08f) - side * (size * 0.17f),
+    };
+    weapon::DrawPolygon(cam, headCore, 4, core);
+}
+
 } // namespace
 
 void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
@@ -1326,6 +1454,12 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
             break;
         case SKILL_ENTITY_ICE_CONE_BIG:
             DrawIceConeBig(world, entity, pos, cam, style);
+            break;
+        case SKILL_ENTITY_BOW_ARROW:
+            DrawBowArrow(world, entity, pos, cam, style);
+            break;
+        case SKILL_ENTITY_BOW_LASER_ARROW:
+            DrawBowLaserArrow(world, entity, cam, style);
             break;
         case SKILL_ENTITY_NONE:
         default:

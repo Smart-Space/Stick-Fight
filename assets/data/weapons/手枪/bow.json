@@ -1,0 +1,40 @@
+{
+  "id": "bow",
+  "name": "弓箭",
+  "class": "hitscan",
+  "dmg": 0,
+  "range": 0,
+  "arc": 0.0,
+  "windup": 3,
+  "active": 1,
+  "recovery": 10,
+  "knock": 200,
+  "weight": 1.4,
+  "moveMul": 0.96,
+  "pierce": 0,
+  "skills": [
+    {
+      "probability": 50.0,
+      "dmg": 15
+    },
+    {
+      "probability": 50.0,
+      "dmg": 12
+    }
+  ],
+  "ultimate_dmg": 23,
+  "skill_cooldown_sec": 2.0,
+  "ultimate_cooldown_sec": 15.0,
+  "pendulum": {
+    "length": 38.0,
+    "weight": 1.4,
+    "force": 1.0,
+    "followStiffness": 100000.0,
+    "followDamping": 5000.0,
+    "aimFollowMul": 4.0,
+    "gravityScale": 1.0,
+    "accelCoupling": 1.0,
+    "collisionRadius": 4.0,
+    "restitution": 0.3
+  }
+}

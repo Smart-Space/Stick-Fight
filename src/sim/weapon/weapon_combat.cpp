@@ -37,6 +37,8 @@ WeaponStrikeProfile ResolveWeaponStrike(WeaponKind kind, const WeaponTuning& tun
         return weapon_combat::MeteorHammerStrike(tuning);
     case WeaponKind::IceCone:
         return weapon_combat::IceConeStrike(tuning);
+    case WeaponKind::Bow:
+        return weapon_combat::BowStrike(tuning);
     case WeaponKind::Pistol:
     case WeaponKind::AK47:
     case WeaponKind::Laser:

@@ -61,6 +61,7 @@ void DrawShield(const WeaponRenderContext& ctx);
 void DrawAk47(const WeaponRenderContext& ctx);
 void DrawLaser(const WeaponRenderContext& ctx);
 void DrawPoisonJar(const WeaponRenderContext& ctx);
+void DrawBow(const WeaponRenderContext& ctx);
 void DrawHammer(const WeaponRenderContext& ctx);
 void DrawMeteorHammer(const WeaponRenderContext& ctx);
 void DrawIceCone(const WeaponRenderContext& ctx);

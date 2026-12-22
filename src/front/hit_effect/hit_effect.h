@@ -71,6 +71,7 @@ void SpawnIceCone(const HitEvent& event);
 void SpawnPistol(const HitEvent& event);
 void SpawnLaser(const HitEvent& event);
 void SpawnPoisonJar(const HitEvent& event);
+void SpawnBow(const HitEvent& event);
 void SpawnThrowingKnife(const HitEvent& event);
 void SpawnBoomerang(const HitEvent& event);
 void SpawnShield(const HitEvent& event);
