@@ -49,13 +49,19 @@ typedef struct SfBotCreateInfo {
     uint32_t seed;         // 该 Bot 实例的确定性随机种子
 } SfBotCreateInfo;
 
+// 面板/Release 共用的默认 Bot 参数（仅 API 常量，不改变结构体布局）。
+constexpr int32_t SF_BOT_DEFAULT_REACTION_TICKS = 12;   // 默认反应延迟（tick，约 0.2 秒）
+constexpr float SF_BOT_DEFAULT_AIM_NOISE_RADIANS = 0.20f; // 默认瞄准噪声（弧度，约 11.5°）
+constexpr int32_t SF_BOT_DEFAULT_DECISION_TICKS = 6;    // 默认决策间隔（tick，约 10Hz）
+constexpr int32_t SF_BOT_DEFAULT_USE_SKILLS = 1;        // 默认允许使用 M / Space 技能
+
 // 每次决策可调参数（来自调试面板/难度设置；0 或负值表示模块默认）。
 typedef struct SfBotParams {
     uint32_t structSize;     // = sizeof(SfBotParams)
-    int32_t reactionTicks;   // 反应延迟（tick），默认 22
-    float aimNoiseRadians;   // 瞄准方向噪声幅度（弧度），默认 0.5
-    int32_t decisionTicks;   // 决策间隔（tick），默认 10（约 6Hz）
-    int32_t useSkills;       // 是否使用 M / Space 技能（0/1）
+    int32_t reactionTicks;   // 反应延迟（tick），面板默认 12；越小反应越快
+    float aimNoiseRadians;   // 瞄准方向噪声幅度（弧度），面板默认 0.20；越小越准
+    int32_t decisionTicks;   // 决策间隔（tick），面板默认 6（约 10Hz）；越小决策越勤
+    int32_t useSkills;       // 是否使用 M / Space 技能（0/1），面板默认开启
 } SfBotParams;
 
 typedef uint32_t(SF_BOT_CALL* SfBotApiVersionFn)(void);

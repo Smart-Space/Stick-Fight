@@ -227,9 +227,13 @@ void DrawUi(World& world, Tuning& liveTune, WeaponDB& weapons, const AbilityDB& 
                 ImGui::EndCombo();
             }
             ImGui::TextDisabled("%d bot module(s) loaded from bots/", moduleCount);
+            // Bot 反应延迟（tick）：收到信息后延迟多久才更新移动/瞄准，越小反应越快
             ImGui::SliderInt("Bot reaction ticks", &state.botReactionTicks, 1, 24);
+            // Bot 瞄准噪声（弧度）：叠加在目标方向上的随机误差，越小瞄得越准
             ImGui::SliderFloat("Bot aim noise (rad)", &state.botAimNoiseRad, 0.0f, 0.8f, "%.2f");
+            // Bot 决策间隔（tick）：每隔多少 tick 重新采样一次决策，越小决策/转身越勤
             ImGui::SliderInt("Bot decision ticks", &state.botDecisionTicks, 2, 12);
+            // Bot 技能开关：关闭后只做移动与普通攻击，不再按 M / Space 释放技能
             ImGui::Checkbox("Bot uses M / Space skills", &state.botUseSkills);
             if (ImGui::Button("Apply match / reset")) {
                 actions.applyMatch = true;

@@ -1555,10 +1555,10 @@ bool ParsePortString(const std::string& s, uint16_t& out) {
 SfBotParams MakeReleaseBotParams() {
     SfBotParams params{};
     params.structSize = static_cast<uint32_t>(sizeof(SfBotParams));
-    params.reactionTicks = 22;
-    params.aimNoiseRadians = 0.5f;
-    params.decisionTicks = 10;
-    params.useSkills = 1;
+    params.reactionTicks = SF_BOT_DEFAULT_REACTION_TICKS;
+    params.aimNoiseRadians = SF_BOT_DEFAULT_AIM_NOISE_RADIANS;
+    params.decisionTicks = SF_BOT_DEFAULT_DECISION_TICKS;
+    params.useSkills = SF_BOT_DEFAULT_USE_SKILLS;
     return params;
 }
 
@@ -1872,7 +1872,9 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         setup.mode = MATCH_BOT_1V3;
         setup.playerCount = static_cast<uint8_t>(1 + currentBotCount);
         setup.botCount = static_cast<uint8_t>(currentBotCount);
-        setup.freeForAll = 1;
+        // Bot 与玩家对战，但 Bot 之间保持同一阵营：AI 统一锁定玩家，
+        // 同时模拟层不按阵营过滤伤害，误伤其他 Bot 仍然会生效。
+        setup.freeForAll = 0;
         setup.shuffleSeed = NextShuffleSeed();
         WorldInit(world, 1337u, tune,
                   currentMapPath.empty() ? nullptr : currentMapPath.c_str(), &setup);
