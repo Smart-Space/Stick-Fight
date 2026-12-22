@@ -62,29 +62,24 @@ int FallbackTarget(const sf::World& world, int actorIndex) {
     const sf::Vec2 selfPos = world.actors[actorIndex].pos;
     int enemyIndex = -1;
     float enemyDistSq = 1e30f;
-    int anyIndex = -1;
-    float anyDistSq = 1e30f;
     for (int j = 0; j < sf::MAX_ACTORS; ++j) {
         if (j == actorIndex) {
             continue;
         }
         const sf::Actor& other = world.actors[j];
-        if (other.active == 0 || other.dead != 0) {
+        if (other.active == 0 || other.dead != 0 ||
+            world.match.actorTeam[j] == selfTeam) {
             continue;
         }
         const float dx = other.pos.x - selfPos.x;
         const float dy = other.pos.y - selfPos.y;
         const float d2 = dx * dx + dy * dy;
-        if (d2 < anyDistSq) {
-            anyDistSq = d2;
-            anyIndex = j;
-        }
-        if (world.match.actorTeam[j] != selfTeam && d2 < enemyDistSq) {
+        if (d2 < enemyDistSq) {
             enemyDistSq = d2;
             enemyIndex = j;
         }
     }
-    return (enemyIndex >= 0) ? enemyIndex : anyIndex;
+    return enemyIndex;
 }
 
 } // namespace
