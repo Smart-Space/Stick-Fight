@@ -450,14 +450,14 @@ Vec2 EntityInitialCenter(const MapEntity& entity) {
 // min/max 只作为当前旋转后 AABB（广相、渲染边界与通用显示使用）。
 void UpdateRotatingBoardGeometry(MapEntity& entity) {
     const Vec2 initialCenter = EntityInitialCenter(entity);
-    const Vec2 center = entity.pivot + Rotate(initialCenter - entity.pivot, entity.angle);
     const float c = std::cos(entity.angle);
     const float s = std::sin(entity.angle);
-    const Vec2 axisX{c, s};
-    const Vec2 axisY{-s, c};
+    const Vec2 rel = initialCenter - entity.pivot;
+    const Vec2 center{entity.pivot.x + (rel.x * c - rel.y * s),
+                      entity.pivot.y + (rel.x * s + rel.y * c)};
     const Vec2 extent{
-        std::fabs(axisX.x) * entity.halfExtents.x + std::fabs(axisY.x) * entity.halfExtents.y,
-        std::fabs(axisX.y) * entity.halfExtents.x + std::fabs(axisY.y) * entity.halfExtents.y,
+        std::fabs(c) * entity.halfExtents.x + std::fabs(s) * entity.halfExtents.y,
+        std::fabs(s) * entity.halfExtents.x + std::fabs(c) * entity.halfExtents.y,
     };
     entity.min = center - extent;
     entity.max = center + extent;
@@ -485,11 +485,24 @@ void CarryActorsWithRotatingBoard(World& world, const MapEntity& board, float de
         return;
     }
     const Vec2 initialCenter = EntityInitialCenter(board);
-    const Vec2 prevCenter = board.pivot + Rotate(initialCenter - board.pivot, board.prevAngle);
     const float c = std::cos(board.prevAngle);
     const float s = std::sin(board.prevAngle);
+    const Vec2 prevRel = initialCenter - board.pivot;
+    const Vec2 prevCenter{board.pivot.x + (prevRel.x * c - prevRel.y * s),
+                          board.pivot.y + (prevRel.x * s + prevRel.y * c)};
     const Vec2 axisX{c, s};
     const Vec2 axisY{-s, c};
+    float dc = 1.0f;
+    float ds = 0.0f;
+    bool deltaTrigReady = false;
+    auto RotateDelta = [&](Vec2 v) -> Vec2 {
+        if (!deltaTrigReady) {
+            dc = std::cos(deltaAngle);
+            ds = std::sin(deltaAngle);
+            deltaTrigReady = true;
+        }
+        return {v.x * dc - v.y * ds, v.x * ds + v.y * dc};
+    };
     auto nearSurface = [&](Vec2 point, float margin) {
         const Vec2 rel = point - prevCenter;
         const float localX = Dot(rel, axisX);
@@ -516,7 +529,7 @@ void CarryActorsWithRotatingBoard(World& world, const MapEntity& board, float de
             if (!nearSurface(feet, 10.0f)) {
                 continue;
             }
-            const Vec2 newFeet = board.pivot + Rotate(feet - board.pivot, deltaAngle);
+            const Vec2 newFeet = board.pivot + RotateDelta(feet - board.pivot);
             TranslateAliveActorPose(actor, newFeet - feet);
         } else if (actor.ragdoll.active != 0) {
             for (int ni = 0; ni < RAGDOLL_NODE_COUNT; ++ni) {
@@ -524,11 +537,11 @@ void CarryActorsWithRotatingBoard(World& world, const MapEntity& board, float de
                 if (!nearSurface(node.pos, node.radius + 6.0f)) {
                     continue;
                 }
-                const Vec2 newPos = board.pivot + Rotate(node.pos - board.pivot, deltaAngle);
+                const Vec2 newPos = board.pivot + RotateDelta(node.pos - board.pivot);
                 const Vec2 delta = newPos - node.pos;
                 node.pos = newPos;
                 node.prevPos += delta;
-                node.vel = Rotate(node.vel, deltaAngle);
+                node.vel = RotateDelta(node.vel);
             }
             actor.pos = actor.ragdoll.nodes[RAGDOLL_HIP].pos;
             actor.prevPos = actor.ragdoll.nodes[RAGDOLL_HIP].prevPos;
@@ -548,19 +561,25 @@ void UpdateEntityAttachedToRotatingBoard(MapEntity& entity, const MapEntity& boa
                           (entity.baseMin.y + entity.baseMax.y) * 0.5f};
     const Vec2 baseHalf{(entity.baseMax.x - entity.baseMin.x) * 0.5f,
                         (entity.baseMax.y - entity.baseMin.y) * 0.5f};
-    const Vec2 center = board.pivot + Rotate(baseCenter - board.pivot, delta);
-    const float c = std::fabs(std::cos(delta));
-    const float s = std::fabs(std::sin(delta));
+    const float dc = std::cos(delta);
+    const float ds = std::sin(delta);
+    const Vec2 rel = baseCenter - board.pivot;
+    const Vec2 center{board.pivot.x + (rel.x * dc - rel.y * ds),
+                      board.pivot.y + (rel.x * ds + rel.y * dc)};
+    const float c = std::fabs(dc);
+    const float s = std::fabs(ds);
     const Vec2 extent{c * baseHalf.x + s * baseHalf.y, s * baseHalf.x + c * baseHalf.y};
     entity.min = center - extent;
     entity.max = center + extent;
     entity.attachAngle = delta;
+    const Vec2 dir = entity.attachBaseDir;
+    const Vec2 rotatedDir{dir.x * dc - dir.y * ds, dir.x * ds + dir.y * dc};
     if (entity.type == MAP_ENTITY_SPRING) {
-        entity.springDir = Rotate(entity.attachBaseDir, delta);
+        entity.springDir = rotatedDir;
     } else if (entity.type == MAP_ENTITY_SPIKE) {
-        entity.spikeDir = Rotate(entity.attachBaseDir, delta);
+        entity.spikeDir = rotatedDir;
     } else if (entity.type == MAP_ENTITY_ACCEL_LANE) {
-        entity.accelDir = Rotate(entity.attachBaseDir, delta);
+        entity.accelDir = rotatedDir;
     }
 }
 
@@ -1216,6 +1235,10 @@ bool CircleMovingPlatformContact(const World& world, Vec2 center, float radius, 
         if (entity.active == 0) {
             continue;
         }
+        if (center.x + radius < entity.min.x || center.x - radius > entity.max.x ||
+            center.y + radius < entity.min.y || center.y - radius > entity.max.y) {
+            continue;
+        }
         Vec2 normal{};
         float depth = 0.0f;
         if (!CircleAABBContact(center, radius, entity.min, entity.max, normal, depth)) {
@@ -1252,72 +1275,19 @@ bool CircleRotatingBoardContact(const World& world, Vec2 center, float radius, V
         if (entity.active == 0) {
             continue;
         }
-        const Vec2 boardCenter{(entity.min.x + entity.max.x) * 0.5f,
-                               (entity.min.y + entity.max.y) * 0.5f};
-        const float c = std::cos(entity.angle);
-        const float s = std::sin(entity.angle);
-        const Vec2 axisX{c, s};
-        const Vec2 axisY{-s, c}; // 板局部 +Y：单向平台的正面
-        const Vec2 rel = center - boardCenter;
-        const float localX = Dot(rel, axisX);
-        const float localY = Dot(rel, axisY);
-        const float hx = entity.halfExtents.x;
-        const float hy = entity.halfExtents.y;
-
-        float localNormalX = 0.0f;
-        float localNormalY = 0.0f;
-        float depth = 0.0f;
-        if (oneWay) {
-            if (std::fabs(localX) > hx + radius || localY < 0.0f || localY > hy + radius) {
-                continue;
-            }
-            // 低于正面平面且横向已在板外：属于侧面擦碰，单向平台不阻挡。
-            if (localY < hy && std::fabs(localX) > hx) {
-                continue;
-            }
-            // 朝正面外法向运动时直接穿过（从背面跳上正面、或从正面离开）。
-            // 反向运动（落向正面）和静止接触才参与碰撞。
-            if (Dot(motion, axisY) > 0.1f) {
-                continue;
-            }
-            localNormalY = 1.0f;
-            depth = hy + radius - localY;
-        } else {
-            const float qx = Clamp(localX, -hx, hx);
-            const float qy = Clamp(localY, -hy, hy);
-            const float dx = localX - qx;
-            const float dy = localY - qy;
-            const float distSq = dx * dx + dy * dy;
-            if (distSq >= radius * radius) {
-                continue;
-            }
-            if (distSq > 1e-10f) {
-                const float dist = std::sqrt(distSq);
-                localNormalX = dx / dist;
-                localNormalY = dy / dist;
-                depth = radius - dist;
-            } else {
-                const float dl = localX + hx;
-                const float dr = hx - localX;
-                const float db = localY + hy;
-                const float dt = hy - localY;
-                const float m = std::min(std::min(dl, dr), std::min(db, dt));
-                if (m == dt) {
-                    localNormalY = 1.0f;
-                    depth = radius + dt;
-                } else if (m == db) {
-                    localNormalY = -1.0f;
-                    depth = radius + db;
-                } else if (m == dl) {
-                    localNormalX = -1.0f;
-                    depth = radius + dl;
-                } else {
-                    localNormalX = 1.0f;
-                    depth = radius + dr;
-                }
-            }
+        // 单向板判定在板局部坐标中使用方形角区，宽相应按 radius*sqrt(2) 外扩。
+        const float broadRadius = oneWay ? radius * 1.4142136f : radius;
+        if (center.x + broadRadius < entity.min.x || center.x - broadRadius > entity.max.x ||
+            center.y + broadRadius < entity.min.y || center.y - broadRadius > entity.max.y) {
+            continue;
         }
-        const Vec2 normal = axisX * localNormalX + axisY * localNormalY;
+        const RotatingBoardCollisionFrame frame = MakeRotatingBoardCollisionFrame(entity, i);
+        Vec2 normal{};
+        float depth = 0.0f;
+        if (!CircleRotatingBoardContactFrame(frame, center, radius, motion, oneWay, normal,
+                                             depth)) {
+            continue;
+        }
         if (!found || depth > bestDepth) {
             found = true;
             bestDepth = depth;

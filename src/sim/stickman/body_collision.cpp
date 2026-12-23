@@ -417,6 +417,11 @@ void RefreshStickBodyCacheCurrentPose(const World& world, const Actor& actor,
 }
 
 bool BodyTouchingSolidTiles(const World& world, const StickBody& body, float pad) {
+    int platformIndices[MAX_MAP_ENTITIES];
+    const int platformCount = GatherActiveEntityIndices(world.map, world.map.movingPlatformMask,
+                                                        platformIndices);
+    RotatingBoardCollisionFrame boardFrames[MAX_MAP_ENTITIES];
+    const int boardCount = GatherRotatingBoardCollisionFrames(world.map, boardFrames);
     for (int i = 0; i < body.count; ++i) {
         const BodyNode& n = body.nodes[i];
         const float r = n.radius + pad;
@@ -437,19 +442,31 @@ bool BodyTouchingSolidTiles(const World& world, const StickBody& body, float pad
             }
         }
         // D10：移动平台同样视为可接触实体（用于跳跃蓄力起始条件）。
-        Vec2 platformNormal{};
-        float platformDepth = 0.0f;
-        int platformIndex = -1;
-        if (CircleMovingPlatformContact(world, n.center, r, platformNormal, platformDepth,
-                                        platformIndex)) {
-            return true;
+        for (int pi = 0; pi < platformCount; ++pi) {
+            const MapEntity& entity = world.map.entities[platformIndices[pi]];
+            if (n.center.x + r < entity.min.x || n.center.x - r > entity.max.x ||
+                n.center.y + r < entity.min.y || n.center.y - r > entity.max.y) {
+                continue;
+            }
+            Vec2 platformNormal{};
+            float platformDepth = 0.0f;
+            if (CircleAABBContact(n.center, r, entity.min, entity.max, platformNormal,
+                                  platformDepth)) {
+                return true;
+            }
         }
-        Vec2 boardNormal{};
-        float boardDepth = 0.0f;
-        int boardIndex = -1;
-        if (CircleRotatingBoardContact(world, n.center, r, Vec2{}, false, boardNormal,
-                                       boardDepth, boardIndex)) {
-            return true;
+        for (int bi = 0; bi < boardCount; ++bi) {
+            const RotatingBoardCollisionFrame& frame = boardFrames[bi];
+            if (n.center.x + r < frame.aabbMin.x || n.center.x - r > frame.aabbMax.x ||
+                n.center.y + r < frame.aabbMin.y || n.center.y - r > frame.aabbMax.y) {
+                continue;
+            }
+            Vec2 boardNormal{};
+            float boardDepth = 0.0f;
+            if (CircleRotatingBoardContactFrame(frame, n.center, r, Vec2{}, false, boardNormal,
+                                                boardDepth)) {
+                return true;
+            }
         }
     }
     return false;
@@ -467,6 +484,11 @@ bool CollectActorSupportContacts(const World& world, const Actor& actor, Vec2 of
     float minX = 0.0f;
     float maxX = 0.0f;
     const float pad = std::max(0.0f, skin);
+    int platformIndices[MAX_MAP_ENTITIES];
+    const int platformCount = GatherActiveEntityIndices(world.map, world.map.movingPlatformMask,
+                                                        platformIndices);
+    RotatingBoardCollisionFrame boardFrames[MAX_MAP_ENTITIES];
+    const int boardCount = GatherRotatingBoardCollisionFrames(world.map, boardFrames);
     for (int i = 0; i < body.count; ++i) {
         const BodyNode& n = body.nodes[i];
         // 手臂不能作为站立支撑（避免挂平台）；其他部位接触顶面均可支撑/恢复。
@@ -516,12 +538,10 @@ bool CollectActorSupportContacts(const World& world, const Actor& actor, Vec2 of
             }
         }
         // D10：移动平台顶面也同样提供站立支撑区间。
-        uint32_t platformMask = world.map.movingPlatformMask;
-        while (platformMask != 0u) {
-            const int ei = std::countr_zero(platformMask);
-            platformMask &= platformMask - 1u;
-            const MapEntity& entity = world.map.entities[ei];
-            if (entity.active == 0) {
+        for (int pi = 0; pi < platformCount; ++pi) {
+            const MapEntity& entity = world.map.entities[platformIndices[pi]];
+            if (n.center.x + r < entity.min.x || n.center.x - r > entity.max.x ||
+                n.center.y + r < entity.min.y || n.center.y - r > entity.max.y) {
                 continue;
             }
             Vec2 normal{};
@@ -551,36 +571,41 @@ bool CollectActorSupportContacts(const World& world, const Actor& actor, Vec2 of
             }
         }
         // 旋转板表面也提供支撑（板身对角色是完整实体）。
-        uint32_t boardMask = world.map.rotatingBoardMask;
-        while (boardMask != 0u) {
-            const int ei = std::countr_zero(boardMask);
-            boardMask &= boardMask - 1u;
-            const MapEntity& entity = world.map.entities[ei];
-            if (entity.active == 0) {
+        Vec2 boardNormal{};
+        float boardDepth = 0.0f;
+        bool boardFound = false;
+        for (int bi = 0; bi < boardCount; ++bi) {
+            const RotatingBoardCollisionFrame& frame = boardFrames[bi];
+            if (n.center.x + r < frame.aabbMin.x || n.center.x - r > frame.aabbMax.x ||
+                n.center.y + r < frame.aabbMin.y || n.center.y - r > frame.aabbMax.y) {
                 continue;
             }
             Vec2 normal{};
             float depth = 0.0f;
-            int boardIndex = -1;
-            if (!CircleRotatingBoardContact(world, n.center, r, Vec2{}, false, normal, depth,
-                                            boardIndex)) {
-                continue;
+            if (CircleRotatingBoardContactFrame(frame, n.center, r, Vec2{}, false, normal,
+                                                depth) &&
+                (!boardFound || depth > boardDepth)) {
+                boardFound = true;
+                boardDepth = depth;
+                boardNormal = normal;
             }
-            if (normal.y <= 0.45f) {
-                continue;
-            }
+        }
+        if (boardFound && boardNormal.y > 0.45f) {
             const float halfPatch = n.radius * 0.85f;
-            const float cMin = std::max(n.center.x - halfPatch, entity.min.x);
-            const float cMax = std::min(n.center.x + halfPatch, entity.max.x);
-            const float lo = (cMin <= cMax) ? cMin : n.center.x;
-            const float hi = (cMin <= cMax) ? cMax : n.center.x;
-            if (!found) {
-                found = true;
-                minX = lo;
-                maxX = hi;
-            } else {
-                minX = std::min(minX, lo);
-                maxX = std::max(maxX, hi);
+            for (int bi = 0; bi < boardCount; ++bi) {
+                const MapEntity& entity = world.map.entities[boardFrames[bi].index];
+                const float cMin = std::max(n.center.x - halfPatch, entity.min.x);
+                const float cMax = std::min(n.center.x + halfPatch, entity.max.x);
+                const float lo = (cMin <= cMax) ? cMin : n.center.x;
+                const float hi = (cMin <= cMax) ? cMax : n.center.x;
+                if (!found) {
+                    found = true;
+                    minX = lo;
+                    maxX = hi;
+                } else {
+                    minX = std::min(minX, lo);
+                    maxX = std::max(maxX, hi);
+                }
             }
         }
     }
@@ -639,28 +664,30 @@ bool HasGroundSupportAtX(const World& world, float x, float surfaceY) {
         if (entity.active == 0) {
             continue;
         }
-        const Vec2 boardCenter{(entity.min.x + entity.max.x) * 0.5f,
-                               (entity.min.y + entity.max.y) * 0.5f};
-        const float c = std::cos(entity.angle);
-        const float s = std::sin(entity.angle);
-        const Vec2 axisX{c, s};
-        const Vec2 axisY{-s, c};
-        const Vec2 rel = Vec2{x, surfaceY} - boardCenter;
-        const float localX = Dot(rel, axisX);
-        const float localY = Dot(rel, axisY);
-        const float hx = entity.halfExtents.x;
-        const float hy = entity.halfExtents.y;
+        // 贴合判定在板的局部坐标中按 L∞ 留出 6px，旋转后世界 AABB 最多外扩 6*sqrt(2)。
+        constexpr float kBoardSupportPad = 6.0f * 1.4142136f;
+        if (x < entity.min.x - kBoardSupportPad || x > entity.max.x + kBoardSupportPad ||
+            surfaceY < entity.min.y - kBoardSupportPad ||
+            surfaceY > entity.max.y + kBoardSupportPad) {
+            continue;
+        }
+        const RotatingBoardCollisionFrame frame = MakeRotatingBoardCollisionFrame(entity, ei);
+        const Vec2 rel = Vec2{x, surfaceY} - frame.center;
+        const float localX = Dot(rel, frame.axisX);
+        const float localY = Dot(rel, frame.axisY);
+        const float hx = frame.hx;
+        const float hy = frame.hy;
         // 板是实体：正面/背面/侧面只要法向朝上且探测点贴近该面，都算实地。
         const float distX = hx - std::fabs(localX);
         const float distY = hy - std::fabs(localY);
         if (std::fabs(localX) <= hx + 6.0f && std::fabs(distY) <= 6.0f) {
-            const Vec2 normal = axisY * (localY >= 0.0f ? 1.0f : -1.0f);
+            const Vec2 normal = frame.axisY * (localY >= 0.0f ? 1.0f : -1.0f);
             if (normal.y > 0.45f) {
                 return true;
             }
         }
         if (std::fabs(localY) <= hy + 6.0f && std::fabs(distX) <= 6.0f) {
-            const Vec2 normal = axisX * (localX >= 0.0f ? 1.0f : -1.0f);
+            const Vec2 normal = frame.axisX * (localX >= 0.0f ? 1.0f : -1.0f);
             if (normal.y > 0.45f) {
                 return true;
             }
@@ -690,6 +717,11 @@ static BodyTileResult ResolveAliveBodyTilesInternal(World& world, Actor& actor, 
                                                     StickBodyCache& cache,
                                                     bool useRootAsPrev = false) {
     BodyTileResult result{};
+    int platformIndices[MAX_MAP_ENTITIES];
+    const int platformCount = GatherActiveEntityIndices(world.map, world.map.movingPlatformMask,
+                                                        platformIndices);
+    RotatingBoardCollisionFrame boardFrames[MAX_MAP_ENTITIES];
+    const int boardCount = GatherRotatingBoardCollisionFrames(world.map, boardFrames);
     for (int iter = 0; iter < 8; ++iter) {
         RefreshStickBodyCacheWithOffset(world, actor, actor.pos - poseAnchor, cache);
         const StickBody& body = cache.body;
@@ -739,40 +771,56 @@ static BodyTileResult ResolveAliveBodyTilesInternal(World& world, Actor& actor, 
                 }
             }
             // D10：移动平台按完整实体 AABB 与身体节点碰撞。
-            Vec2 entityNormal{};
-            float entityDepth = 0.0f;
-            int entityIndex = -1;
-            if (CircleMovingPlatformContact(world, n.center, r, entityNormal, entityDepth,
-                                            entityIndex) &&
-                (!found || entityDepth > bestDepth)) {
-                found = true;
-                bestDepth = entityDepth;
-                bestNormal = entityNormal;
-                bestCenter = n.center;
-                bestPart = n.part;
-                bestLimb = n.limb;
-                bestSide = n.side;
-                bestAlong = n.along;
-                bestMinX = world.map.entities[entityIndex].min.x;
-                bestMaxX = world.map.entities[entityIndex].max.x;
+            for (int pi = 0; pi < platformCount; ++pi) {
+                const MapEntity& entity = world.map.entities[platformIndices[pi]];
+                if (n.center.x + r < entity.min.x || n.center.x - r > entity.max.x ||
+                    n.center.y + r < entity.min.y || n.center.y - r > entity.max.y) {
+                    continue;
+                }
+                Vec2 entityNormal{};
+                float entityDepth = 0.0f;
+                if (!CircleAABBContact(n.center, r, entity.min, entity.max, entityNormal,
+                                       entityDepth)) {
+                    continue;
+                }
+                if (!found || entityDepth > bestDepth) {
+                    found = true;
+                    bestDepth = entityDepth;
+                    bestNormal = entityNormal;
+                    bestCenter = n.center;
+                    bestPart = n.part;
+                    bestLimb = n.limb;
+                    bestSide = n.side;
+                    bestAlong = n.along;
+                    bestMinX = entity.min.x;
+                    bestMaxX = entity.max.x;
+                }
             }
             // 旋转板：对角色按完整实体处理，不可穿过。
-            Vec2 boardNormal{};
-            float boardDepth = 0.0f;
-            int boardIndex = -1;
-            if (CircleRotatingBoardContact(world, n.center, r, actor.vel * DT, false, boardNormal,
-                                           boardDepth, boardIndex) &&
-                (!found || boardDepth > bestDepth)) {
-                found = true;
-                bestDepth = boardDepth;
-                bestNormal = boardNormal;
-                bestCenter = n.center;
-                bestPart = n.part;
-                bestLimb = n.limb;
-                bestSide = n.side;
-                bestAlong = n.along;
-                bestMinX = world.map.entities[boardIndex].min.x;
-                bestMaxX = world.map.entities[boardIndex].max.x;
+            for (int bi = 0; bi < boardCount; ++bi) {
+                const RotatingBoardCollisionFrame& frame = boardFrames[bi];
+                if (n.center.x + r < frame.aabbMin.x || n.center.x - r > frame.aabbMax.x ||
+                    n.center.y + r < frame.aabbMin.y || n.center.y - r > frame.aabbMax.y) {
+                    continue;
+                }
+                Vec2 boardNormal{};
+                float boardDepth = 0.0f;
+                if (!CircleRotatingBoardContactFrame(frame, n.center, r, actor.vel * DT, false,
+                                                     boardNormal, boardDepth)) {
+                    continue;
+                }
+                if (!found || boardDepth > bestDepth) {
+                    found = true;
+                    bestDepth = boardDepth;
+                    bestNormal = boardNormal;
+                    bestCenter = n.center;
+                    bestPart = n.part;
+                    bestLimb = n.limb;
+                    bestSide = n.side;
+                    bestAlong = n.along;
+                    bestMinX = frame.aabbMin.x;
+                    bestMaxX = frame.aabbMax.x;
+                }
             }
         }
         if (!found) {
@@ -950,6 +998,11 @@ Vec2 TranslateActorWithBodyCache(World& world, Actor& actor, StickBodyCache& cac
     const int steps = std::max(1, static_cast<int>(std::ceil(maxComp / kMaxStep)));
     const Vec2 step = delta / static_cast<float>(steps);
     const Vec2 startPos = actor.pos;
+    int platformIndices[MAX_MAP_ENTITIES];
+    const int platformCount = GatherActiveEntityIndices(world.map, world.map.movingPlatformMask,
+                                                        platformIndices);
+    RotatingBoardCollisionFrame boardFrames[MAX_MAP_ENTITIES];
+    const int boardCount = GatherRotatingBoardCollisionFrames(world.map, boardFrames);
 
     auto shiftBody = [&](Vec2 d) {
         for (int i = 0; i < cache.body.count; ++i) {
@@ -996,25 +1049,41 @@ Vec2 TranslateActorWithBodyCache(World& world, Actor& actor, StickBodyCache& cac
                         }
                     }
                 }
-                Vec2 platformNormal{};
-                float platformDepth = 0.0f;
-                int platformIndex = -1;
-                if (CircleMovingPlatformContact(world, n.center, r, platformNormal, platformDepth,
-                                                platformIndex) &&
-                    (!found || platformDepth > bestDepth)) {
-                    found = true;
-                    bestDepth = platformDepth;
-                    bestNormal = platformNormal;
+                for (int pi = 0; pi < platformCount; ++pi) {
+                    const MapEntity& entity = world.map.entities[platformIndices[pi]];
+                    if (n.center.x + r < entity.min.x || n.center.x - r > entity.max.x ||
+                        n.center.y + r < entity.min.y || n.center.y - r > entity.max.y) {
+                        continue;
+                    }
+                    Vec2 platformNormal{};
+                    float platformDepth = 0.0f;
+                    if (!CircleAABBContact(n.center, r, entity.min, entity.max, platformNormal,
+                                           platformDepth)) {
+                        continue;
+                    }
+                    if (!found || platformDepth > bestDepth) {
+                        found = true;
+                        bestDepth = platformDepth;
+                        bestNormal = platformNormal;
+                    }
                 }
-                Vec2 boardNormal{};
-                float boardDepth = 0.0f;
-                int boardIndex = -1;
-                if (CircleRotatingBoardContact(world, n.center, r, actor.vel * DT, false,
-                                               boardNormal, boardDepth, boardIndex) &&
-                    (!found || boardDepth > bestDepth)) {
-                    found = true;
-                    bestDepth = boardDepth;
-                    bestNormal = boardNormal;
+                for (int bi = 0; bi < boardCount; ++bi) {
+                    const RotatingBoardCollisionFrame& frame = boardFrames[bi];
+                    if (n.center.x + r < frame.aabbMin.x || n.center.x - r > frame.aabbMax.x ||
+                        n.center.y + r < frame.aabbMin.y || n.center.y - r > frame.aabbMax.y) {
+                        continue;
+                    }
+                    Vec2 boardNormal{};
+                    float boardDepth = 0.0f;
+                    if (!CircleRotatingBoardContactFrame(frame, n.center, r, actor.vel * DT, false,
+                                                         boardNormal, boardDepth)) {
+                        continue;
+                    }
+                    if (!found || boardDepth > bestDepth) {
+                        found = true;
+                        bestDepth = boardDepth;
+                        bestNormal = boardNormal;
+                    }
                 }
             }
             if (!found) {

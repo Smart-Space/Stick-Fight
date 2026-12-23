@@ -36,6 +36,16 @@ Color WithAlpha(Color color, float strength) {
     return {color.r, color.g, color.b, static_cast<unsigned char>(a)};
 }
 
+struct RenderUnitCircle32 {
+    sf::Vec2 points[32];
+    RenderUnitCircle32() {
+        for (int i = 0; i < 32; ++i) {
+            const float ang = sf::kTwoPi * static_cast<float>(i) / 32.0f;
+            points[i] = {std::cos(ang), std::sin(ang)};
+        }
+    }
+};
+
 Color LerpEntityColor(Color a, Color b, float t) {
     t = sf::Clamp(t, 0.0f, 1.0f);
     return {
@@ -426,8 +436,9 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
         const sf::Vec2 frameCenter = sf::Lerp(sf::MapEntityPrevVisualCenter(entity),
                                               sf::MapEntityVisualCenter(entity), a);
         const sf::Vec2 frameHalf = sf::MapEntityVisualHalfExtents(entity);
-        const float frameC = std::cos(frameAngle);
-        const float frameS = std::sin(frameAngle);
+        const bool frameUnrotated = (frameAngle == 0.0f);
+        const float frameC = frameUnrotated ? 1.0f : std::cos(frameAngle);
+        const float frameS = frameUnrotated ? 0.0f : std::sin(frameAngle);
         const float frameHx = frameHalf.x;
         const float frameHy = frameHalf.y;
         auto ToWorld = [&](float lx, float ly) -> sf::Vec2 {
@@ -492,12 +503,28 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
             if (frameHx <= 0.0f || frameHy <= 0.0f) {
                 continue;
             }
-            DrawQuad(-frameHx, -frameHy, frameHx, frameHy, kSpringBody);
-            const float capSize = 3.0f;
             sf::Vec2 dir = sf::Normalize(entity.springDir);
             if (sf::LengthSq(dir) <= 0.5f) {
                 dir = {0.0f, 1.0f};
             }
+            if (frameUnrotated) {
+                DrawRectangleRec(r, kSpringBody);
+                const float capSize = std::max(1.0f, 3.0f * cam.zoom);
+                if (std::fabs(dir.x) > std::fabs(dir.y)) {
+                    const bool capLeft = dir.x < 0.0f;
+                    DrawRectangleRec({capLeft ? r.x : r.x + r.width - capSize, r.y, capSize,
+                                      r.height},
+                                     kSpringTop);
+                } else {
+                    const bool capTop = dir.y > 0.0f;
+                    DrawRectangleRec({r.x, capTop ? r.y : r.y + r.height - capSize, r.width,
+                                      capSize},
+                                     kSpringTop);
+                }
+                continue;
+            }
+            DrawQuad(-frameHx, -frameHy, frameHx, frameHy, kSpringBody);
+            const float capSize = 3.0f;
             const sf::Vec2 localDir = sf::Rotate(dir, -frameAngle);
             if (std::fabs(localDir.x) > std::fabs(localDir.y)) {
                 if (localDir.x < 0.0f) {
@@ -519,6 +546,46 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
             sf::Vec2 dir = sf::Normalize(entity.spikeDir);
             if (sf::LengthSq(dir) <= 0.5f) {
                 dir = {0.0f, 1.0f};
+            }
+            if (frameUnrotated) {
+                if (std::fabs(dir.x) > std::fabs(dir.y)) {
+                    // 朝左/朝右：竖向排列锯齿，底座在朝向的反侧。
+                    const bool pointLeft = dir.x < 0.0f;
+                    const float baseW = r.width * 0.42f;
+                    const float baseX = pointLeft ? r.x + r.width - baseW : r.x;
+                    const float baseEdgeX = pointLeft ? baseX : baseX + baseW;
+                    const float tipX = pointLeft ? r.x : r.x + r.width;
+                    DrawRectangleRec({baseX, r.y, baseW, r.height}, kSpikeBase);
+                    const int teeth = std::max(1, static_cast<int>(std::lround(h / 10.0f)));
+                    for (int t = 0; t < teeth; ++t) {
+                        const float y0 = r.y + r.height * static_cast<float>(t) /
+                                                   static_cast<float>(teeth);
+                        const float y1 = r.y + r.height * static_cast<float>(t + 1) /
+                                                   static_cast<float>(teeth);
+                        const float mid = (y0 + y1) * 0.5f;
+                        DrawTriangleVisible({tipX, mid}, {baseEdgeX, y0}, {baseEdgeX, y1},
+                                            kSpikeBody);
+                    }
+                } else {
+                    // 朝上/朝下：横向排列锯齿，底座在朝向的反侧。
+                    const bool pointUp = dir.y > 0.0f;
+                    const float baseH = r.height * 0.42f;
+                    const float baseY = pointUp ? r.y + r.height - baseH : r.y;
+                    const float baseEdgeY = pointUp ? baseY : baseY + baseH;
+                    const float tipY = pointUp ? r.y : r.y + r.height;
+                    DrawRectangleRec({r.x, baseY, r.width, baseH}, kSpikeBase);
+                    const int teeth = std::max(1, static_cast<int>(std::lround(w / 10.0f)));
+                    for (int t = 0; t < teeth; ++t) {
+                        const float x0 = r.x + r.width * static_cast<float>(t) /
+                                                   static_cast<float>(teeth);
+                        const float x1 = r.x + r.width * static_cast<float>(t + 1) /
+                                                   static_cast<float>(teeth);
+                        const float mid = (x0 + x1) * 0.5f;
+                        DrawTriangleVisible({mid, tipY}, {x0, baseEdgeY}, {x1, baseEdgeY},
+                                            kSpikeBody);
+                    }
+                }
+                continue;
             }
             const sf::Vec2 localDir = sf::Rotate(dir, -frameAngle);
             if (std::fabs(localDir.x) > std::fabs(localDir.y)) {
@@ -566,6 +633,22 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
             if (sf::LengthSq(dir) <= 0.5f) {
                 dir = (frameHx >= frameHy) ? sf::Vec2{1.0f, 0.0f} : sf::Vec2{0.0f, 1.0f};
             }
+            if (frameUnrotated) {
+                const int rx = static_cast<int>(std::lround(r.x));
+                const int ry = static_cast<int>(std::lround(r.y));
+                const int rw = std::max(1, static_cast<int>(std::lround(r.width)));
+                const int rh = std::max(1, static_cast<int>(std::lround(r.height)));
+                if (std::fabs(dir.x) >= std::fabs(dir.y)) {
+                    const Color left = (dir.x >= 0.0f) ? kAccelLaneTail : kAccelLaneHead;
+                    const Color right = (dir.x >= 0.0f) ? kAccelLaneHead : kAccelLaneTail;
+                    DrawRectangleGradientH(rx, ry, rw, rh, left, right);
+                } else {
+                    const Color top = (dir.y > 0.0f) ? kAccelLaneHead : kAccelLaneTail;
+                    const Color bottom = (dir.y > 0.0f) ? kAccelLaneTail : kAccelLaneHead;
+                    DrawRectangleGradientV(rx, ry, rw, rh, top, bottom);
+                }
+                continue;
+            }
             const sf::Vec2 localDir = sf::Rotate(dir, -frameAngle);
             constexpr int kSegments = 28;
             if (std::fabs(localDir.x) >= std::fabs(localDir.y)) {
@@ -603,15 +686,29 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
             constexpr int kFrameCount =
                 static_cast<int>(sizeof(kWormholeFrames) / sizeof(kWormholeFrames[0]));
             const Color frame = kWormholeFrames[pairIndex % kFrameCount];
+            if (frameUnrotated) {
+                const float cx = r.x + r.width * 0.5f;
+                const float cy = r.y + r.height * 0.5f;
+                const float rx = std::max(2.0f, r.width * 0.5f);
+                const float ry = std::max(2.0f, r.height * 0.5f);
+                DrawEllipse(static_cast<int>(std::lround(cx)), static_cast<int>(std::lround(cy)), rx,
+                            ry, frame);
+                DrawEllipse(static_cast<int>(std::lround(cx)), static_cast<int>(std::lround(cy)),
+                            rx * 0.72f, ry * 0.72f, kWormholeInner);
+                DrawEllipseLines(static_cast<int>(std::lround(cx)), static_cast<int>(std::lround(cy)),
+                                 rx, ry, Color{255, 255, 255, 90});
+                continue;
+            }
             const float rx = std::max(2.0f, frameHx);
             const float ry = std::max(2.0f, frameHy);
             constexpr int kSides = 32;
+            static const RenderUnitCircle32 kUnitCircle;
             auto FillEllipse = [&](float ex, float ey, Color color) {
                 const Vector2 c = ToScreen(0.0f, 0.0f);
                 Vector2 prev = ToScreen(ex, 0.0f);
                 for (int i = 1; i <= kSides; ++i) {
-                    const float ang = sf::kTwoPi * static_cast<float>(i) / static_cast<float>(kSides);
-                    const Vector2 next = ToScreen(ex * std::cos(ang), ey * std::sin(ang));
+                    const sf::Vec2 unit = kUnitCircle.points[i % kSides];
+                    const Vector2 next = ToScreen(ex * unit.x, ey * unit.y);
                     DrawTriangleVisible(c, prev, next, color);
                     prev = next;
                 }
@@ -621,8 +718,8 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
             const Color outline{255, 255, 255, 90};
             Vector2 prev = ToScreen(rx, 0.0f);
             for (int i = 1; i <= kSides; ++i) {
-                const float ang = sf::kTwoPi * static_cast<float>(i) / static_cast<float>(kSides);
-                const Vector2 next = ToScreen(rx * std::cos(ang), ry * std::sin(ang));
+                const sf::Vec2 unit = kUnitCircle.points[i % kSides];
+                const Vector2 next = ToScreen(rx * unit.x, ry * unit.y);
                 DrawLineEx(prev, next, 1.0f, outline);
                 prev = next;
             }

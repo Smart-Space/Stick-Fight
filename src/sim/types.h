@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <type_traits>
 
@@ -333,16 +335,124 @@ inline bool OrientedRectOverlapsBox(Vec2 rectCenter, float rectAngle, Vec2 rectH
     return true;
 }
 
-inline bool MapEntityOverlapsBox(const MapEntity& entity, Vec2 boxCenter, Vec2 boxHalf) {
-    return OrientedRectOverlapsBox(MapEntityVisualCenter(entity), MapEntityVisualAngle(entity),
-                                   MapEntityVisualHalfExtents(entity), boxCenter, boxHalf);
-}
-
 inline bool MapEntityContainsPoint(const MapEntity& entity, Vec2 point, float pad) {
     const Vec2 center = MapEntityVisualCenter(entity);
     const Vec2 half = MapEntityVisualHalfExtents(entity);
-    const Vec2 local = Rotate(point - center, -MapEntityVisualAngle(entity));
+    const float angle = MapEntityVisualAngle(entity);
+    if (angle == 0.0f) {
+        return std::fabs(point.x - center.x) < half.x + pad &&
+               std::fabs(point.y - center.y) < half.y + pad;
+    }
+    const Vec2 local = Rotate(point - center, -angle);
     return std::fabs(local.x) < half.x + pad && std::fabs(local.y) < half.y + pad;
+}
+
+inline bool MapEntityOverlapsBox(const MapEntity& entity, Vec2 boxCenter, Vec2 boxHalf) {
+    const Vec2 center = MapEntityVisualCenter(entity);
+    const Vec2 half = MapEntityVisualHalfExtents(entity);
+    const float angle = MapEntityVisualAngle(entity);
+    if (angle == 0.0f) {
+        return std::fabs(boxCenter.x - center.x) < half.x + boxHalf.x &&
+               std::fabs(boxCenter.y - center.y) < half.y + boxHalf.y;
+    }
+    return OrientedRectOverlapsBox(center, angle, half, boxCenter, boxHalf);
+}
+
+// 旋转板碰撞的预计算帧：同一 tick 内多个身体节点/扫掠点复用，避免在每个节点上
+// 重复 sin/cos，并可用紧致 AABB 做广相剔除。
+struct RotatingBoardCollisionFrame {
+    int index = -1;
+    Vec2 aabbMin{};
+    Vec2 aabbMax{};
+    Vec2 center{};
+    Vec2 axisX{};
+    Vec2 axisY{};
+    float hx = 0.0f;
+    float hy = 0.0f;
+};
+
+inline RotatingBoardCollisionFrame MakeRotatingBoardCollisionFrame(const MapEntity& entity,
+                                                                   int index) {
+    RotatingBoardCollisionFrame frame{};
+    frame.index = index;
+    frame.aabbMin = entity.min;
+    frame.aabbMax = entity.max;
+    frame.center = {(entity.min.x + entity.max.x) * 0.5f,
+                    (entity.min.y + entity.max.y) * 0.5f};
+    const float c = std::cos(entity.angle);
+    const float s = std::sin(entity.angle);
+    frame.axisX = {c, s};
+    frame.axisY = {-s, c};
+    frame.hx = entity.halfExtents.x;
+    frame.hy = entity.halfExtents.y;
+    return frame;
+}
+
+inline bool CircleRotatingBoardContactFrame(const RotatingBoardCollisionFrame& board, Vec2 center,
+                                            float radius, Vec2 motion, bool oneWay,
+                                            Vec2& outNormal, float& outDepth) {
+    const Vec2 rel = center - board.center;
+    const float localX = Dot(rel, board.axisX);
+    const float localY = Dot(rel, board.axisY);
+    const float hx = board.hx;
+    const float hy = board.hy;
+
+    float localNormalX = 0.0f;
+    float localNormalY = 0.0f;
+    float depth = 0.0f;
+    if (oneWay) {
+        if (std::fabs(localX) > hx + radius || localY < 0.0f || localY > hy + radius) {
+            return false;
+        }
+        // 低于正面平面且横向已在板外：属于侧面擦碰，单向平台不阻挡。
+        if (localY < hy && std::fabs(localX) > hx) {
+            return false;
+        }
+        // 朝正面外法向运动时直接穿过（从背面跳上正面、或从正面离开）。
+        // 反向运动（落向正面）和静止接触才参与碰撞。
+        if (Dot(motion, board.axisY) > 0.1f) {
+            return false;
+        }
+        localNormalY = 1.0f;
+        depth = hy + radius - localY;
+    } else {
+        const float qx = Clamp(localX, -hx, hx);
+        const float qy = Clamp(localY, -hy, hy);
+        const float dx = localX - qx;
+        const float dy = localY - qy;
+        const float distSq = dx * dx + dy * dy;
+        if (distSq >= radius * radius) {
+            return false;
+        }
+        if (distSq > 1e-10f) {
+            const float dist = std::sqrt(distSq);
+            localNormalX = dx / dist;
+            localNormalY = dy / dist;
+            depth = radius - dist;
+        } else {
+            const float dl = localX + hx;
+            const float dr = hx - localX;
+            const float db = localY + hy;
+            const float dt = hy - localY;
+            const float m = std::min(std::min(dl, dr), std::min(db, dt));
+            if (m == dt) {
+                localNormalY = 1.0f;
+                depth = radius + dt;
+            } else if (m == db) {
+                localNormalY = -1.0f;
+                depth = radius + db;
+            } else if (m == dl) {
+                localNormalX = -1.0f;
+                depth = radius + dl;
+            } else {
+                localNormalX = 1.0f;
+                depth = radius + dr;
+            }
+        }
+    }
+    outNormal = board.axisX * localNormalX + board.axisY * localNormalY;
+    outDepth = depth;
+    return true;
 }
 
 // Tile collision grid. Row 0 is the bottom row in sim space (Y up).
@@ -367,6 +477,35 @@ struct TileMap {
 };
 static_assert(MAP_MAX_H <= 32, "TileMap row masks assume MAP_MAX_H <= 32");
 static_assert(std::is_trivially_copyable_v<TileMap>, "TileMap must stay trivially copyable");
+
+inline int GatherActiveEntityIndices(const TileMap& map, uint32_t mask, int* outIndices) {
+    int count = 0;
+    while (mask != 0u) {
+        const int i = std::countr_zero(mask);
+        mask &= mask - 1u;
+        if (map.entities[i].active == 0) {
+            continue;
+        }
+        outIndices[count++] = i;
+    }
+    return count;
+}
+
+inline int GatherRotatingBoardCollisionFrames(const TileMap& map,
+                                              RotatingBoardCollisionFrame* outFrames) {
+    int count = 0;
+    uint32_t mask = map.rotatingBoardMask;
+    while (mask != 0u) {
+        const int i = std::countr_zero(mask);
+        mask &= mask - 1u;
+        const MapEntity& entity = map.entities[i];
+        if (entity.active == 0) {
+            continue;
+        }
+        outFrames[count++] = MakeRotatingBoardCollisionFrame(entity, i);
+    }
+    return count;
+}
 
 // Weapon grip handedness used by the arm pose/aim logic.
 enum WeaponGrip : uint8_t {

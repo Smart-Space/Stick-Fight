@@ -80,7 +80,9 @@ Vec2 ClampSpeed(Vec2 v, float maxSpeed) {
     return v;
 }
 
-bool ResolveNodeTiles(const World& world, RagdollNode& node, Vec2& outNormal) {
+bool ResolveNodeTiles(const World& world, RagdollNode& node, Vec2& outNormal,
+                      const int* platformIndices, int platformCount,
+                      const RotatingBoardCollisionFrame* boardFrames, int boardCount) {
     const float r = std::max(0.5f, node.radius);
     const float worldW = static_cast<float>(world.map.width * TILE_SIZE);
     const float worldH = static_cast<float>(world.map.height * TILE_SIZE);
@@ -137,26 +139,42 @@ bool ResolveNodeTiles(const World& world, RagdollNode& node, Vec2& outNormal) {
             }
         }
         // D10：死亡布娃娃节点同样与移动平台碰撞。
-        Vec2 platformNormal{};
-        float platformDepth = 0.0f;
-        int platformIndex = -1;
-        if (CircleMovingPlatformContact(world, node.pos, r, platformNormal, platformDepth,
-                                        platformIndex) &&
-            (!found || platformDepth > bestDepth)) {
-            found = true;
-            bestDepth = platformDepth;
-            bestNormal = platformNormal;
+        for (int pi = 0; pi < platformCount; ++pi) {
+            const MapEntity& entity = world.map.entities[platformIndices[pi]];
+            if (node.pos.x + r < entity.min.x || node.pos.x - r > entity.max.x ||
+                node.pos.y + r < entity.min.y || node.pos.y - r > entity.max.y) {
+                continue;
+            }
+            Vec2 platformNormal{};
+            float platformDepth = 0.0f;
+            if (!CircleAABBContact(node.pos, r, entity.min, entity.max, platformNormal,
+                                   platformDepth)) {
+                continue;
+            }
+            if (!found || platformDepth > bestDepth) {
+                found = true;
+                bestDepth = platformDepth;
+                bestNormal = platformNormal;
+            }
         }
         // 旋转板对布娃娃是完整实体（不可穿过）。
-        Vec2 boardNormal{};
-        float boardDepth = 0.0f;
-        int boardIndex = -1;
-        if (CircleRotatingBoardContact(world, node.pos, r, node.vel * DT, false, boardNormal,
-                                       boardDepth, boardIndex) &&
-            (!found || boardDepth > bestDepth)) {
-            found = true;
-            bestDepth = boardDepth;
-            bestNormal = boardNormal;
+        for (int bi = 0; bi < boardCount; ++bi) {
+            const RotatingBoardCollisionFrame& frame = boardFrames[bi];
+            if (node.pos.x + r < frame.aabbMin.x || node.pos.x - r > frame.aabbMax.x ||
+                node.pos.y + r < frame.aabbMin.y || node.pos.y - r > frame.aabbMax.y) {
+                continue;
+            }
+            Vec2 boardNormal{};
+            float boardDepth = 0.0f;
+            if (!CircleRotatingBoardContactFrame(frame, node.pos, r, node.vel * DT, false,
+                                                 boardNormal, boardDepth)) {
+                continue;
+            }
+            if (!found || boardDepth > bestDepth) {
+                found = true;
+                bestDepth = boardDepth;
+                bestNormal = boardNormal;
+            }
         }
         if (!found) {
             break;
@@ -205,6 +223,11 @@ void SolveConstraintsOnce(RagdollState& r) {
 bool SolveRagdollPositions(const World& world, RagdollState& r, int iterations,
                            bool (&contact)[RAGDOLL_NODE_COUNT],
                            Vec2 (&normals)[RAGDOLL_NODE_COUNT]) {
+    int platformIndices[MAX_MAP_ENTITIES];
+    const int platformCount = GatherActiveEntityIndices(world.map, world.map.movingPlatformMask,
+                                                        platformIndices);
+    RotatingBoardCollisionFrame boardFrames[MAX_MAP_ENTITIES];
+    const int boardCount = GatherRotatingBoardCollisionFrames(world.map, boardFrames);
     bool anyGrounded = false;
     for (int iter = 0; iter < iterations; ++iter) {
         SolveConstraintsOnce(r);
@@ -213,7 +236,8 @@ bool SolveRagdollPositions(const World& world, RagdollState& r, int iterations,
             contact[i] = false;
             normals[i] = {};
             Vec2 normal{};
-            if (ResolveNodeTiles(world, r.nodes[i], normal)) {
+            if (ResolveNodeTiles(world, r.nodes[i], normal, platformIndices, platformCount,
+                                 boardFrames, boardCount)) {
                 contact[i] = true;
                 normals[i] = normal;
                 if (normal.y > 0.45f) {
