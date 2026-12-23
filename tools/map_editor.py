@@ -3665,7 +3665,7 @@ class MapEditorApp:
             dx, dy_tiled = object_direction_tiled(obj, "accel_lane")
             sim_dx, sim_dy = dx, -dy_tiled
             segments = 14
-            if w_px >= h_px:
+            if abs(sim_dx) >= abs(sim_dy):
                 head_right = sim_dx >= 0.0
                 for i in range(segments):
                     t = (i + 0.5) / segments
@@ -3705,6 +3705,14 @@ class MapEditorApp:
                         fill="#1d6b46",
                         font=self._canvas_font(8, "bold"),
                         justify=tk.CENTER,
+                    )
+                elif w_px > self._px(34.0) and h_px > self._px(10.0):
+                    canvas.create_text(
+                        (x0 + x1) * 0.5,
+                        (y0 + y1) * 0.5,
+                        text="↑ 加速" if head_up else "↓ 加速",
+                        fill="#1d6b46",
+                        font=self._canvas_font(8, "bold"),
                     )
         elif kind == "wormhole":
             pair_id = wormhole_pair_id(obj)
