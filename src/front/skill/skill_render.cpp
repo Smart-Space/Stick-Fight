@@ -94,6 +94,56 @@ void DrawThrownWeapon(const World& world, const SkillEntity& entity, Vec2 pos, f
     }
 }
 
+// 旋转激光棍：虚化光影效果，无描边、无实体柄/端帽；多层半透明柔光叠加并带旋转残影。
+void DrawThrownLaserBaton(const World& world, const SkillEntity& entity, Vec2 pos, float alpha,
+                          const Camera& cam, const WorldRenderStyle* style) {
+    const float a = Clamp(alpha, 0.0f, 1.0f);
+    const float angle = WrapAngle(entity.prevAngle + WrapAngle(entity.angle - entity.prevAngle) * a);
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
+    const Color deep = LerpColor(base, Color{8, 10, 18, 255}, 0.30f); // 加深主体色，增强光影存在感
+    const Color core = LerpColor(base, Color{255, 255, 255, 255}, 0.28f); // 偏色亮芯，避免发白
+    const float length = std::max(kWeaponRenderMinLength, entity.length);
+    const float halfLen = length * 0.5f;
+    const float coreW = std::max(1.6f, 2.2f * cam.zoom);
+    const float pulse = 0.92f + 0.08f * std::sin(static_cast<float>(entity.ageTicks) * 0.42f);
+    auto alphaByte = [&](float v) -> unsigned char {
+        return static_cast<unsigned char>(Clamp(v * a * pulse, 0.0f, 255.0f));
+    };
+    auto drawBar = [&](float drawAngle, float width, float drawHalfLen, Color color) {
+        const Vec2 d{std::cos(drawAngle), std::sin(drawAngle)};
+        const Vec2 h = d * drawHalfLen;
+        DrawLineEx(cam.ToScreen(pos - h), cam.ToScreen(pos + h), width, color);
+    };
+
+    // 旋转残影：沿角速度反方向铺开数层半透明虚影，表现能量拖影而不是实体剑身。
+    const float spinSign = (entity.angularVel >= 0.0f) ? 1.0f : -1.0f;
+    for (int i = 3; i >= 1; --i) {
+        const float trailAngle = angle - spinSign * static_cast<float>(i) * 0.11f;
+        const float trailW = coreW * (1.5f - 0.15f * static_cast<float>(i));
+        drawBar(trailAngle, trailW, halfLen * (1.0f - 0.04f * static_cast<float>(i)),
+                Color{deep.r, deep.g, deep.b, alphaByte(42.0f)});
+    }
+
+    // 外层柔光：多层半透明叠加，保持虚化透明感，不做实心填充或深色轮廓。
+    drawBar(angle, coreW * 6.0f, halfLen, Color{deep.r, deep.g, deep.b, alphaByte(32.0f)});
+    drawBar(angle, coreW * 3.4f, halfLen, Color{deep.r, deep.g, deep.b, alphaByte(76.0f)});
+    drawBar(angle, coreW * 1.8f, halfLen, Color{deep.r, deep.g, deep.b, alphaByte(140.0f)});
+    drawBar(angle, coreW * 0.9f, halfLen, Color{base.r, base.g, base.b, alphaByte(210.0f)});
+    // 中心偏色亮芯，模拟光影核心而非实体高光。
+    drawBar(angle, std::max(1.0f, coreW * 0.34f), halfLen * 0.92f,
+            Color{core.r, core.g, core.b, alphaByte(225.0f)});
+
+    // 两端仅保留淡光扩散，不绘制实心端帽。
+    const Vec2 d{std::cos(angle), std::sin(angle)};
+    const Vec2 ends[2] = {pos - d * halfLen, pos + d * halfLen};
+    for (const Vec2& e : ends) {
+        DrawFilledCircle(cam.ToScreen(e), coreW * 1.4f,
+                         Color{deep.r, deep.g, deep.b, alphaByte(38.0f)});
+        DrawFilledCircle(cam.ToScreen(e), coreW * 0.55f,
+                         Color{core.r, core.g, core.b, alphaByte(130.0f)});
+    }
+}
+
 // 抛掷中的盾牌/锤子：圆形武器中心与实体位置重合；锤子按长条武器绕自身中点滚动。
 void DrawThrownShield(const World& world, const SkillEntity& entity, Vec2 pos, float alpha,
                       const Camera& cam, const WorldRenderStyle* style) {
@@ -1499,6 +1549,9 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
             break;
         case SKILL_ENTITY_THROWN_WEAPON:
             DrawThrownWeapon(world, entity, pos, a, cam, style);
+            break;
+        case SKILL_ENTITY_LIGHTSABER_BATON:
+            DrawThrownLaserBaton(world, entity, pos, a, cam, style);
             break;
         case SKILL_ENTITY_CRESCENT_WAVE:
             DrawCrescentWave(world, entity, pos, cam, style);

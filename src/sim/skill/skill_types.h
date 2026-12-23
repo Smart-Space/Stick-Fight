@@ -15,7 +15,7 @@ constexpr int MAX_SKILL_ENTITY_TARGET_TIMERS = 4; // 持续接触间隔伤害计
 enum SkillEntityKind : uint8_t {
     SKILL_ENTITY_NONE = 0,              // 空槽位
     SKILL_ENTITY_LIGHTSABER_ORB = 1,    // 光剑/金箍棒小技能：大光球
-    SKILL_ENTITY_THROWN_WEAPON = 2,     // 小技能：掷出后飞回的武器本体（光剑/飞刀）
+    SKILL_ENTITY_THROWN_WEAPON = 2,     // 小技能：掷出后飞回的武器本体（飞刀）
     SKILL_ENTITY_CRESCENT_WAVE = 3,     // 刀剑类大招：新月形冲击波
     SKILL_ENTITY_PISTOL_BULLET = 4,     // 手枪小技能：抛物线普通子弹
     SKILL_ENTITY_PISTOL_RAY = 5,        // 手枪小技能：直线射线子弹
@@ -50,6 +50,7 @@ enum SkillEntityKind : uint8_t {
     SKILL_ENTITY_PLAYING_CARD_MAGIC = 34,    // 扑克牌小技能2/大招：无限射程，无视地形，持有者色魔法牌
     SKILL_ENTITY_BRUSH_INK_BALL = 35,        // 毛笔小技能1：持有者颜色墨水球（无视地形、与所有实体碰撞、有限射程、带拖尾）
     SKILL_ENTITY_BRUSH_GRAFFITI = 36,        // 毛笔小技能2：随机 3~6 边形空心涂鸦轮廓（有重量的物理实体，弹开内部角色，碰几次伤几次）
+    SKILL_ENTITY_LIGHTSABER_BATON = 37,      // 光剑小技能2：独立抛掷并飞回的旋转激光棍（光剑仍留在手中）
 };
 
 // 激光枪专属技能实体：闪电 / 持续反射细小激光 / 三箭头预警后发射的粗激光。
@@ -60,7 +61,7 @@ struct SkillEntity {
     uint8_t kind = 0;        // SkillEntityKind
     uint8_t ownerIndex = 0;  // 施放者角色槽位（渲染取使用者颜色）
     uint8_t weaponKind = 0;  // 来源武器类型（static_cast<uint8_t>(WeaponKind)）
-    uint8_t phase = 0;       // 投掷光剑阶段：0=飞出，1=飞回
+    uint8_t phase = 0;       // 投掷物阶段：0=飞出，1=飞回
     uint8_t hitMask = 0;     // 已造成伤害的角色位掩码（同一连续接触只结算一次；接触断开后清除对应位，再次接触可再次造成伤害）
     uint8_t hitIntervalTimers[MAX_SKILL_ENTITY_TARGET_TIMERS] = {}; // 持续接触类技能对每个角色的下次间隔伤害倒计时（tick）
     uint8_t spawnHitEffect = 0; // 命中时是否写入 HitEvent 播放既有武器打击特效
@@ -78,9 +79,9 @@ struct SkillEntity {
     Vec2 vel{};              // 当前速度（世界单位/秒）
     Vec2 origin{};           // 生成起点（光球/冲击波轨迹参考，飞剑超时回收位置）
     Vec2 dir{};              // 主飞行/朝向单位向量
-    float angle = 0.0f;      // 投掷光剑当前旋转角（rad，用于滚动视觉）
+    float angle = 0.0f;      // 投掷物当前旋转角（rad，用于滚动视觉）
     float prevAngle = 0.0f;  // 上一 tick 旋转角（渲染最短角插值）
-    float angularVel = 0.0f; // 投掷光剑滚动角速度（rad/s）
+    float angularVel = 0.0f; // 投掷物滚动角速度（rad/s）
     float radius = 0.0f;     // 光球/冲击波碰撞半径（世界单位）
     float length = 0.0f;     // 投掷武器长度（渲染与刃部采样用，世界单位）
     float bladeRadius = 0.0f; // 投掷武器刃部碰撞半径（世界单位）

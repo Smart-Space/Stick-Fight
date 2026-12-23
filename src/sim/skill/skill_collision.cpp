@@ -50,6 +50,7 @@ SkillCollisionDesc ResolveSkillCollisionDesc(uint8_t kind) {
         d.mass = 1.8f;
         break;
     case SKILL_ENTITY_THROWN_WEAPON:
+    case SKILL_ENTITY_LIGHTSABER_BATON:
         d.layer = kThrownWeaponLayer;
         d.shape = SCS_SPIN_CAPSULE;
         d.flags = SCF_THROWN_WEAPON | SCF_RING_BOUNCE;

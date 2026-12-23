@@ -159,10 +159,10 @@ bool FindSpinningBladeBodyOverlap(const World& world, const Actor& actor, Vec2 c
     return found;
 }
 
-// 把掷出的光剑收回持有者手里（或超时消失）：恢复手持状态并同步捕获瞬间的旋转，
-// 使重新出现的武器延续滚动角速度而不是瞬间跳角。
+// 把掷出的武器（飞刀）收回持有者手里（或超时消失）：恢复手持状态并同步捕获瞬间的旋转，
+// 使重新出现的武器延续滚动角速度而不是瞬间跳角。独立激光棍只回收实体，不影响手持光剑。
 void FinishThrownWeapon(World& world, SkillEntity& entity, bool caught) {
-    if (IsValidActorIndex(entity.ownerIndex)) {
+    if (entity.kind == SKILL_ENTITY_THROWN_WEAPON && IsValidActorIndex(entity.ownerIndex)) {
         Actor& owner = world.actors[entity.ownerIndex];
         if (owner.weaponThrown != 0) {
             owner.weaponThrown = 0;
@@ -181,6 +181,10 @@ void FinishThrownWeapon(World& world, SkillEntity& entity, bool caught) {
         }
     }
     entity.active = 0;
+}
+
+bool IsThrownProjectileKind(uint8_t kind) {
+    return kind == SKILL_ENTITY_THROWN_WEAPON || kind == SKILL_ENTITY_LIGHTSABER_BATON;
 }
 
 void DeactivateSkillEntity(SkillEntity& entity) {
@@ -744,7 +748,7 @@ void ResolveCrescentWaveSkillEntityPush(World& world, int selfIndex, SkillEntity
 // 投掷光剑 vs 其他角色手中的武器：可以碰撞，影响投掷光剑与对方武器的速度/角速度。
 // 每个目标武器每次投掷只触发一次碰撞反应（weaponHitMask 去重）。
 void ResolveThrownVsHeldWeapons(World& world, SkillEntity& thrown) {
-    if (thrown.kind != SKILL_ENTITY_THROWN_WEAPON) {
+    if (!IsThrownProjectileKind(thrown.kind)) {
         return;
     }
     const Vec2 thrownDir = {std::cos(thrown.angle), std::sin(thrown.angle)};
@@ -1504,10 +1508,10 @@ void StepSkillEntities(World& world) {
             continue;
         }
 
-        if (entity.kind == SKILL_ENTITY_THROWN_WEAPON) {
+        if (IsThrownProjectileKind(entity.kind)) {
             if (entity.phase == 0) {
                 // 掷出阶段：按出手时的线速度/角速度做物理推进；没有固定转速，
-                // 是否旋转取决于出手时继承的光剑角速度与途中碰撞。
+                // 是否旋转取决于出手时的角速度与途中碰撞。
                 entity.pos += entity.vel * DT;
                 entity.traveled += Length(entity.vel) * DT;
                 entity.angle = WrapAngle(entity.angle + entity.angularVel * DT);

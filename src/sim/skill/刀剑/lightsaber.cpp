@@ -13,25 +13,26 @@ namespace {
 constexpr float kLightsaberOrbProbabilityFallback = 40.0f; // JSON 未配置概率时的光球概率（%）
 constexpr int kLightsaberOrbDamageFallback = 14;           // JSON 未配置时的光球伤害
 constexpr float kLightsaberOrbSpeed = 430.0f;              // 光球飞行速度（世界单位/秒）
-constexpr float kLightsaberOrbMaxDistance = 720.0f;        // 光球飞行最大距离（世界单位）
+constexpr float kLightsaberOrbMaxDistance = 360.0f;        // 光球飞行最大距离（世界单位，原 720 减半）
 constexpr float kLightsaberOrbRadius = 24.0f;              // 大光球碰撞/渲染半径（世界单位）
 constexpr int kLightsaberOrbMaxLifeTicks = 600;            // 光球安全存活上限（10 秒）
 constexpr float kLightsaberOrbKnockback = 1000.0f;          // 光球命中击退冲量
 
-// 光剑小技能：60% 掷出光剑并飞回（M）。
-constexpr int kLightsaberThrowDamageFallback = 10;      // JSON 未配置时的飞剑伤害
+// 光剑小技能：60% 掷出独立旋转激光棍并飞回（M），光剑仍留在手中。
+constexpr int kLightsaberThrowDamageFallback = 10;      // JSON 未配置时的激光棍伤害
 constexpr float kLightsaberThrowSpeed = 520.0f;         // 掷出初速度（世界单位/秒）
 constexpr float kLightsaberThrowMaxDistance = 340.0f;   // 掷出最大距离（世界单位）
 constexpr float kLightsaberThrowReturnSpeed = 600.0f;   // 飞回速度（世界单位/秒）
-constexpr float kLightsaberThrowCatchRadius = 16.0f;    // 回到手心的捕获半径（世界单位）
-constexpr int kLightsaberThrowMaxLifeTicks = 450;       // 飞出+飞回总存活上限（）
-constexpr float kLightsaberThrowBladeRadiusMin = 2.0f;  // 刃部碰撞半径下限（世界单位）
+constexpr float kLightsaberThrowCatchRadius = 16.0f;    // 回到持有者手心的捕获半径（世界单位）
+constexpr int kLightsaberThrowMaxLifeTicks = 450;       // 飞出+飞回总存活上限（tick）
+constexpr float kLightsaberThrowBladeRadiusMin = 2.0f;  // 激光棍碰撞半径下限（世界单位）
 constexpr float kLightsaberWeaponLengthMin = 4.0f;      // 武器长度下限（世界单位）
 
-// 投掷光剑物理模拟参数（不设固定旋转/固定角速度，全部由出手状态与碰撞驱动）。
-constexpr float kLightsaberThrowAngularInherit = 1.0f;     // 出手角速度继承倍率（1=继承当前光剑角速度，0=不旋转）
+// 旋转激光棍物理模拟参数（独立于手持光剑，带基础自旋并由碰撞影响角速度）。
+constexpr float kLightsaberThrowAngularInherit = 1.0f;     // 出手角速度继承倍率（1=继承当前光剑角速度，0=不继承）
+constexpr float kLightsaberBatonSpinBias = 14.0f;          // 抛出激光棍的基础自旋角速度（rad/s）
 constexpr float kLightsaberThrowAngularDamping = 0.25f;    // 飞行角速度阻尼（1/s）
-constexpr float kLightsaberThrowAngularSpeedLimit = 24.0f; // 投掷光剑角速度上限（rad/s）
+constexpr float kLightsaberThrowAngularSpeedLimit = 24.0f; // 投掷激光棍角速度上限（rad/s）
 constexpr float kLightsaberThrowReturnSteerAccel = 2600.0f; // 飞回阶段追手转向加速度（世界单位/秒²）
 constexpr float kLightsaberThrowRestitution = 0.45f;       // 撞角色/武器时的速度恢复系数（0..1）
 constexpr float kLightsaberThrowCollisionSpin = 0.0025f;   // 碰撞接触力转旋转的响应系数（rad/s per impulse）
@@ -96,9 +97,6 @@ bool ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& 
     if (actor.active == 0 || actor.dead != 0) {
         return false;
     }
-    if (actor.weaponThrown != 0) {
-        return false; // 光剑离手飞行期间不重复触发，等飞回手中后再按 M
-    }
 
     // 施放方向取持武器手的小臂指向（elbow -> hand），不是光剑的二级摆方向。
     Vec2 handPos{};
@@ -150,8 +148,9 @@ bool ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& 
         return true;
     }
 
-    // 60% 分支：把光剑本身沿手方向掷出去，飞出一段距离后再飞回手里。
-    // 初始旋转取出手时的光剑角度/角速度，不强制旋转；途中碰撞会改变速度和角速度。
+    // 60% 分支：抛出独立的旋转激光棍，飞出一段距离后再飞回持有者。
+    // 光剑始终留在手中，因此施放期间普通攻击与大招都不受影响。
+    // 激光棍初速度沿手方向，基础自旋叠加出手光剑角速度，途中碰撞会改变速度和角速度。
     SkillEntity* entity = SpawnSkillEntity(world);
     if (entity == nullptr) {
         return false;
@@ -160,7 +159,7 @@ bool ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& 
     const float throwLength = std::max(kLightsaberWeaponLengthMin, actor.weaponTuning.length);
     const float releaseSwordAngle = WrapAngle(actor.weaponPose.angle); // 出手时的光剑角度
     const Vec2 releaseSwordDir = {std::cos(releaseSwordAngle), std::sin(releaseSwordAngle)};
-    entity->kind = SKILL_ENTITY_THROWN_WEAPON;
+    entity->kind = SKILL_ENTITY_LIGHTSABER_BATON;
     ConfigureSkillCollision(*entity);
     entity->ownerIndex = static_cast<uint8_t>(actorIndex);
     entity->weaponKind = static_cast<uint8_t>(WeaponKind::Lightsaber);
@@ -180,7 +179,7 @@ bool ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& 
     entity->angle = releaseSwordAngle;
     entity->prevAngle = entity->angle;
     entity->angularVel = Clamp(
-        actor.weaponPose.angularVel * kLightsaberThrowAngularInherit,
+        actor.weaponPose.angularVel * kLightsaberThrowAngularInherit + kLightsaberBatonSpinBias,
         -kLightsaberThrowAngularSpeedLimit, kLightsaberThrowAngularSpeedLimit);
     entity->angularDamping = kLightsaberThrowAngularDamping;
     entity->angularSpeedLimit = kLightsaberThrowAngularSpeedLimit;
@@ -196,7 +195,6 @@ bool ActivateLightsaberSmall(World& world, int actorIndex, const StickSkeleton& 
     entity->maxDistance = kLightsaberThrowMaxDistance;
     entity->returnSpeed = kLightsaberThrowReturnSpeed;
     entity->catchRadius = kLightsaberThrowCatchRadius;
-    actor.weaponThrown = 1; // 离手期间隐藏手持武器并禁用普通刃部接触
     return true;
 }
 
@@ -210,31 +208,15 @@ bool ActivateLightsaberUltimate(World& world, int actorIndex, const StickSkeleto
     }
     const int damage = ResolveUltDamage(actor);
 
-    // 光剑大招不因光剑离手而被拦：始终以光剑为中心发射。
-    // 起点：光剑掷出时取飞行中的光剑实体位置；在手时取剑身中点。
+    // 光剑始终留在手中：大招始终从当前手持光剑剑身中点发射。
     Vec2 handPos{};
     Vec2 handDir{};
     SolveWeaponHandAim(actor, skeleton, handPos, handDir);
     const float swordLength = std::max(kLightsaberWeaponLengthMin, actor.weaponTuning.length);
-    Vec2 origin{};
-    bool resolved = false;
-    if (actor.weaponThrown != 0) {
-        for (int i = 0; i < MAX_SKILL_ENTITIES; ++i) {
-            const SkillEntity& entity = world.skillEntities[i];
-            if (entity.active != 0 && entity.kind == SKILL_ENTITY_THROWN_WEAPON &&
-                entity.ownerIndex == static_cast<uint8_t>(actorIndex)) {
-                origin = entity.pos; // 起点：飞行中的光剑位置
-                resolved = true;
-                break;
-            }
-        }
-    }
-    if (!resolved) {
-        const Vec2 swordDir{std::cos(actor.weaponPose.angle), std::sin(actor.weaponPose.angle)};
-        origin = handPos + swordDir * (swordLength * 0.5f); // 起点：剑身中点
-    }
+    const Vec2 swordDir{std::cos(actor.weaponPose.angle), std::sin(actor.weaponPose.angle)};
+    const Vec2 origin = handPos + swordDir * (swordLength * 0.5f); // 起点：剑身中点
 
-    // 方向：持有者的小臂指向（不跟光剑的飞行/旋转方向），与光剑位置平行即可。
+    // 方向：持有者的小臂指向（不跟光剑指向/激光棍的飞行/旋转方向）。
     const Vec2 baseDir =
         (LengthSq(handDir) > 1e-6f) ? handDir : Vec2{static_cast<float>(actor.facing >= 0 ? 1 : -1), 0.0f};
 
