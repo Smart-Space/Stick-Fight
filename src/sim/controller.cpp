@@ -167,6 +167,11 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
             a.coyoteTicks = 0;
             a.jumpBufferTicks = 0;
             a.jumpCharge = 0;
+            a.jumpActive = 1; // 标记为主动起跳：仅本次滞空允许 A/D 空中翻滚
+            // 每次新的主动起跳都重新允许一次翻滚（含空中蹬墙/加速通道再次蓄力起跳）。
+            a.pose.jumpRollActive = 0;
+            a.pose.jumpRollUsed = 0;
+            a.pose.jumpRollElbowSign = 0;
             grounded = false;
         }
 
@@ -207,6 +212,7 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
 
     if (groundedAny) {
         a.onGround = 1;
+        a.jumpActive = 0; // 落地结束主动起跳状态，后续仅按普通空中模式
     }
     if (landImpact > a.landingImpact) {
         a.landingImpact = landImpact;

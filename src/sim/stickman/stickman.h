@@ -48,6 +48,15 @@ struct StickPose {
     uint8_t bodyTipping = 0; // 1 = 正从平台边缘倾覆，直到离开平台
     int8_t bodyTipDir = 0;   // 倾覆方向：+1 向右，-1 向左
 
+    // 主动起跳空中翻滚（A/D）：角色本体绕髋部完整翻一圈，手臂/武器仍由独立瞄准保持指向。
+    uint8_t jumpRollActive = 0;    // 翻滚进行中
+    uint8_t jumpRollUsed = 0;      // 本次主动起跳已经触发过翻滚（每次起跳一次）
+    int8_t jumpRollDir = 0;        // +1 = D（顺时针向前翻），-1 = A（逆时针向后翻）
+    int8_t jumpRollElbowSign = 0;  // 翻滚期间固定瞄准肘弯曲侧，避免本地指向翻转带动武器抖动
+    float jumpRollElapsed = 0.0f;  // 翻滚已用动作时间（秒）
+    float jumpRollStartAngle = 0.0f; // 开始翻滚时的 bodyAngle
+    float jumpRollSweep = 0.0f;    // 本次翻滚总角度（带符号，结束回到直立）
+
     uint8_t groundedLast = 0;
 
     // 膝盖弯曲方向：0 = 静止正面对称外张；+1/-1 = 行走侧视平面内双膝朝该方向弯。

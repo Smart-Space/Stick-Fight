@@ -417,7 +417,15 @@ void InitRagdoll(World& world, int actorIndex, Vec2 fallDir) {
     actor.jumpCharge = 0;
     actor.jumpBufferTicks = 0;
     actor.coyoteTicks = 0;
+    actor.jumpActive = 0;
     actor.prevButtons = 0;
+    actor.pose.jumpRollActive = 0;
+    actor.pose.jumpRollUsed = 0;
+    actor.pose.jumpRollDir = 0;
+    actor.pose.jumpRollElbowSign = 0;
+    actor.pose.jumpRollElapsed = 0.0f;
+    actor.pose.jumpRollStartAngle = 0.0f;
+    actor.pose.jumpRollSweep = 0.0f;
     actor.weaponContactMask = 0;
     actor.weaponHitMask = 0;
     actor.onGround = 0;

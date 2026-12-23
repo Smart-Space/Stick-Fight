@@ -356,6 +356,7 @@ void DrawUi(World& world, Tuning& liveTune, WeaponDB& weapons, const AbilityDB& 
     ImGui::DragFloat("Recover damping", &liveTune.bodyRecoverDamping, 0.5f, 0.0f, 80.0f, "%.1f");
     ImGui::DragFloat("Air tumble damping", &liveTune.bodyAirDamping, 0.05f, 0.0f, 5.0f, "%.2f");
     ImGui::SliderFloat("Collision spin", &liveTune.bodyCollisionSpin, 0.0f, 2.0f, "%.2f");
+    ImGui::SliderFloat("Jump roll duration (s)", &liveTune.jumpRollDuration, 0.15f, 1.5f, "%.2f");
 
     ImGui::PopItemWidth();
     if (ImGui::Button("Save tuning")) {

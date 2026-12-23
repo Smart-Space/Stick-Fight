@@ -199,6 +199,7 @@ struct Tuning {
     float bodyRecoverDamping = 18.0f;    // 落地回正阻尼（1/s）
     float bodyAirDamping = 0.25f;      // 空中翻滚角速度阻尼（1/s）
     float bodyCollisionSpin = 0.5f;    // 空中身体撞击转化为翻滚角速度的比例
+    float jumpRollDuration = 0.5f;     // 主动蓄力起跳中按 A/D 翻滚一圈的时长（秒，随 worldSpeed 缩放）
 };
 static_assert(std::is_trivially_copyable_v<Tuning>, "Tuning must be POD-like");
 
@@ -569,6 +570,9 @@ struct Actor {
     int coyoteTicks = 0;
     int jumpBufferTicks = 0;
     int jumpCharge = 0; // 0..JUMP_CHARGE_TICKS，蓄力进行中
+    // 1 = 本次滞空来自主动蓄力起跳（仅此时 A/D 触发空中翻滚）；落地/死亡/外部弹射清零，
+    // 普通走下平台或被击飞的滞空保持原有倾覆/翻滚模式。
+    uint8_t jumpActive = 0;
 
     int hp = 100;
     int maxHp = 100;

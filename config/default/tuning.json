@@ -30,6 +30,7 @@
   "idleStepThreshold": 1.5,
   "jumpBufferTicks": 8,
   "jumpHoldGravityMul": 0.44999998807907104,
+  "jumpRollDuration": 0.9,
   "jumpVel": 505.0,
   "landSquashImpulse": 1.0499999523162842,
   "legLen": 31.0,

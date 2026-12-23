@@ -599,7 +599,10 @@ void StepWeapon(World& world, int actorIndex) {
     const float stiffness = std::max(0.0f, wt.followStiffness) * tight;
     const float damping = std::max(0.0f, wt.followDamping) * tight;
     const float gravityScale = std::max(0.0f, wt.gravityScale);
-    const float accelCoupling = std::max(0.0f, wt.accelCoupling);
+    // 主动起跳翻滚时手虽然保持指向不变，但肩部绕髋部公转会让握点产生很大的向心加速度；
+    // 此时关闭握点加速度耦合，避免武器被身体旋转甩偏，保持原来的世界指向。
+    const float accelCoupling =
+        (sp.jumpRollActive != 0) ? 0.0f : std::max(0.0f, wt.accelCoupling);
     const float g = std::max(0.0f, t.gravity);
     const float target = WeaponTargetAngle(actor);
 

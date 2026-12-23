@@ -1436,6 +1436,7 @@ void StepMapTriggers(World& world) {
                 actor.coyoteTicks = 0;
                 actor.jumpBufferTicks = 0;
                 actor.jumpCharge = 0;
+                actor.jumpActive = 0; // 弹簧弹射属于外部滞空，不触发主动起跳翻滚
             }
         } else if (entity.type == MAP_ENTITY_SPIKE) {
             for (int ai = 0; ai < MAX_ACTORS; ++ai) {
@@ -1471,6 +1472,7 @@ void StepMapTriggers(World& world) {
                 }
                 actor.vel += tangent * (side * kSpikeKnockbackSide);
                 actor.onGround = 0;
+                actor.jumpActive = 0; // 尖刺击飞属于外部滞空
                 if (actor.hp <= 0 && actor.dead == 0) {
                     const Vec2 ragdollDir = tangent * side;
                     InitRagdoll(world, ai, LengthSq(ragdollDir) > 0.5f ? ragdollDir : normal);

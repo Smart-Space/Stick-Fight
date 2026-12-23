@@ -108,7 +108,7 @@ float ElbowSignForAim(Vec2 aimDir, int side) {
 //   小臂竖直向下；运动过程中仍是完整的双摆摆动。
 // - WASD 指向：单手武器只有持握手上臂+小臂被 IK 弹簧驱动，另一只手保持双摆物理（自然向后飘）；
 //   双手武器两只手分别握在平行于指向的握点上，保持固定的上臂夹角且手连线平行于指向。
-void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p) {
+void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p, bool holdElbowSide) {
     // 手臂双摆/指向弹簧/颤抖都按人物动作时间积分：worldSpeed 变慢时手臂动画同步变慢。
     const float dt = DT * MotionScale(t);
     const bool left = Held(actor.prevButtons, BTN_LEFT);
@@ -198,7 +198,18 @@ void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p) {
             const float aimReach = Clamp(t.armAimReach, 0.50f, 0.999f) * armLen;
             const Vec2 handTarget = shoulderCenter + aimDir * aimReach;
             Vec2 elbow{};
-            SolveKnee(shoulderCenter, handTarget, segLen, segLen, ElbowSignForAim(aimDir, weaponHand), &elbow);
+            // 主动起跳翻滚期间固定肘弯曲侧：否则 bodyAngle 每转一圈 aimDir（本地角）
+            // 会扫过肘侧切换阈值，两个 IK 解的微小差异会让手/武器指向来回跳动。
+            float elbowSign = ElbowSignForAim(aimDir, weaponHand);
+            if (holdElbowSide) {
+                if (p.jumpRollElbowSign == 0) {
+                    p.jumpRollElbowSign = static_cast<int8_t>(elbowSign);
+                }
+                elbowSign = static_cast<float>(p.jumpRollElbowSign);
+            } else {
+                p.jumpRollElbowSign = 0;
+            }
+            SolveKnee(shoulderCenter, handTarget, segLen, segLen, elbowSign, &elbow);
             targetUpper[weaponHand] = std::atan2(elbow.y - shoulderCenter.y, elbow.x - shoulderCenter.x);
             targetFore[weaponHand] = std::atan2(handTarget.y - elbow.y, handTarget.x - elbow.x);
             aimWeight[weaponHand] = p.armHold;
@@ -671,6 +682,13 @@ void InitStickPose(const World& world, Actor& actor) {
     p.bodyAngVel = 0.0f;
     p.bodyTipping = 0;
     p.bodyTipDir = 0;
+    p.jumpRollActive = 0;
+    p.jumpRollUsed = 0;
+    p.jumpRollDir = 0;
+    p.jumpRollElbowSign = 0;
+    p.jumpRollElapsed = 0.0f;
+    p.jumpRollStartAngle = 0.0f;
+    p.jumpRollSweep = 0.0f;
     p.groundedLast = 0;
     float restUpper[2] = {};
     ArmRestUpperAngles(t, 0.0f, restUpper);
@@ -724,6 +742,21 @@ void StepStickPose(World& world, int actorIndex) {
     const float ratio = Clamp(t.hipHeightRatio, 0.2f, 0.96f);
     const bool rawGrounded = actor.onGround != 0;
     const bool justLanded = rawGrounded && p.groundedLast == 0;
+
+    // 主动起跳空中翻滚：仅当滞空来自蓄力起跳（actor.jumpActive）时生效；
+    // 普通走下平台/被击飞等滞空（jumpActive=0）保持原有倾覆/翻滚模式。
+    if (actor.jumpActive == 0 || rawGrounded) {
+        p.jumpRollActive = 0;
+        p.jumpRollUsed = 0;
+        p.jumpRollDir = 0;
+        p.jumpRollElbowSign = 0;
+        p.jumpRollElapsed = 0.0f;
+        p.jumpRollStartAngle = 0.0f;
+        p.jumpRollSweep = 0.0f;
+    }
+    const int rollAxis = (Held(actor.prevButtons, BTN_RIGHT) ? 1 : 0) -
+                         (Held(actor.prevButtons, BTN_LEFT) ? 1 : 0);
+    bool rollDrivenThisTick = false;
 
     // 用候选根位移构建世界骨架，计算整体重心与平台顶面支撑区间。
     float supportMinX = 0.0f;
@@ -813,10 +846,44 @@ void StepStickPose(World& world, int actorIndex) {
         p.bodyAngle = WrapAngle(p.bodyAngle + p.bodyAngVel * dt);
         recovering = (std::fabs(err) > 0.12f || std::fabs(p.bodyAngVel) > 0.8f);
     } else {
-        // 空中翻滚：保持角速度（轻微空气阻尼），落地后由上面的回正弹簧接管。
-        const float damp = Clamp(t.bodyAirDamping, 0.0f, 20.0f);
-        p.bodyAngVel = Clamp(p.bodyAngVel * std::max(0.0f, 1.0f - damp * dt), -10.0f, 10.0f);
-        p.bodyAngle = WrapAngle(p.bodyAngle + p.bodyAngVel * dt);
+        // 主动起跳中按 A/D：本体绕髋部完整翻滚一圈（D 顺时针前翻，A 逆时针后翻）。
+        // 本函数只改 bodyAngle/bodyAngVel；手臂与武器的世界指向由 UpdateArmPhysics /
+        // WeaponTargetAngle 里对 bodyAngle 的补偿保持不变。每次主动起跳最多翻滚一次。
+        if (actor.jumpActive != 0 && p.jumpRollActive == 0 && p.jumpRollUsed == 0 &&
+            rollAxis != 0) {
+            const int dir = (rollAxis > 0) ? 1 : -1;
+            const float startAngle = WrapAngle(p.bodyAngle);
+            p.jumpRollActive = 1;
+            p.jumpRollDir = static_cast<int8_t>(dir);
+            p.jumpRollElapsed = 0.0f;
+            p.jumpRollStartAngle = startAngle;
+            // 从当前倾角出发翻到 ±2π（直立），翻滚结束时不会留下残余倾角。
+            p.jumpRollSweep = (dir > 0) ? (kTwoPi - startAngle) : (-kTwoPi - startAngle);
+        }
+        if (p.jumpRollActive != 0) {
+            rollDrivenThisTick = true;
+            const float duration = std::max(0.05f, t.jumpRollDuration);
+            p.jumpRollElapsed += dt;
+            const float u = Clamp(p.jumpRollElapsed / duration, 0.0f, 1.0f);
+            const float eased = u * u * (3.0f - 2.0f * u);
+            p.bodyAngle = WrapAngle(p.jumpRollStartAngle + p.jumpRollSweep * eased);
+            p.bodyAngVel =
+                Clamp(p.jumpRollSweep * (6.0f * u * (1.0f - u) / duration), -24.0f, 24.0f);
+            if (u >= 1.0f) {
+                p.bodyAngle = 0.0f;
+                p.bodyAngVel = 0.0f;
+                p.jumpRollActive = 0;
+                p.jumpRollUsed = 1;
+                p.jumpRollDir = 0;
+            }
+        } else {
+            // 普通空中翻滚（或主动起跳未按 A/D）：保持角速度（轻微空气阻尼），
+            // 落地后由上面的回正弹簧接管。
+            const float damp = Clamp(t.bodyAirDamping, 0.0f, 20.0f);
+            p.bodyAngVel =
+                Clamp(p.bodyAngVel * std::max(0.0f, 1.0f - damp * dt), -10.0f, 10.0f);
+            p.bodyAngle = WrapAngle(p.bodyAngle + p.bodyAngVel * dt);
+        }
     }
 
     const float groundY = actor.pos.y - ACTOR_HALF_H;
@@ -907,7 +974,20 @@ void StepStickPose(World& world, int actorIndex) {
     if (p.torsoLean >= 1.2f && p.torsoLeanVel > 0.0f) p.torsoLeanVel = 0.0f;
     if (p.torsoLean <= -1.2f && p.torsoLeanVel < 0.0f) p.torsoLeanVel = 0.0f;
 
-    UpdateArmPhysics(t, actor, p);
+    // 主动翻滚时把手/武器从“随身体局部旋转”中解耦：手臂角同步补偿本 tick 的
+    // bodyAngle 增量，使世界指向保持连续；否则高角速度下瞄准弹簧会明显滞后于身体旋转。
+    // 武器角度在 WeaponTargetAngle 中已同步减去 bodyAngle，因此武器也保持原指向。
+    if (rollDrivenThisTick) {
+        const float bodyDelta = WrapAngle(p.bodyAngle - p.prevBodyAngle);
+        if (bodyDelta != 0.0f) {
+            for (int s = 0; s < 2; ++s) {
+                p.armUpperAngle[s] = WrapAngle(p.armUpperAngle[s] + bodyDelta);
+                p.armForeAngle[s] = WrapAngle(p.armForeAngle[s] + bodyDelta);
+            }
+        }
+    }
+
+    UpdateArmPhysics(t, actor, p, rollDrivenThisTick);
 
     p.groundedLast = grounded ? 1 : 0;
     actor.landingImpact = 0.0f;
