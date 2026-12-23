@@ -107,7 +107,7 @@ void DrawThrownLaserBaton(const World& world, const SkillEntity& entity, Vec2 po
     const float coreW = std::max(1.6f, 2.2f * cam.zoom);
     const float pulse = 0.92f + 0.08f * std::sin(static_cast<float>(entity.ageTicks) * 0.42f);
     auto alphaByte = [&](float v) -> unsigned char {
-        return static_cast<unsigned char>(Clamp(v * a * pulse, 0.0f, 255.0f));
+        return static_cast<unsigned char>(Clamp(v * pulse, 0.0f, 255.0f));
     };
     auto drawBar = [&](float drawAngle, float width, float drawHalfLen, Color color) {
         const Vec2 d{std::cos(drawAngle), std::sin(drawAngle)};
