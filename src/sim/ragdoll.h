@@ -59,12 +59,14 @@ struct RagdollState {
     int constraintCount = 0;
     uint8_t active = 0;
     uint8_t grounded = 0;
+    uint8_t headDetached = 0; // 1 = 被大招击杀断头：头部不受颈部/躯干约束，独立做刚体物理
 };
 static_assert(std::is_trivially_copyable_v<RagdollState>, "RagdollState must stay trivially copyable");
 
 // 由当前站立/行走/翻滚姿态初始化布娃娃并标记死亡（一局内不可逆，直到 WorldInit）。
 // fallDir 只用于给身体一个倒向（不改变中心水平速度），使站立死亡也会自然瘫倒。
-void InitRagdoll(World& world, int actorIndex, Vec2 fallDir);
+// decapitate=true（被大招击杀）时不连接头部约束，并让头部沿 fallDir 被额外击飞。
+void InitRagdoll(World& world, int actorIndex, Vec2 fallDir, bool decapitate = false);
 
 // 布娃娃积分、距离约束、地形约束与速度更新；每 tick 在角色碰撞前调用。
 void StepRagdoll(World& world, int actorIndex);

@@ -265,7 +265,8 @@ void ApplyBowHitDamage(World& world, SkillEntity& entity, int targetIndex, Vec2 
     const uint8_t bit = static_cast<uint8_t>(1u << targetIndex);
     entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
     skill::ApplySkillDamage(world, entity.ownerIndex, targetIndex, entity.damage, point, normal,
-                            entity.weaponKind, entity.spawnHitEffect != 0);
+                            entity.weaponKind, entity.spawnHitEffect != 0,
+                            entity.isUltimate != 0);
     if (entity.knockback > 0.0f && LengthSq(impulseDir) > 1e-8f) {
         const Vec2 dir = Normalize(impulseDir);
         ApplyActorBodyImpulse(world, targetIndex, dir * (entity.knockback * entity.knockbackScale),
@@ -547,6 +548,7 @@ bool ActivateBowUltimate(World& world, int actorIndex, const StickSkeleton& skel
         const Vec2 dir{base.x * c - base.y * s, base.x * s + base.y * c};
         InitBowLaserEntity(world, *spawned[i], actorIndex, origin, dir, kBowLaserUltRadius,
                            BowUltDamage(actor), kBowLaserUltKnockback, 0.0f, 1);
+        spawned[i]->isUltimate = 1; // 弓箭大招激光箭：致命击杀会断头
     }
     return true;
 }

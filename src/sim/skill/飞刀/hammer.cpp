@@ -134,7 +134,7 @@ void ApplyHammerLightningDamage(World& world, int ownerIndex, SkillEntity& entit
         entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
         skill::ApplySkillDamage(world, ownerIndex, ti, entity.damage, point, normal,
                                 entity.weaponKind,
-                                entity.spawnHitEffect != 0);
+                                entity.spawnHitEffect != 0, entity.isUltimate != 0);
     }
 }
 
@@ -163,7 +163,7 @@ void ApplyHammerUltDamage(World& world, SkillEntity& entity, Vec2 end) {
         entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
         skill::ApplySkillDamage(world, entity.ownerIndex, ti, entity.damage, point, normal,
                                 entity.weaponKind,
-                                entity.spawnHitEffect != 0);
+                                entity.spawnHitEffect != 0, entity.isUltimate != 0);
         if (entity.knockback > 0.0f) {
             ApplyActorBodyImpulse(world, ti, dir * (entity.knockback * entity.knockbackScale),
                                   point, BODY_TORSO, LIMB_NONE, 0, 0.5f, dir);
@@ -293,6 +293,7 @@ bool ActivateHammerUltimate(World& world, int actorIndex, const StickSkeleton& s
     ConfigureSkillCollision(*entity);
     entity->ownerIndex = static_cast<uint8_t>(actorIndex);
     entity->weaponKind = static_cast<uint8_t>(WeaponKind::Hammer);
+    entity->isUltimate = 1; // 锤子大招光束：致命击杀会断头
     entity->spawnHitEffect = 1;
     entity->damage = ResolveHammerUltDamage(actor);
     entity->knockback = kHammerUltKnockback;

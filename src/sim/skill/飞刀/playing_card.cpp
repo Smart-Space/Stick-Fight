@@ -273,7 +273,8 @@ void ApplyCardHitDamage(World& world, SkillEntity& entity, int targetIndex, Vec2
     const uint8_t bit = static_cast<uint8_t>(1u << targetIndex);
     entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
     skill::ApplySkillDamage(world, entity.ownerIndex, targetIndex, entity.damage, point, normal,
-                            entity.weaponKind, entity.spawnHitEffect != 0);
+                            entity.weaponKind, entity.spawnHitEffect != 0,
+                            entity.isUltimate != 0);
     if (entity.knockback > 0.0f) {
         const Vec2 dir = CardNormalizeOr(entity.vel, normal);
         ApplyActorBodyImpulse(world, targetIndex, dir * (entity.knockback * entity.knockbackScale),
@@ -419,6 +420,7 @@ bool ActivatePlayingCardUltimate(World& world, int actorIndex, const StickSkelet
         const Vec2 dir{base.x * c - base.y * s, base.x * s + base.y * c};
         InitCardEntity(*spawned[i], actorIndex, SKILL_ENTITY_PLAYING_CARD_MAGIC, origin, dir,
                        kCardMagicSpeed, kCardMagicRadius, damage, 0.0f, kCardMagicKnockback);
+        spawned[i]->isUltimate = 1; // 扑克牌大招魔法牌：致命击杀会断头
     }
     return true;
 }

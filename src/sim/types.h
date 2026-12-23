@@ -616,6 +616,7 @@ struct Actor {
     int poisonLingerTickTimer = 0;
     int poisonLingerDamage = 0;
     uint8_t poisonLingerOwner = 0xFF;
+    uint8_t poisonLingerUltimate = 0; // 残留毒素来源是否为毒气罐大招（决定跳伤击杀是否断头）
 
     // D9 技能冷却剩余 tick（0 = 可用；技能成功施放时写入完整冷却，每 tick 递减）。
     int skillCooldown = 0;    // M 小技能剩余冷却（开局即可用）

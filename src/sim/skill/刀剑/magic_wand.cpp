@@ -150,7 +150,8 @@ void ApplyMagicWandLightningDamage(World& world, int ownerIndex, SkillEntity& en
         }
         entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
         skill::ApplySkillDamage(world, ownerIndex, ti, entity.damage, point, normal,
-                                entity.weaponKind, entity.spawnHitEffect != 0);
+                                entity.weaponKind, entity.spawnHitEffect != 0,
+                                entity.isUltimate != 0);
         if (entity.knockback > 0.0f) {
             ApplyActorBodyImpulse(world, ti, dir * (entity.knockback * entity.knockbackScale),
                                   point, BODY_TORSO, LIMB_NONE, 0, 0.5f, dir);
@@ -181,7 +182,8 @@ void ApplyMagicWandStarsDamage(World& world, SkillEntity& entity) {
         }
         entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
         skill::ApplySkillDamage(world, entity.ownerIndex, ti, entity.damage, point, normal,
-                                entity.weaponKind, entity.spawnHitEffect != 0);
+                                entity.weaponKind, entity.spawnHitEffect != 0,
+                                entity.isUltimate != 0);
     }
 }
 

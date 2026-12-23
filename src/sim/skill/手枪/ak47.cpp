@@ -163,6 +163,7 @@ bool ActivateAk47Ultimate(World& world, int actorIndex, const StickSkeleton& ske
         }
         InitAkBullet(*entity, actorIndex, SKILL_ENTITY_AK47_ULT_BULLET, origin, dir, kAkUltSpeed,
                      kAkUltRadius, AkUltDamage(actor), kAkUltKnockback);
+        entity->isUltimate = 1;    // AK47 大招子弹：致命击杀会断头
         entity->restitution = 1.0f; // 大招子弹碰到实体/武器/地形时完全弹性反弹
         entity->bounceCount = 0;    // 反弹计数从零开始
     }

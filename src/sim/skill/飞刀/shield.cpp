@@ -181,7 +181,7 @@ void ResolveShieldActors(World& world, SkillEntity& entity, float radius) {
             entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
             skill::ApplySkillDamage(world, entity.ownerIndex, ti, entity.damage, point,
                                     normal * (-1.0f), entity.weaponKind,
-                                    entity.spawnHitEffect != 0);
+                                    entity.spawnHitEffect != 0, entity.isUltimate != 0);
         }
     }
 }
@@ -418,6 +418,7 @@ bool ActivateShieldUltimate(World& world, int actorIndex, const StickSkeleton& s
     ConfigureSkillCollision(*entity);
     entity->ownerIndex = static_cast<uint8_t>(actorIndex);
     entity->weaponKind = static_cast<uint8_t>(WeaponKind::Shield);
+    entity->isUltimate = 1; // 盾牌大招隔离光圈：致命击杀会断头
     entity->phase = 0;
     entity->hitMask = 0;
     entity->spawnHitEffect = 1;
@@ -558,7 +559,7 @@ void UpdateShieldRing(World& world, int entityIndex) {
         if (target.dead == 0) {
             skill::ApplySkillDamage(world, entity.ownerIndex, ti, entity.damage, point, away,
                                     entity.weaponKind,
-                                    entity.spawnHitEffect != 0);
+                                    entity.spawnHitEffect != 0, entity.isUltimate != 0);
         }
         if (entity.knockback > 0.0f) {
             ApplyActorBodyImpulse(world, ti, away * entity.knockback, point, BODY_TORSO, LIMB_NONE,

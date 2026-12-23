@@ -141,7 +141,7 @@ void UpdateKatanaRush(World& world, int actorIndex) {
                                  : Vec2{attacker.katanaRushDirX, attacker.katanaRushDirY};
         ApplySkillDamage(world, actorIndex, targetIndex, damage, point, normal,
                          static_cast<uint8_t>(WeaponKind::Katana),
-                         true);
+                         true, false); // 小技能高速冲击击杀不断头
     }
 
     attacker.rushContactMask = 0;

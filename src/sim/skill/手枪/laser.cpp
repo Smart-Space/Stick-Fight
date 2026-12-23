@@ -254,7 +254,8 @@ bool FindLaserSkillEntityHit(const World& world, const SkillEntity& entity, int 
 void ApplyLaserDamage(World& world, const SkillEntity& entity, int targetIndex, Vec2 point,
                       Vec2 normal) {
     skill::ApplySkillDamage(world, entity.ownerIndex, targetIndex, entity.damage, point, normal,
-                            entity.weaponKind, entity.spawnHitEffect != 0);
+                            entity.weaponKind, entity.spawnHitEffect != 0,
+                            entity.isUltimate != 0);
     if (entity.knockback > 0.0f) {
         // 小技能命中沿光束/弹道方向施加冲量，避免按碰撞体法向产生侧向偏差。
         const Vec2 knockDir = NormalizeOr(entity.dir, normal);
@@ -326,7 +327,7 @@ void ApplyLaserUltDamage(World& world, SkillEntity& entity, Vec2 end) {
         entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
         skill::ApplySkillDamage(world, entity.ownerIndex, ti, entity.damage, point, normal,
                                 entity.weaponKind,
-                                entity.spawnHitEffect != 0);
+                                entity.spawnHitEffect != 0, entity.isUltimate != 0);
         if (entity.knockback > 0.0f && LengthSq(dir) > kLaserUltMinKnockbackLengthSq) {
             ApplyActorBodyImpulse(world, ti,
                                   dir * (entity.knockback * entity.knockbackScale), point,
@@ -598,6 +599,7 @@ bool ActivateLaserUltimate(World& world, int actorIndex, const StickSkeleton& sk
     ConfigureSkillCollision(*entity);
     entity->ownerIndex = static_cast<uint8_t>(actorIndex);
     entity->weaponKind = static_cast<uint8_t>(WeaponKind::Laser);
+    entity->isUltimate = 1; // 激光枪大招粗光束：致命击杀会断头
     entity->spawnHitEffect = 1;
     entity->damage = LaserUltDamage(actor);
     entity->knockback = kLaserUltKnockback;

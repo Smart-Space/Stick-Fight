@@ -18,6 +18,8 @@ constexpr float kAirDragPerSecond = 0.35f;
 constexpr float kGroundFrictionPerSecond = 9.0f;
 constexpr float kMaxRagdollNodeSpeed = 950.0f;
 constexpr float kDeathToppleSpin = 1.8f; // rad/s，仅给死亡瘫倒一个明确倒向
+constexpr float kDecapHeadKickSpeed = 500.0f; // 大招断头时头部沿击杀方向的额外击飞速度（世界单位/秒）
+constexpr float kDecapHeadPopSpeed = 200.0f;  // 大招断头时头部额外向上弹起速度（世界单位/秒）
 
 bool IsTileSolidForRagdoll(const World& world, int tx, int ty) {
     if (tx < 0 || tx >= world.map.width || ty < 0) {
@@ -229,12 +231,13 @@ bool SolveRagdollPositions(const World& world, RagdollState& r, int iterations,
     RotatingBoardCollisionFrame boardFrames[MAX_MAP_ENTITIES];
     const int boardCount = GatherRotatingBoardCollisionFrames(world.map, boardFrames);
     bool anyGrounded = false;
+    for (int i = 0; i < RAGDOLL_NODE_COUNT; ++i) {
+        contact[i] = false;
+        normals[i] = {};
+    }
     for (int iter = 0; iter < iterations; ++iter) {
         SolveConstraintsOnce(r);
-        anyGrounded = false;
         for (int i = 0; i < RAGDOLL_NODE_COUNT; ++i) {
-            contact[i] = false;
-            normals[i] = {};
             Vec2 normal{};
             if (ResolveNodeTiles(world, r.nodes[i], normal, platformIndices, platformCount,
                                  boardFrames, boardCount)) {
@@ -328,7 +331,7 @@ PartNodeWeights GatherPartNodes(const Actor& actor, uint8_t part, uint8_t limb, 
 
 } // namespace
 
-void InitRagdoll(World& world, int actorIndex, Vec2 fallDir) {
+void InitRagdoll(World& world, int actorIndex, Vec2 fallDir, bool decapitate) {
     if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
         return;
     }
@@ -373,9 +376,12 @@ void InitRagdoll(World& world, int actorIndex, Vec2 fallDir) {
     SetNode(RAGDOLL_FOOT_R, skel.footR, limbR, BODY_LEG, LIMB_LEG_SHIN, 1, 1.0f);
 
     // 躯干：三点（head/neck/hip）与 shoulder 锚点保持原有直线/刚性。
-    AddConstraint(r, RAGDOLL_HEAD, RAGDOLL_NECK);
+    // 被大招击杀时头部脱离约束，颈/躯干仍由 neck-hip/shoulder 约束保持直立形状。
+    if (!decapitate) {
+        AddConstraint(r, RAGDOLL_HEAD, RAGDOLL_NECK);
+        AddConstraint(r, RAGDOLL_HEAD, RAGDOLL_HIP);
+    }
     AddConstraint(r, RAGDOLL_NECK, RAGDOLL_HIP);
-    AddConstraint(r, RAGDOLL_HEAD, RAGDOLL_HIP);
     AddConstraint(r, RAGDOLL_NECK, RAGDOLL_SHOULDER);
     AddConstraint(r, RAGDOLL_SHOULDER, RAGDOLL_HIP);
     // 四肢：两段固定长度，肘/膝可随物理自由弯曲。
@@ -393,6 +399,7 @@ void InitRagdoll(World& world, int actorIndex, Vec2 fallDir) {
     if (LengthSq(dir) < 1e-6f) {
         dir = {static_cast<float>(actor.facing >= 0 ? 1 : -1), 0.0f};
     }
+    dir = Normalize(dir);
     const float toppleOmega = (dir.x >= 0.0f ? 1.0f : -1.0f) * kDeathToppleSpin;
     const float bodyOmega = actor.pose.bodyAngVel; // 现有约定：正 = 顺时针
     const Vec2 hipPos = r.nodes[RAGDOLL_HIP].pos;
@@ -405,10 +412,18 @@ void InitRagdoll(World& world, int actorIndex, Vec2 fallDir) {
         const Vec2 spinVel = {omega * lever.y, -omega * lever.x};
         n.vel = ClampSpeed(baseVel + spinVel, kMaxRagdollNodeSpeed);
     }
+    if (decapitate) {
+        // 头部脱离身体并作为独立刚体被击飞：继承身体速度后叠加沿击杀方向的冲量与向上弹起，
+        // 之后由 StepRagdoll 独立进行重力、地形/平台/旋转板碰撞和阻尼模拟。
+        RagdollNode& head = r.nodes[RAGDOLL_HEAD];
+        head.vel = ClampSpeed(head.vel + dir * kDecapHeadKickSpeed + Vec2{0.0f, kDecapHeadPopSpeed},
+                              kMaxRagdollNodeSpeed);
+    }
 
     r.constraintCount = std::min(r.constraintCount, MAX_RAGDOLL_CONSTRAINTS);
     r.active = 1;
     r.grounded = 0;
+    r.headDetached = decapitate ? 1 : 0;
 
     actor.ragdoll = r;
     actor.dead = 1;

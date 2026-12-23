@@ -199,7 +199,8 @@ void HitActorWithEntity(World& world, SkillEntity& entity, int targetIndex, Vec2
     const uint8_t bit = static_cast<uint8_t>(1u << targetIndex);
     entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
     skill::ApplySkillDamage(world, entity.ownerIndex, targetIndex, entity.damage, point, normal,
-                            entity.weaponKind, entity.spawnHitEffect != 0);
+                            entity.weaponKind, entity.spawnHitEffect != 0,
+                            entity.isUltimate != 0);
     if (entity.knockback > 0.0f && LengthSq(normal) > 1e-8f) {
         ApplyActorBodyImpulse(world, targetIndex,
                               normal * (entity.knockback * entity.knockbackScale), point,
@@ -875,7 +876,7 @@ void SolveWeaponHandAim(const Actor& actor, const StickSkeleton& skeleton, Vec2&
 }
 
 void ApplySkillDamage(World& world, int attackerIndex, int targetIndex, int damage, Vec2 point,
-                      Vec2 normal, uint8_t weaponKind, bool spawnHitEffect) {
+                      Vec2 normal, uint8_t weaponKind, bool spawnHitEffect, bool isUltimate) {
     if (!IsValidActorIndex(attackerIndex) || !IsValidActorIndex(targetIndex) ||
         attackerIndex == targetIndex || damage <= 0) {
         return;
@@ -912,7 +913,8 @@ void ApplySkillDamage(World& world, int attackerIndex, int targetIndex, int dama
             const Actor& attacker = world.actors[attackerIndex];
             fallDir = {static_cast<float>(attacker.facing >= 0 ? 1 : -1), 0.0f};
         }
-        InitRagdoll(world, targetIndex, fallDir);
+        // 大招致命击杀：断头，头部与身体全部进入物理模拟（头部独立被击飞）。
+        InitRagdoll(world, targetIndex, fallDir, isUltimate);
     }
 }
 
@@ -943,6 +945,7 @@ bool SpawnCrescentUltimate(World& world, int actorIndex, Vec2 origin, Vec2 baseD
         ConfigureSkillCollision(*entity);
         entity->ownerIndex = static_cast<uint8_t>(actorIndex);
         entity->weaponKind = weaponKind;
+        entity->isUltimate = 1; // 刀剑类大招生成的新月波：击杀目标触发断头
         entity->phase = 0;
         entity->hitMask = 0;
         entity->spawnTick = world.tick; // 同一大招批次的新月波组号（组内互不碰撞）

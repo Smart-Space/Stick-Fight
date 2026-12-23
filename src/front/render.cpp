@@ -767,12 +767,17 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
             if (actor.dead != 0) {
                 sf::StickSkeleton skel{};
                 sf::SolveRagdollSkeleton(actor.ragdoll, a, skel);
-                const float top = std::max({skel.head.y + world.tune.headRadius, skel.neck.y,
-                                            skel.hip.y, skel.elbowL.y, skel.handL.y, skel.elbowR.y,
-                                            skel.handR.y, skel.kneeL.y, skel.footL.y, skel.kneeR.y,
-                                            skel.footR.y}) +
-                                  8.0f;
-                healthCenterWorld = {(skel.head.x + skel.hip.x) * 0.5f, top};
+                // 被大招击杀断头时血条锚在躯干上，不跟着飞出去的头移动。
+                float top = std::max({skel.neck.y, skel.hip.y, skel.elbowL.y, skel.handL.y,
+                                      skel.elbowR.y, skel.handR.y, skel.kneeL.y, skel.footL.y,
+                                      skel.kneeR.y, skel.footR.y}) +
+                           8.0f;
+                float centerX = skel.hip.x;
+                if (actor.ragdoll.headDetached == 0) {
+                    top = std::max(top, skel.head.y + world.tune.headRadius + 8.0f);
+                    centerX = (skel.head.x + skel.hip.x) * 0.5f;
+                }
+                healthCenterWorld = {centerX, top};
             } else {
                 healthCenterWorld = {p.x, p.y + ACTOR_HALF_H + kOverheadBaseOffset};
             }

@@ -149,7 +149,8 @@ void ApplyIceConeSweptDamage(World& world, SkillEntity& entity, Vec2 start, Vec2
         }
         entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
         skill::ApplySkillDamage(world, entity.ownerIndex, ti, entity.damage, point, normal,
-                                entity.weaponKind, entity.spawnHitEffect != 0);
+                                entity.weaponKind, entity.spawnHitEffect != 0,
+                                entity.isUltimate != 0);
         // 撞击冲量：两个小技能沿当前飞行/撞击方向对目标施加冲量。
         if (entity.knockback > 0.0f) {
             const Vec2 knockDir = IceConeNormalizeOr(entity.vel, IceConeNormalizeOr(entity.dir, normal));

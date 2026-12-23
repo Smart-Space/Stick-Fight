@@ -170,7 +170,7 @@ void ResolveBoomerangActors(World& world, SkillEntity& entity, float radius) {
             entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
             skill::ApplySkillDamage(world, entity.ownerIndex, ti, entity.damage, point,
                                     normal * (-1.0f), entity.weaponKind,
-                                    entity.spawnHitEffect != 0);
+                                    entity.spawnHitEffect != 0, entity.isUltimate != 0);
         }
     }
 }
@@ -402,6 +402,7 @@ bool ActivateBoomerangUltimate(World& world, int actorIndex, const StickSkeleton
         ConfigureSkillCollision(*entity);
         entity->ownerIndex = static_cast<uint8_t>(actorIndex);
         entity->weaponKind = static_cast<uint8_t>(WeaponKind::Boomerang);
+        entity->isUltimate = 1; // 回旋镖大招飞镖扇：致命击杀会断头
         entity->hitMask = 0;
         entity->spawnHitEffect = 1;
         entity->damage = damage;

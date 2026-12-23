@@ -29,8 +29,9 @@ void SolveWeaponHandAim(const Actor& actor, const StickSkeleton& skeleton, Vec2&
 
 // 统一技能伤害结算：扣血、更新 lastHurtTick、可选写入 HitEvent（既有武器特效）、
 // 血量归零时切入死亡布娃娃（一局内不复活）。跳过自身/已死亡目标。
+// isUltimate=true 表示本次伤害来自大招；若该伤害击杀目标，目标会断头且头部作为独立刚体被击飞。
 void ApplySkillDamage(World& world, int attackerIndex, int targetIndex, int damage, Vec2 point,
-                      Vec2 normal, uint8_t weaponKind, bool spawnHitEffect);
+                      Vec2 normal, uint8_t weaponKind, bool spawnHitEffect, bool isUltimate);
 
 // 刀剑类大招通用：从 origin 沿 baseDir 生成三个新月形冲击波，
 // 方向相对 baseDir 为 -30°/0°/+30°（相邻夹角 30°）。

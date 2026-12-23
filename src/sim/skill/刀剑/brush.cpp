@@ -278,7 +278,8 @@ void ApplyBrushInkHitDamage(World& world, SkillEntity& entity, int targetIndex, 
     const uint8_t bit = static_cast<uint8_t>(1u << targetIndex);
     entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
     skill::ApplySkillDamage(world, entity.ownerIndex, targetIndex, entity.damage, point, normal,
-                            entity.weaponKind, entity.spawnHitEffect != 0);
+                            entity.weaponKind, entity.spawnHitEffect != 0,
+                            entity.isUltimate != 0);
     if (entity.knockback > 0.0f) {
         const Vec2 dir = BrushNormalizeOr(entity.vel, normal);
         ApplyActorBodyImpulse(world, targetIndex, dir * (entity.knockback * entity.knockbackScale),
@@ -660,7 +661,8 @@ void ApplyBrushGraffitiActorContacts(World& world, SkillEntity& entity, const Ve
                 normal = nearest.outward;
             }
             skill::ApplySkillDamage(world, entity.ownerIndex, ti, entity.damage, point, normal,
-                                    entity.weaponKind, entity.spawnHitEffect != 0);
+                                    entity.weaponKind, entity.spawnHitEffect != 0,
+                                    entity.isUltimate != 0);
         }
 
         if (inside) {

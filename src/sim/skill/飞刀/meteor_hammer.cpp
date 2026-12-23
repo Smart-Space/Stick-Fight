@@ -181,7 +181,7 @@ void ResolveMeteorFarActors(World& world, SkillEntity& entity, float radius) {
             entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
             skill::ApplySkillDamage(world, entity.ownerIndex, ti, entity.damage, point,
                                     normal * (-1.0f), entity.weaponKind,
-                                    entity.spawnHitEffect != 0);
+                                    entity.spawnHitEffect != 0, entity.isUltimate != 0);
         }
     }
 }
@@ -442,7 +442,7 @@ void UpdateMeteorAnchor(World& world, SkillEntity& entity, int selfIndex, float 
                     entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
                     skill::ApplySkillDamage(world, entity.ownerIndex, ti, entity.damage, point,
                                             normal * (-1.0f), entity.weaponKind,
-                                            entity.spawnHitEffect != 0);
+                                            entity.spawnHitEffect != 0, entity.isUltimate != 0);
                 }
                 entity.pos += normal * (depth + 0.15f);
                 anchored = true;
@@ -488,7 +488,7 @@ void UpdateMeteorAnchor(World& world, SkillEntity& entity, int selfIndex, float 
             entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
             skill::ApplySkillDamage(world, entity.ownerIndex, ti, entity.damage, point,
                                     normal * (-1.0f), entity.weaponKind,
-                                    entity.spawnHitEffect != 0);
+                                    entity.spawnHitEffect != 0, entity.isUltimate != 0);
         }
         Vec2 anchorPos = entity.pos; // 传入副本：无限质量（mass=0）不改变流星锤位置
         Vec2 anchorVel{};
@@ -611,6 +611,7 @@ bool ActivateMeteorHammerUltimate(World& world, int actorIndex, const StickSkele
         ConfigureSkillCollision(*entity);
         entity->ownerIndex = static_cast<uint8_t>(actorIndex);
         entity->weaponKind = static_cast<uint8_t>(WeaponKind::MeteorHammer);
+        entity->isUltimate = 1; // 流星锤大招飞锤扇：致命击杀会断头
         entity->phase = 0;
         entity->hitMask = 0;
         entity->weaponHitMask = 0;

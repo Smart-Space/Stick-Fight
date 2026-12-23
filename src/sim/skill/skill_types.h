@@ -61,6 +61,7 @@ struct SkillEntity {
     uint8_t kind = 0;        // SkillEntityKind
     uint8_t ownerIndex = 0;  // 施放者角色槽位（渲染取使用者颜色）
     uint8_t weaponKind = 0;  // 来源武器类型（static_cast<uint8_t>(WeaponKind)）
+    uint8_t isUltimate = 0;  // 1 = 大招生成的实体（致命击杀会使目标断头并物理击飞）
     uint8_t phase = 0;       // 投掷物阶段：0=飞出，1=飞回
     uint8_t hitMask = 0;     // 已造成伤害的角色位掩码（同一连续接触只结算一次；接触断开后清除对应位，再次接触可再次造成伤害）
     uint8_t hitIntervalTimers[MAX_SKILL_ENTITY_TARGET_TIMERS] = {}; // 持续接触类技能对每个角色的下次间隔伤害倒计时（tick）

@@ -174,6 +174,7 @@ bool ActivateThrowingKnifeUltimate(World& world, int actorIndex, const StickSkel
         ConfigureSkillCollision(*entity);
         entity->ownerIndex = static_cast<uint8_t>(actorIndex);
         entity->weaponKind = static_cast<uint8_t>(WeaponKind::ThrowingKnife);
+        entity->isUltimate = 1; // 飞刀大招飞刀扇：致命击杀会断头
         entity->hitMask = 0;
         entity->spawnHitEffect = 1;
         entity->damage = damage;

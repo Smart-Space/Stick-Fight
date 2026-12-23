@@ -156,6 +156,7 @@ bool ActivatePistolUltimate(World& world, int actorIndex, const StickSkeleton& s
                            SKILL_ENTITY_PISTOL_GRENADE, origin, direction,
                            kPistolGrenadeSpeed, kPistolGrenadeRadius,
                            PistolGrenadeDamage(actor), kPistolGrenadeKnockback, 0);
+    entity->isUltimate = 1;
     return true;
 }
 

@@ -343,7 +343,8 @@ void ApplyPoisonDirectDamage(World& world, SkillEntity& entity, int targetIndex,
     const uint8_t bit = static_cast<uint8_t>(1u << targetIndex);
     entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
     skill::ApplySkillDamage(world, entity.ownerIndex, targetIndex, entity.damage, point, normal,
-                            entity.weaponKind, entity.spawnHitEffect != 0);
+                            entity.weaponKind, entity.spawnHitEffect != 0,
+                            entity.isUltimate != 0);
     if (entity.knockback > 0.0f) {
         const Vec2 knockDir = PoisonNormalizeOr(entity.vel, PoisonNormalizeOr(entity.dir, normal));
         ApplyActorBodyImpulse(world, targetIndex,
@@ -418,12 +419,14 @@ void UpdatePoisonZone(World& world, SkillEntity& entity) {
         }
         entity.hitMask = static_cast<uint8_t>(entity.hitMask | bit);
         skill::ApplySkillDamage(world, entity.ownerIndex, ti, entity.damage, point, normal,
-                                entity.weaponKind, entity.spawnHitEffect != 0);
+                                entity.weaponKind, entity.spawnHitEffect != 0,
+                                entity.isUltimate != 0);
         // 保底残留毒素：区域命中后刷新离场跳伤（不叠加，只取更强的一跳）。
         target.poisonLingerDamage = std::max(
             target.poisonLingerDamage, std::max(1, entity.damage / kPoisonLingerDamageDivisor));
         target.poisonLingerTicks = kPoisonLingerDurationTicks;
         target.poisonLingerOwner = entity.ownerIndex;
+        target.poisonLingerUltimate = entity.isUltimate;
         if (target.poisonLingerTickTimer <= 0) {
             target.poisonLingerTickTimer = kPoisonLingerIntervalTicks;
         }
@@ -576,6 +579,7 @@ bool ActivatePoisonJarUltimate(World& world, int actorIndex, const StickSkeleton
     InitializePoisonProjectile(*entity, actorIndex, SKILL_ENTITY_POISON_JAR, origin, direction,
                                kPoisonJarSpeed, kPoisonJarRadius, PoisonUltDamage(actor),
                                kPoisonJarKnockback, 0, kPoisonJarMaxDistance);
+    entity->isUltimate = 1; // 毒气罐大招：罐体/气团/残留毒素致命击杀都会断头
     entity->angularVel = kPoisonJarSpinSpeed; // 飞行中的玻璃罐轻微翻滚
     return true;
 }
@@ -607,6 +611,7 @@ void UpdatePoisonLinger(World& world, int actorIndex) {
         actor.poisonLingerTicks = 0;
         actor.poisonLingerDamage = 0;
         actor.poisonLingerOwner = 0xFF;
+        actor.poisonLingerUltimate = 0;
         return;
     }
     if (actor.poisonLingerTicks <= 0) {
@@ -621,13 +626,15 @@ void UpdatePoisonLinger(World& world, int actorIndex) {
         if (actor.poisonLingerOwner < MAX_ACTORS && actor.poisonLingerDamage > 0) {
             ApplySkillDamage(world, actor.poisonLingerOwner, actorIndex,
                              actor.poisonLingerDamage, actor.pos, Vec2{0.0f, 1.0f},
-                             static_cast<uint8_t>(WeaponKind::PoisonJar), false);
+                             static_cast<uint8_t>(WeaponKind::PoisonJar), false,
+                             actor.poisonLingerUltimate != 0);
         }
     }
     --actor.poisonLingerTicks;
     if (actor.poisonLingerTicks <= 0) {
         actor.poisonLingerDamage = 0;
         actor.poisonLingerOwner = 0xFF;
+        actor.poisonLingerUltimate = 0;
     }
 }
 

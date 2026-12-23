@@ -149,7 +149,7 @@ void UpdateRuyiStaffExtension(World& world, int actorIndex) {
                               BODY_TORSO, LIMB_NONE, 0, 0.5f, normal);
         ApplySkillDamage(world, actorIndex, targetIndex, damage, point, normal,
                          static_cast<uint8_t>(WeaponKind::RuyiStaff),
-                         true);
+                         true, false); // 小技能伸长击杀不断头
     }
 
     --attacker.ruyiStaffExtendTicks;
