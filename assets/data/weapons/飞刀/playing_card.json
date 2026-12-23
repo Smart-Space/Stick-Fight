@@ -2,7 +2,7 @@
   "id": "playing_card",
   "name": "扑克牌",
   "class": "projectile",
-  "dmg": 7,
+  "dmg": 8,
   "range": 420,
   "arc": 0.0,
   "windup": 4,
@@ -14,16 +14,16 @@
   "skills": [
     {
       "probability": 60.0,
-      "dmg": 18
+      "dmg": 21
     },
     {
       "probability": 40.0,
-      "dmg": 15
+      "dmg": 18
     }
   ],
   "ultimate_dmg": 20,
-  "skill_cooldown_sec": 3.0,
-  "ultimate_cooldown_sec": 11.0,
+  "skill_cooldown_sec": 2.2,
+  "ultimate_cooldown_sec": 10.0,
   "pendulum": {
     "length": 22.0,
     "weight": 0.3,
@@ -33,7 +33,7 @@
     "aimFollowMul": 4.0,
     "gravityScale": 1.0,
     "accelCoupling": 1.0,
-    "collisionRadius": 3.5,
+    "collisionRadius": 4.2,
     "restitution": 0.35
   }
 }
