@@ -51,6 +51,9 @@ enum SkillEntityKind : uint8_t {
     SKILL_ENTITY_BRUSH_INK_BALL = 35,        // 毛笔小技能1：持有者颜色墨水球（无视地形、与所有实体碰撞、有限射程、带拖尾）
     SKILL_ENTITY_BRUSH_GRAFFITI = 36,        // 毛笔小技能2：随机 3~6 边形空心涂鸦轮廓（有重量的物理实体，弹开内部角色，碰几次伤几次）
     SKILL_ENTITY_LIGHTSABER_BATON = 37,      // 光剑小技能2：独立抛掷并飞回的旋转激光棍（光剑仍留在手中）
+    SKILL_ENTITY_MAGNET_ORB_BOUNCE = 38,     // U型磁铁小技能1：持有者颜色小光球（极小抛物线，地形/实体反弹，有限射程）
+    SKILL_ENTITY_MAGNET_ORB_HOMING = 39,     // U型磁铁小技能1第二颗/大招：追踪最近敌人的小光球（无视地形与实体）
+    SKILL_ENTITY_MAGNET_FIELD = 40,          // U型磁铁小技能2：无限射程直线磁感线流（无视地形，贯穿）
 };
 
 // 激光枪专属技能实体：闪电 / 持续反射细小激光 / 三箭头预警后发射的粗激光。
@@ -69,6 +72,7 @@ struct SkillEntity {
     uint8_t weaponHitMask = 0;  // 已与哪些角色武器发生过碰撞的位掩码
     uint8_t effectHitMask = 0;  // 已推开过的技能效果所属角色位掩码（光球/其他新月波，每波每目标一次）
     int spawnTick = 0;       // 生成时的 world.tick（同一大招批次的新月波组号）
+    int spawnDelayTicks = 0; // 出膛前延迟 tick（延迟期间不移动、不命中、不渲染）
     int ageTicks = 0;        // 已存活 tick
     int bounceCount = 0;     // 已反弹次数
     int lifeTicks = 0;       // 最大存活 tick（<=0 表示不按时间过期）

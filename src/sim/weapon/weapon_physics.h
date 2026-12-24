@@ -42,6 +42,7 @@ WeaponPhysicsProfile IceConePhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile BowPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile PlayingCardPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile BrushPhysics(const WeaponTuning& tuning);
+WeaponPhysicsProfile MagnetPhysics(const WeaponTuning& tuning);
 
 } // namespace weapon_physics
 

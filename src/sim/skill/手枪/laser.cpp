@@ -200,9 +200,12 @@ bool FindLaserWeaponHit(const World& world, const SkillEntity& entity, Vec2 star
         }
         const WeaponTuning heldTuning = EffectiveWeaponTuning(owner);
         const WeaponStrikeProfile heldStrike = ResolveWeaponStrike(owner.weaponKind, heldTuning);
+        float heldStart = 0.25f;
+        float heldEnd = 1.0f;
+        WeaponPhysicalSampleRange(heldStrike, heldStart, heldEnd);
         heldCounts[ownerIndex] = SampleHeldWeaponBody(
-            heldTuning, owner.weaponPose, heldStrike, 0.25f, 1.0f, kLaserWeaponClashSamples,
-            heldPoints[ownerIndex], heldRadii[ownerIndex], nullptr);
+            heldTuning, owner.weaponPose, heldStrike, heldStart, heldEnd,
+            kLaserWeaponClashSamples, heldPoints[ownerIndex], heldRadii[ownerIndex], nullptr);
     }
 
     for (int ownerIndex = 0; ownerIndex < MAX_ACTORS; ++ownerIndex) {

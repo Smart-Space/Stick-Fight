@@ -26,6 +26,7 @@ WeaponStrikeProfile MagicWandStrike(const WeaponTuning& tuning) {
     profile.bladeStart = 23.5f / 40.0f;
     profile.bladeEnd = 1.0f;
     profile.damageScale = 1.0f;
+    profile.fullLengthBodyCollision = true; // 手柄/杖杆全程参与物理碰撞，仅星头段造成伤害
     return profile;
 }
 

@@ -22,6 +22,8 @@ enum class WeaponBodyShape : uint8_t {
 // - enabled：是否启用普通攻击的刃部接触伤害；刀剑类与飞刀开启。
 // - bladeStart / bladeEnd：沿武器从握点(0)到尖端(Length)的比例区间，只有刃部接触
 //   其他角色才会造成伤害；手柄/柄帽/护手不参与伤害，也不作为刃部碰撞采样区。
+// - fullLengthBodyCollision：物理碰撞采样覆盖整把武器（含杆/柄），但只有刃部区间造成伤害；
+//   毛笔、魔法棒等细杆武器启用，避免杆身穿过身体/武器导致穿模与持续冲量。
 // - damageScale：对武器 JSON 中 dmg 的倍率。
 // - bodyShape / bodyRadiusScale：手持武器本体的碰撞形状；Disc 时圆盘半径 = Length * 比例。
 struct WeaponStrikeProfile {
@@ -29,6 +31,7 @@ struct WeaponStrikeProfile {
     float bladeStart = 0.25f;
     float bladeEnd = 1.0f;
     float damageScale = 1.0f;
+    bool fullLengthBodyCollision = false;
     WeaponBodyShape bodyShape = WeaponBodyShape::Line;
     float bodyRadiusScale = 0.72f;
 };
@@ -54,6 +57,7 @@ WeaponStrikeProfile IceConeStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile BowStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile PlayingCardStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile BrushStrike(const WeaponTuning& tuning);
+WeaponStrikeProfile MagnetStrike(const WeaponTuning& tuning);
 
 } // namespace weapon_combat
 

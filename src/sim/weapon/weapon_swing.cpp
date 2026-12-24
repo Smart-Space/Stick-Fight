@@ -16,6 +16,8 @@ namespace {
 
 // 武器碰撞采样节点数（沿握点到尖端分布）。
 constexpr int kWeaponCollisionSamples = 6;
+constexpr int kWeaponFullBodyCollisionSamples = 8; // 含杆/柄的整把武器物理碰撞采样点数
+constexpr int kWeaponCollisionSampleCapacity = 8;
 constexpr int kCollisionIterationsPerSubStep = 2;
 constexpr int kWeaponSubSteps = 12;
 
@@ -27,8 +29,8 @@ float Cross2(Vec2 a, Vec2 b) {
     return a.x * b.y - a.y * b.x;
 }
 
-// 取普通攻击剖面的刃部采样区间（比例），并保证 start <= end。
-void WeaponSampleRange(const WeaponStrikeProfile& strike, float& outStart, float& outEnd) {
+// 取普通攻击剖面的刃部伤害区间（比例），并保证 start <= end。
+void WeaponBladeSampleRange(const WeaponStrikeProfile& strike, float& outStart, float& outEnd) {
     const float start = Clamp(strike.bladeStart, 0.0f, 1.0f);
     const float end = Clamp(strike.bladeEnd, start, 1.0f);
     outStart = start;
@@ -43,6 +45,8 @@ struct WeaponContactProfile {
     WeaponStrikeProfile strike{};
     float sampleStart = 0.25f;
     float sampleEnd = 1.0f;
+    float damageStart = 0.25f;
+    float damageEnd = 1.0f;
     float inertia = 1.0f;
     float rest = 0.0f;
     float force = 0.0f;
@@ -53,7 +57,8 @@ WeaponContactProfile MakeWeaponContactProfile(WeaponKind kind, const WeaponTunin
     profile.tuning = wt;
     profile.physics = ResolveWeaponPhysics(kind, wt);
     profile.strike = ResolveWeaponStrike(kind, wt);
-    WeaponSampleRange(profile.strike, profile.sampleStart, profile.sampleEnd);
+    WeaponBladeSampleRange(profile.strike, profile.damageStart, profile.damageEnd);
+    WeaponPhysicalSampleRange(profile.strike, profile.sampleStart, profile.sampleEnd);
     profile.inertia = profile.physics.inertia;
     profile.rest = Clamp(wt.restitution, 0.0f, 1.0f);
     profile.force = std::max(0.0f, wt.force) * profile.physics.impactScale;
@@ -63,9 +68,10 @@ WeaponContactProfile MakeWeaponContactProfile(WeaponKind kind, const WeaponTunin
 // 武器当前姿态的采样点/AABB 缓存：姿态（角度、握点、长度/形状）不变时
 // 跨子步与迭代复用，避免重复 cos/sin 与采样点生成。
 struct WeaponSampleCache {
-    Vec2 points[kWeaponCollisionSamples] = {};
-    float radii[kWeaponCollisionSamples] = {};
-    float along[kWeaponCollisionSamples] = {};
+    Vec2 points[kWeaponCollisionSampleCapacity] = {};
+    float radii[kWeaponCollisionSampleCapacity] = {};
+    float along[kWeaponCollisionSampleCapacity] = {};
+    uint8_t sampleDamaging[kWeaponCollisionSampleCapacity] = {};
     Vec2 dir{1.0f, 0.0f};
     Vec2 grip{};
     float minX = 0.0f;
@@ -77,6 +83,8 @@ struct WeaponSampleCache {
     float collisionRadius = 0.0f;
     float start = 0.0f;
     float end = 0.0f;
+    float damageStart = 0.0f;
+    float damageEnd = 0.0f;
     float radiusScale = 0.0f;
     uint8_t shape = 0;
     int count = 0;
@@ -93,13 +101,31 @@ void RefreshWeaponSampleCache(const WeaponContactProfile& profile, const WeaponP
     if (cache.valid && cache.angle == pose.angle && cache.grip.x == pose.grip.x &&
         cache.grip.y == pose.grip.y && cache.length == wt.length &&
         cache.collisionRadius == collisionRadius && cache.start == profile.sampleStart &&
-        cache.end == profile.sampleEnd && cache.shape == shape &&
+        cache.end == profile.sampleEnd && cache.damageStart == profile.damageStart &&
+        cache.damageEnd == profile.damageEnd && cache.shape == shape &&
         cache.radiusScale == radiusScale) {
         return;
     }
+    const int sampleCount = strike.fullLengthBodyCollision ? kWeaponFullBodyCollisionSamples
+                                                           : kWeaponCollisionSamples;
     cache.count = SampleHeldWeaponBody(wt, pose, strike, profile.sampleStart, profile.sampleEnd,
-                                       kWeaponCollisionSamples, cache.points, cache.radii,
-                                       cache.along);
+                                       sampleCount, cache.points, cache.radii, cache.along);
+    const bool lineShape = (strike.bodyShape == WeaponBodyShape::Line);
+    const float damageStartAlong = profile.damageStart * std::max(4.0f, wt.length);
+    const float damageEndAlong = profile.damageEnd * std::max(4.0f, wt.length);
+    for (int si = 0; si < cache.count; ++si) {
+        if (!strike.enabled) {
+            cache.sampleDamaging[si] = 0;
+        } else if (!lineShape) {
+            cache.sampleDamaging[si] = 1;
+        } else {
+            cache.sampleDamaging[si] =
+                (cache.along[si] >= damageStartAlong - 1e-3f &&
+                 cache.along[si] <= damageEndAlong + 1e-3f)
+                    ? 1
+                    : 0;
+        }
+    }
     cache.dir = {std::cos(pose.angle), std::sin(pose.angle)};
     const Vec2 first = cache.points[0];
     const float firstRadius = cache.radii[0];
@@ -121,6 +147,8 @@ void RefreshWeaponSampleCache(const WeaponContactProfile& profile, const WeaponP
     cache.collisionRadius = collisionRadius;
     cache.start = profile.sampleStart;
     cache.end = profile.sampleEnd;
+    cache.damageStart = profile.damageStart;
+    cache.damageEnd = profile.damageEnd;
     cache.shape = shape;
     cache.radiusScale = radiusScale;
     cache.valid = true;
@@ -222,33 +250,98 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
             Vec2 bestLever{}; // 采样点相对握点的实际向量（兼容横向弓臂等非轴向形状）
             BodyNode bestBodyNode{};
             const int sampleCount = weaponA.count;
-            for (int si = 0; si < sampleCount; ++si) {
-                const Vec2 point = weaponA.points[si];
-                const float sampleRadius = weaponA.radii[si];
-                if (point.x + sampleRadius < bodyEntry.minX ||
-                    point.x - sampleRadius > bodyEntry.maxX ||
-                    point.y + sampleRadius < bodyEntry.minY ||
-                    point.y - sampleRadius > bodyEntry.maxY) {
-                    continue;
-                }
-                for (int ni = 0; ni < body.count; ++ni) {
-                    const BodyNode& node = body.nodes[ni];
-                    const Vec2 delta = node.center - point;
-                    const float rSum = node.radius + sampleRadius;
+            bool hasDamageContact = false;
+            float bestDamageDepth = 0.0f;
+            Vec2 bestDamageNormal{0.0f, 1.0f};
+            Vec2 bestDamageContact{};
+            BodyNode bestDamageBodyNode{};
+            if (strikeA.fullLengthBodyCollision && strikeA.bodyShape == WeaponBodyShape::Line) {
+                // 整把长条武器用连续胶囊求接触：杆/柄按垂直或端点法向推出，避免沿轴向
+                // 滑入刃部；刃部伤害用刃段胶囊单独判定。
+                const Vec2 weaponDir = weaponA.dir;
+                const float weaponLength = std::max(4.0f, profileA.tuning.length);
+                const float weaponRadius = std::max(0.0f, profileA.tuning.collisionRadius);
+                const Vec2 weaponSide{-weaponDir.y, weaponDir.x};
+                auto considerCapsule = [&](const BodyNode& node, float startAlong, float endAlong,
+                                           bool damagePass) {
+                    const float projection = Dot(node.center - wp.grip, weaponDir);
+                    const float along = Clamp(projection, startAlong, endAlong);
+                    const Vec2 axisPoint = wp.grip + weaponDir * along;
+                    const Vec2 delta = node.center - axisPoint;
+                    const float rSum = node.radius + weaponRadius;
                     const float distSq = LengthSq(delta);
                     if (distSq >= rSum * rSum) {
-                        continue;
+                        return;
                     }
                     const float dist = std::sqrt(distSq);
-                    const Vec2 normal = (dist > 1e-4f) ? (delta / dist) : Vec2{1.0f, 0.0f};
+                    const Vec2 normal = (dist > 1e-4f) ? (delta / dist) : weaponSide;
                     const float depth = rSum - dist;
-                    if (!found || depth > bestDepth) {
-                        found = true;
-                        bestDepth = depth;
-                        bestNormal = normal; // 从武器指向对方身体
-                        bestContact = node.center;
-                        bestLever = point - wp.grip;
-                        bestBodyNode = node;
+                    if (!damagePass) {
+                        if (!found || depth > bestDepth) {
+                            found = true;
+                            bestDepth = depth;
+                            bestNormal = normal;
+                            bestContact = node.center;
+                            bestLever = axisPoint - wp.grip;
+                            bestBodyNode = node;
+                        }
+                    } else if (!hasDamageContact || depth > bestDamageDepth) {
+                        hasDamageContact = true;
+                        bestDamageDepth = depth;
+                        bestDamageNormal = normal;
+                        bestDamageContact = node.center;
+                        bestDamageBodyNode = node;
+                    }
+                };
+                const float physicalStart = profileA.sampleStart * weaponLength;
+                const float physicalEnd = profileA.sampleEnd * weaponLength;
+                const float damageStart = profileA.damageStart * weaponLength;
+                const float damageEnd = profileA.damageEnd * weaponLength;
+                for (int ni = 0; ni < body.count; ++ni) {
+                    const BodyNode& node = body.nodes[ni];
+                    considerCapsule(node, physicalStart, physicalEnd, false);
+                    if (strikeA.enabled) {
+                        considerCapsule(node, damageStart, damageEnd, true);
+                    }
+                }
+            } else {
+                for (int si = 0; si < sampleCount; ++si) {
+                    const Vec2 point = weaponA.points[si];
+                    const float sampleRadius = weaponA.radii[si];
+                    if (point.x + sampleRadius < bodyEntry.minX ||
+                        point.x - sampleRadius > bodyEntry.maxX ||
+                        point.y + sampleRadius < bodyEntry.minY ||
+                        point.y - sampleRadius > bodyEntry.maxY) {
+                        continue;
+                    }
+                    for (int ni = 0; ni < body.count; ++ni) {
+                        const BodyNode& node = body.nodes[ni];
+                        const Vec2 delta = node.center - point;
+                        const float rSum = node.radius + sampleRadius;
+                        const float distSq = LengthSq(delta);
+                        if (distSq >= rSum * rSum) {
+                            continue;
+                        }
+                        const float dist = std::sqrt(distSq);
+                        const Vec2 normal = (dist > 1e-4f) ? (delta / dist) : Vec2{1.0f, 0.0f};
+                        const float depth = rSum - dist;
+                        if (!found || depth > bestDepth) {
+                            found = true;
+                            bestDepth = depth;
+                            bestNormal = normal; // 从武器指向对方身体
+                            bestContact = node.center;
+                            bestLever = point - wp.grip;
+                            bestBodyNode = node;
+                        }
+                        // 整把武器碰撞时杆/柄也参与物理推出，但只有刃部采样点记录接触伤害。
+                        if (weaponA.sampleDamaging[si] != 0 &&
+                            (!hasDamageContact || depth > bestDamageDepth)) {
+                            hasDamageContact = true;
+                            bestDamageDepth = depth;
+                            bestDamageNormal = normal;
+                            bestDamageContact = node.center;
+                            bestDamageBodyNode = node;
+                        }
                     }
                 }
             }
@@ -258,7 +351,7 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
 
             anyContact = true;
             touched[otherIndex] = true;
-            if (strikeA.enabled) {
+            if (strikeA.enabled && hasDamageContact) {
                 // 记录本 tick 的刃部接触，交由 StepCombat 统一结算普通伤害/命中事件。
                 const uint8_t otherBit = static_cast<uint8_t>(1u << otherIndex);
                 owner.weaponContactMask |= otherBit;
@@ -266,8 +359,8 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
                 if (wc.valid == 0) {
                     wc.valid = 1;
                     // 记录身体朝向武器的表面接触点，便于渲染层在命中位置生成特效。
-                    wc.point = bestContact - bestNormal * bestBodyNode.radius;
-                    wc.normal = bestNormal;
+                    wc.point = bestDamageContact - bestDamageNormal * bestDamageBodyNode.radius;
+                    wc.normal = bestDamageNormal;
                 }
             }
 
@@ -464,6 +557,15 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
 }
 
 } // namespace
+
+void WeaponPhysicalSampleRange(const WeaponStrikeProfile& strike, float& outStart, float& outEnd) {
+    if (strike.fullLengthBodyCollision) {
+        outStart = 0.0f;
+        outEnd = 1.0f;
+        return;
+    }
+    WeaponBladeSampleRange(strike, outStart, outEnd);
+}
 
 int SampleHeldWeaponBody(const WeaponTuning& wt, const WeaponPose& pose,
                          const WeaponStrikeProfile& strike, float startRatio, float endRatio,
@@ -672,7 +774,7 @@ bool ResolveWeaponVsCircleEntity(World& world, int ownerIndex, Vec2& entityPos, 
     const WeaponStrikeProfile strike = ResolveWeaponStrike(owner.weaponKind, wt);
     float sampleStart = 0.25f;
     float sampleEnd = 1.0f;
-    WeaponSampleRange(strike, sampleStart, sampleEnd);
+    WeaponPhysicalSampleRange(strike, sampleStart, sampleEnd);
     const float inertia = physics.inertia;
     const float restitution = Clamp(wt.restitution, 0.0f, 1.0f);
     const float forceScale = std::max(0.0f, wt.force) * physics.impactScale;
@@ -683,10 +785,12 @@ bool ResolveWeaponVsCircleEntity(World& world, int ownerIndex, Vec2& entityPos, 
     float bestDepth = 0.0f;
     Vec2 bestNormal{1.0f, 0.0f};
     Vec2 bestLever{};
-    Vec2 samplePoints[kWeaponCollisionSamples];
-    float sampleRadii[kWeaponCollisionSamples];
+    Vec2 samplePoints[kWeaponCollisionSampleCapacity];
+    float sampleRadii[kWeaponCollisionSampleCapacity];
     const int sampleCount =
-        SampleHeldWeaponBody(wt, wp, strike, sampleStart, sampleEnd, kWeaponCollisionSamples,
+        SampleHeldWeaponBody(wt, wp, strike, sampleStart, sampleEnd,
+                             strike.fullLengthBodyCollision ? kWeaponFullBodyCollisionSamples
+                                                            : kWeaponCollisionSamples,
                              samplePoints, sampleRadii, nullptr);
     for (int si = 0; si < sampleCount; ++si) {
         const Vec2 point = samplePoints[si];

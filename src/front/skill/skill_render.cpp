@@ -1532,6 +1532,157 @@ void DrawBrushGraffiti(const World& world, const SkillEntity& entity, Vec2 pos, 
                          Color{255, 255, 255, static_cast<unsigned char>(alpha * 0.28f)});
 }
 
+// U型磁铁光球：第一颗/大招使用持有者颜色，小技能第二颗使用持有者反色。
+// 追踪光球带短拖尾与内环，反弹光球为圆润实心小光球。
+void DrawMagnetOrb(const World& world, const SkillEntity& entity, Vec2 pos, const Camera& cam,
+                   const WorldRenderStyle* style) {
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
+    const bool inverse =
+        entity.kind == SKILL_ENTITY_MAGNET_ORB_HOMING && entity.phase == 1;
+    Color main = base;
+    if (inverse) {
+        main = Color{static_cast<unsigned char>(255 - static_cast<int>(base.r)),
+                     static_cast<unsigned char>(255 - static_cast<int>(base.g)),
+                     static_cast<unsigned char>(255 - static_cast<int>(base.b)), 255};
+    }
+    const bool homing = entity.kind == SKILL_ENTITY_MAGNET_ORB_HOMING;
+    const float zoom = cam.zoom;
+    const Vec2 dir = LaserNormalizeOr((LengthSq(entity.vel) > 1e-6f) ? Normalize(entity.vel)
+                                                                  : entity.dir,
+                                      {1.0f, 0.0f});
+    const Vec2 side{-dir.y, dir.x};
+    const float radius = std::max(2.0f, entity.radius * zoom);
+    const Vector2 center = cam.ToScreen(pos);
+
+    if (homing) {
+        // 检索/追踪拖尾：持有者（反）颜色的几段渐隐短线。
+        constexpr int kMagnetTrailSegments = 4;
+        const float tailLength = entity.radius * 3.4f;
+        for (int i = 0; i < kMagnetTrailSegments; ++i) {
+            const float u0 = static_cast<float>(i) / static_cast<float>(kMagnetTrailSegments);
+            const float u1 = static_cast<float>(i + 1) / static_cast<float>(kMagnetTrailSegments);
+            const float fade = 1.0f - u0;
+            DrawLineEx(cam.ToScreen(pos - dir * (tailLength * u0)),
+                       cam.ToScreen(pos - dir * (tailLength * u1)),
+                       std::max(1.0f, (4.5f - 2.8f * u0) * zoom),
+                       Color{main.r, main.g, main.b,
+                             static_cast<unsigned char>(Clamp(150.0f * fade, 0.0f, 255.0f))});
+        }
+    }
+
+    const Color glow = LerpColor(main, Color{255, 255, 255, 255}, 0.34f);
+    DrawFilledCircle(center, radius * 1.95f,
+                     Color{glow.r, glow.g, glow.b, 58});
+    const Color edge = LerpColor(main, Color{12, 14, 20, 255}, 0.55f);
+    DrawFilledCircle(center, radius + std::max(1.0f, 1.4f * zoom), edge);
+    DrawFilledCircle(center, radius, main);
+    const Color highlight = LerpColor(main, Color{255, 255, 255, 255}, 0.68f);
+    const Vec2 highlightOffset = dir * (entity.radius * 0.20f) - side * (entity.radius * 0.22f);
+    DrawFilledCircle(cam.ToScreen(pos + highlightOffset), std::max(0.8f, radius * 0.34f),
+                     Color{highlight.r, highlight.g, highlight.b, 205});
+    if (homing) {
+        // 追踪光球的内环，和普通反弹光球区分开。
+        const float innerOuter = std::max(1.2f, radius * 0.70f);
+        DrawRing(center, std::max(0.4f, innerOuter - std::max(1.0f, 1.2f * zoom)), innerOuter,
+                 0.0f, 360.0f, 20,
+                 Color{255, 255, 255, 128});
+    }
+}
+
+// U型磁铁小技能2：磁感线流。无限射程直线光束 + 多条流动的磁场波纹线，
+// 主体为冷蓝/白色磁感线，外发光与点缀使用持有者颜色。
+void DrawMagnetField(const World& world, const SkillEntity& entity, const Camera& cam,
+                     const WorldRenderStyle* style) {
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
+    const Color accent = LerpColor(base, Color{255, 255, 255, 255}, 0.24f);
+    constexpr Color kFieldCyan{154, 220, 255, 255};
+    constexpr Color kFieldDeep{72, 150, 236, 255};
+    const Vec2 origin = entity.origin;
+    const Vec2 dir = LaserNormalizeOr(entity.dir, {1.0f, 0.0f});
+    const Vec2 side{-dir.y, dir.x};
+    const float length = std::max(24.0f, entity.length);
+    const int life = std::max(1, entity.lifeTicks);
+    const float t = Clamp(static_cast<float>(entity.ageTicks) / static_cast<float>(life),
+                          0.0f, 1.0f);
+    const float fade = Clamp(1.0f - t * t, 0.0f, 1.0f);
+    if (fade <= 0.001f) {
+        return;
+    }
+    const float zoom = cam.zoom;
+    const Vector2 sOrigin = cam.ToScreen(origin);
+    const Vector2 sEnd = cam.ToScreen(origin + dir * length);
+    const Vector2 sTiltEnd = cam.ToScreen(origin + dir * (length * 0.62f));
+
+    // 1) 直线主体：持有者色外发光 + 冷蓝磁感层 + 白色亮芯（无限射程贯穿整张地图）。
+    DrawLineEx(sOrigin, sEnd, std::max(4.0f, 17.0f * zoom),
+               Color{base.r, base.g, base.b,
+                     static_cast<unsigned char>(Clamp(38.0f * fade, 0.0f, 255.0f))});
+    DrawLineEx(sOrigin, sTiltEnd, std::max(3.0f, 10.0f * zoom),
+               Color{accent.r, accent.g, accent.b,
+                     static_cast<unsigned char>(Clamp(76.0f * fade, 0.0f, 255.0f))});
+    DrawLineEx(sOrigin, sEnd, std::max(2.0f, 4.4f * zoom),
+               Color{kFieldCyan.r, kFieldCyan.g, kFieldCyan.b,
+                     static_cast<unsigned char>(Clamp(220.0f * fade, 0.0f, 255.0f))});
+    DrawLineEx(sOrigin, sEnd, std::max(1.0f, 1.7f * zoom),
+               Color{255, 255, 255,
+                     static_cast<unsigned char>(Clamp(236.0f * fade, 0.0f, 255.0f))});
+
+    // 2) 磁感线波纹：四条沿光束流动的起伏线，靠外一条使用持有者颜色点缀。
+    constexpr int kFieldSegments = 56;
+    const float phase = static_cast<float>(entity.ageTicks) * 0.55f +
+                        static_cast<float>(entity.spawnTick) * 0.17f;
+    for (int line = 0; line < 4; ++line) {
+        const float amp = 5.2f + 2.0f * static_cast<float>(line);
+        const float freq = 0.052f + 0.011f * static_cast<float>(line);
+        const float linePhase =
+            phase + static_cast<float>(line) * 1.7f + (((line & 1) != 0) ? kPi : 0.0f);
+        Color color{};
+        if (line == 0) {
+            color = Color{232, 248, 255,
+                          static_cast<unsigned char>(Clamp(212.0f * fade, 0.0f, 255.0f))};
+        } else if (line == 1) {
+            color = Color{kFieldCyan.r, kFieldCyan.g, kFieldCyan.b,
+                          static_cast<unsigned char>(Clamp(190.0f * fade, 0.0f, 255.0f))};
+        } else if (line == 2) {
+            color = Color{kFieldDeep.r, kFieldDeep.g, kFieldDeep.b,
+                          static_cast<unsigned char>(Clamp(170.0f * fade, 0.0f, 255.0f))};
+        } else {
+            color = Color{accent.r, accent.g, accent.b,
+                          static_cast<unsigned char>(Clamp(208.0f * fade, 0.0f, 255.0f))};
+        }
+        const float thickness = std::max(1.0f, (line == 0 ? 2.0f : 1.4f) * zoom);
+        Vec2 firstPoint = origin + side * (std::sin(linePhase) * amp);
+        Vector2 prev = cam.ToScreen(firstPoint);
+        for (int s = 1; s <= kFieldSegments; ++s) {
+            const float u = static_cast<float>(s) / static_cast<float>(kFieldSegments);
+            const float along = u * length;
+            const float wave =
+                std::sin(along * freq + linePhase) * amp +
+                std::sin(along * freq * 0.43f + linePhase * 0.7f) * (amp * 0.35f);
+            const float envelope = std::min(1.0f, along / 38.0f);
+            const Vec2 point = origin + dir * along + side * (wave * envelope);
+            const Vector2 cur = cam.ToScreen(point);
+            DrawLineEx(prev, cur, thickness, color);
+            prev = cur;
+        }
+    }
+
+    // 3) 发射口磁极闪环：白色/冷蓝内环 + 持有者颜色外环点缀。
+    const float ringOuter = std::max(2.0f, 12.0f * zoom);
+    const float ringGlowOuter = std::max(3.0f, 18.0f * zoom);
+    DrawRing(sOrigin, std::max(0.5f, ringGlowOuter - std::max(1.5f, 4.0f * zoom)), ringGlowOuter,
+             0.0f, 360.0f, 28,
+             Color{base.r, base.g, base.b,
+                   static_cast<unsigned char>(Clamp(92.0f * fade, 0.0f, 255.0f))});
+    DrawRing(sOrigin, std::max(0.4f, ringOuter - std::max(1.0f, 2.6f * zoom)), ringOuter, 0.0f,
+             360.0f, 24,
+             Color{kFieldCyan.r, kFieldCyan.g, kFieldCyan.b,
+                   static_cast<unsigned char>(Clamp(190.0f * fade, 0.0f, 255.0f))});
+    DrawFilledCircle(sOrigin, std::max(1.2f, 3.2f * zoom),
+                     Color{255, 255, 255,
+                           static_cast<unsigned char>(Clamp(220.0f * fade, 0.0f, 255.0f))});
+}
+
 } // namespace
 
 void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
@@ -1541,6 +1692,10 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
         const SkillEntity& entity = world.skillEntities[i];
         if (entity.active == 0) {
             continue;
+        }
+        if (entity.kind == SKILL_ENTITY_MAGNET_ORB_HOMING && entity.spawnDelayTicks > 0 &&
+            entity.ageTicks <= entity.spawnDelayTicks) {
+            continue; // 延迟出膛期间隐藏
         }
         const Vec2 pos = Lerp(entity.prevPos, entity.pos, a);
         switch (entity.kind) {
@@ -1643,6 +1798,13 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
             break;
         case SKILL_ENTITY_BRUSH_GRAFFITI:
             DrawBrushGraffiti(world, entity, pos, cam, style);
+            break;
+        case SKILL_ENTITY_MAGNET_ORB_BOUNCE:
+        case SKILL_ENTITY_MAGNET_ORB_HOMING:
+            DrawMagnetOrb(world, entity, pos, cam, style);
+            break;
+        case SKILL_ENTITY_MAGNET_FIELD:
+            DrawMagnetField(world, entity, cam, style);
             break;
         case SKILL_ENTITY_NONE:
         default:

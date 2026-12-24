@@ -173,11 +173,14 @@ bool FindCardHeldWeaponHit(const World& world, const SkillEntity& entity, Vec2 s
         }
         const WeaponTuning heldTuning = EffectiveWeaponTuning(owner);
         const WeaponStrikeProfile heldStrike = ResolveWeaponStrike(owner.weaponKind, heldTuning);
+        float heldStart = 0.25f;
+        float heldEnd = 1.0f;
+        WeaponPhysicalSampleRange(heldStrike, heldStart, heldEnd);
         Vec2 heldPoints[kCardWeaponClashSamples];
         float heldRadii[kCardWeaponClashSamples];
         const int heldCount = SampleHeldWeaponBody(
-            heldTuning, owner.weaponPose, heldStrike, 0.25f, 1.0f, kCardWeaponClashSamples,
-            heldPoints, heldRadii, nullptr);
+            heldTuning, owner.weaponPose, heldStrike, heldStart, heldEnd,
+            kCardWeaponClashSamples, heldPoints, heldRadii, nullptr);
         for (int sample = 0; sample < heldCount; ++sample) {
             float fraction = 1.0f;
             Vec2 normal{};

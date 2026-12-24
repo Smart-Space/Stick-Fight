@@ -461,9 +461,13 @@ bool FindPistolWeaponHit(const World& world, const SkillEntity& entity, Vec2 sta
         const WeaponPose& pose = owner.weaponPose;
         const WeaponTuning heldTuning = EffectiveWeaponTuning(owner);
         const WeaponStrikeProfile heldStrike = ResolveWeaponStrike(owner.weaponKind, heldTuning);
+        float heldStart = 0.25f;
+        float heldEnd = 1.0f;
+        WeaponPhysicalSampleRange(heldStrike, heldStart, heldEnd);
         heldCounts[ownerIndex] =
-            SampleHeldWeaponBody(heldTuning, pose, heldStrike, 0.25f, 1.0f, kWeaponClashSamples,
-                                 heldPoints[ownerIndex], heldRadii[ownerIndex], nullptr);
+            SampleHeldWeaponBody(heldTuning, pose, heldStrike, heldStart, heldEnd,
+                                 kWeaponClashSamples, heldPoints[ownerIndex],
+                                 heldRadii[ownerIndex], nullptr);
     }
 
     const float distance = Length(end - start);
@@ -1129,6 +1133,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 if (skill::ActivateBrushSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 毛笔专属小技能冷却（4 秒）
                 }
+            } else if (actor.weaponKind == WeaponKind::Magnet && actor.skillCooldown == 0) {
+                if (skill::ActivateMagnetSmall(world, i, skel)) {
+                    actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // U型磁铁小技能冷却（3 秒）
+                }
             }
             actor.skillInputBufferTicks = 0; // 本次尝试后消费缓冲
         }
@@ -1203,6 +1211,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 } else if (actor.weaponKind == WeaponKind::Brush) {
                     if (skill::ActivateBrushUltimate(world, i, skel)) {
                         actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 毛笔专属大招冷却（14 秒）
+                    }
+                } else if (actor.weaponKind == WeaponKind::Magnet) {
+                    if (skill::ActivateMagnetUltimate(world, i, skel)) {
+                        actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // U型磁铁专属大招冷却（13 秒）
                     }
                 }
             }
@@ -1314,6 +1326,14 @@ void StepSkillEntities(World& world) {
         if (entity.kind == SKILL_ENTITY_BRUSH_INK_BALL ||
             entity.kind == SKILL_ENTITY_BRUSH_GRAFFITI) {
             skill::UpdateBrushSkillEntity(world, ei);
+            continue;
+        }
+
+        // U型磁铁小技能/大招：反弹光球 / 追踪光球 / 磁感线流。
+        if (entity.kind == SKILL_ENTITY_MAGNET_ORB_BOUNCE ||
+            entity.kind == SKILL_ENTITY_MAGNET_ORB_HOMING ||
+            entity.kind == SKILL_ENTITY_MAGNET_FIELD) {
+            skill::UpdateMagnetSkillEntity(world, ei);
             continue;
         }
 

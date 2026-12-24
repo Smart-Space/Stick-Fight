@@ -205,6 +205,26 @@ SkillCollisionDesc ResolveSkillCollisionDesc(uint8_t kind) {
         d.mass = 4.5f;
         break;
 
+    // --- U型磁铁 ---
+    case SKILL_ENTITY_MAGNET_ORB_BOUNCE:
+        // 反弹小光球：普通弹道层；自身更新查询角色/地形/武器/所有技能实体并反弹。
+        // 不带 SCF_RING_BOUNCE：盾牌大招光圈会直接消除它。
+        d.layer = kProjectileLayer;
+        d.mass = 0.5f;
+        break;
+    case SKILL_ENTITY_MAGNET_ORB_HOMING:
+        // 追踪小光球：能量球层（无视地形与实体移动，但可被新月波推开等）。
+        // 不带 SCF_RING_BOUNCE：盾牌大招光圈会直接消除它。
+        d.layer = kOrbLayer;
+        d.mass = 0.5f;
+        break;
+    case SKILL_ENTITY_MAGNET_FIELD:
+        // 磁感线流：无限射程直线光束，无视地形与实体；与激光枪光束一致。
+        d.layer = SCOL_SHOT_BLOCKER | SCOL_LASER_REFLECT;
+        d.shape = SCS_LINE_BEAM;
+        d.mass = 1.0f;
+        break;
+
     default:
         break;
     }

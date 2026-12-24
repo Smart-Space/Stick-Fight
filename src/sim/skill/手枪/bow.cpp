@@ -181,11 +181,14 @@ bool FindBowHeldWeaponHit(const World& world, const SkillEntity& entity, Vec2 st
         }
         const WeaponTuning heldTuning = EffectiveWeaponTuning(owner);
         const WeaponStrikeProfile heldStrike = ResolveWeaponStrike(owner.weaponKind, heldTuning);
+        float heldStart = 0.25f;
+        float heldEnd = 1.0f;
+        WeaponPhysicalSampleRange(heldStrike, heldStart, heldEnd);
         Vec2 heldPoints[kBowWeaponClashSamples];
         float heldRadii[kBowWeaponClashSamples];
         const int heldCount = SampleHeldWeaponBody(
-            heldTuning, owner.weaponPose, heldStrike, 0.25f, 1.0f, kBowWeaponClashSamples,
-            heldPoints, heldRadii, nullptr);
+            heldTuning, owner.weaponPose, heldStrike, heldStart, heldEnd,
+            kBowWeaponClashSamples, heldPoints, heldRadii, nullptr);
         for (int sample = 0; sample < heldCount; ++sample) {
             float fraction = 1.0f;
             Vec2 normal{};

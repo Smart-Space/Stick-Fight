@@ -158,6 +158,7 @@ float PreferredRange(const sf::Actor& actor) {
     case sf::WeaponKind::AK47:
     case sf::WeaponKind::Laser:
     case sf::WeaponKind::PoisonJar:
+    case sf::WeaponKind::Magnet:
         return 140.0f;
     case sf::WeaponKind::Bow:
         return 165.0f;
@@ -196,6 +197,7 @@ bool IsRangedKind(sf::WeaponKind kind) {
     case sf::WeaponKind::ThrowingKnife:
     case sf::WeaponKind::Boomerang:
     case sf::WeaponKind::PlayingCard:
+    case sf::WeaponKind::Magnet:
         return true;
     default:
         return false;
@@ -1472,6 +1474,12 @@ bool SkillSafeForTeammates(const sf::World& world, int selfIndex, const sf::Acto
                    !radius(self.pos, 205.0f);
         }
         return !forward(900.0f) && !radius(self.pos, 90.0f);
+    case sf::WeaponKind::Magnet:
+        if (!ultimate) {
+            // 60% 两颗光球含追踪弹，40% 磁感线流无限射程贯穿；队友需离开前向与身边。
+            return !forward(900.0f) && !radius(self.pos, 180.0f);
+        }
+        return !forward(900.0f) && !radius(self.pos, 200.0f);
     case sf::WeaponKind::Boomerang:
         if (!ultimate) {
             return !cone(560.0f, 30.0f, 0.08f) && !radius(self.pos, 225.0f);
@@ -1734,6 +1742,8 @@ bool SmallSkillConditionMet(const sf::World& world, int selfIndex, const sf::Act
         return cone(42.0f, 420.0f, 36.0f, 0.0f);
     case sf::WeaponKind::Brush:
         return cone(42.0f, 420.0f, 36.0f, 0.0f);
+    case sf::WeaponKind::Magnet:
+        return cone(42.0f, 900.0f, 36.0f, 0.0f);
     case sf::WeaponKind::Boomerang:
         return cone(42.0f, 400.0f, 36.0f, 0.0f);
     case sf::WeaponKind::Shield:
@@ -1794,6 +1804,8 @@ bool UltimateSkillConditionMet(const sf::World& world, int selfIndex, const sf::
     case sf::WeaponKind::PlayingCard:
     case sf::WeaponKind::MeteorHammer:
         return cone(50.0f, 420.0f, 37.0f, 0.25f);
+    case sf::WeaponKind::Magnet:
+        return cone(42.0f, 520.0f, 44.0f, 0.25f); // 五颗追踪光球扇形展开
     case sf::WeaponKind::Shield:
         return dist >= 22.0f && dist <= 225.0f;
     case sf::WeaponKind::Hammer:

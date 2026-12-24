@@ -195,7 +195,7 @@ bool FindBrushHeldWeaponHit(const World& world, const SkillEntity& entity, Vec2 
         // 这样格挡命中点与武器反作用解算使用同一组采样点。
         float heldStart = 0.25f;
         float heldEnd = 1.0f;
-        WeaponSampleRange(heldStrike, heldStart, heldEnd);
+        WeaponPhysicalSampleRange(heldStrike, heldStart, heldEnd);
         Vec2 heldPoints[kBrushWeaponClashSamples];
         float heldRadii[kBrushWeaponClashSamples];
         const int heldCount = SampleHeldWeaponBody(

@@ -97,6 +97,9 @@ void SpawnHitEffect(const HitEvent& event) {
     case WeaponKind::Brush:
         hit_effect::SpawnBrush(event); // 毛笔普通攻击与小技能使用涂鸦打击特效
         break;
+    case WeaponKind::Magnet:
+        hit_effect::SpawnMagnet(event); // U型磁铁所有技能命中复用血丝特效
+        break;
     case WeaponKind::Generic:
     default:
         break;

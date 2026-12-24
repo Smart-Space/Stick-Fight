@@ -286,10 +286,13 @@ bool FindIceConeShardHeldWeaponHit(const World& world, const SkillEntity& entity
         }
         const WeaponTuning heldTuning = EffectiveWeaponTuning(owner);
         const WeaponStrikeProfile heldStrike = ResolveWeaponStrike(owner.weaponKind, heldTuning);
+        float heldStart = 0.25f;
+        float heldEnd = 1.0f;
+        WeaponPhysicalSampleRange(heldStrike, heldStart, heldEnd);
         Vec2 heldPoints[kIceConeShardWeaponClashSamples];
         float heldRadii[kIceConeShardWeaponClashSamples];
         const int heldCount = SampleHeldWeaponBody(
-            heldTuning, owner.weaponPose, heldStrike, 0.25f, 1.0f,
+            heldTuning, owner.weaponPose, heldStrike, heldStart, heldEnd,
             kIceConeShardWeaponClashSamples, heldPoints, heldRadii, nullptr);
         for (int ownerSample = 0; ownerSample < heldCount; ++ownerSample) {
             for (int si = 0; si < kIceConeShardCapsuleSamples; ++si) {

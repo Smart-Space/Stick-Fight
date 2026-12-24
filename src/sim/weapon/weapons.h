@@ -36,6 +36,7 @@ enum class WeaponKind : uint8_t {
     Bow,
     PlayingCard,
     Brush,
+    Magnet,
 };
 
 WeaponKind WeaponKindFromId(std::string_view id);
@@ -51,6 +52,7 @@ constexpr int DEFAULT_WEAPON_ULTIMATE_COOLDOWN_TICKS = 900;
 struct WeaponSkillDef {
     float probability = 0.0f; // 该技能触发概率（百分比 0..100）
     int damage = 0;           // 该技能命中伤害
+    int altDamage = 0;        // 可选附加弹体伤害（JSON "alt_dmg"，如 U 型磁铁同分支第二颗光球）
 };
 static_assert(std::is_trivially_copyable_v<WeaponSkillDef>, "WeaponSkillDef must stay trivially copyable");
 

@@ -152,10 +152,11 @@ std::optional<WeaponDef> ParseWeaponFile(const fs::path& filePath, const std::st
             WeaponSkillDef skillDef;
             skillDef.probability = skillJson.value("probability", 0.0f); // 概率百分比
             skillDef.damage = skillJson.value("dmg", 0);                 // 技能伤害
+            skillDef.altDamage = skillJson.value("alt_dmg", 0);          // 附加弹体伤害（可选）
             if (skillDef.probability < 0.0f || skillDef.probability > 100.0f) {
                 throw std::runtime_error("weapon skill probability out of range: " + def.id);
             }
-            if (skillDef.damage < 0) {
+            if (skillDef.damage < 0 || skillDef.altDamage < 0) {
                 throw std::runtime_error("weapon skill damage must be non-negative: " + def.id);
             }
             def.weaponSkills.small[def.weaponSkills.smallCount++] = skillDef;
@@ -230,6 +231,9 @@ WeaponKind WeaponKindFromId(std::string_view id) {
     }
     if (id == "brush") {
         return WeaponKind::Brush;
+    }
+    if (id == "magnet" || id == "u_magnet") {
+        return WeaponKind::Magnet;
     }
     return WeaponKind::Generic;
 }

@@ -26,6 +26,7 @@ WeaponStrikeProfile BrushStrike(const WeaponTuning& tuning) {
     profile.bladeStart = 0.62f; // 毫毛起点 / 武器长度
     profile.bladeEnd = 1.0f;
     profile.damageScale = 1.0f;
+    profile.fullLengthBodyCollision = true; // 笔杆全程参与物理碰撞，仅毫毛造成伤害
     return profile;
 }
 

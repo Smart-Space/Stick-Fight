@@ -53,6 +53,9 @@ bool ResolveWeaponVsCircleEntity(World& world, int ownerIndex, Vec2& entityPos, 
 //   半径为 Length * bodyRadiusScale。
 // outAlong 输出各采样点沿武器方向到握点的有符号距离（旋转力臂；圆盘与横向弓臂为 0），可为 nullptr。
 // 返回实际写入的采样点数（圆盘为 1，长条/横向弓臂为 count）。
+// 手持武器本体的物理碰撞采样区间：默认与刃部区间一致；fullLengthBodyCollision 时覆盖整把武器。
+void WeaponPhysicalSampleRange(const WeaponStrikeProfile& strike, float& outStart, float& outEnd);
+
 int SampleHeldWeaponBody(const WeaponTuning& wt, const WeaponPose& pose,
                          const WeaponStrikeProfile& strike, float startRatio, float endRatio,
                          int count, Vec2* outPoints, float* outRadii, float* outAlong);
