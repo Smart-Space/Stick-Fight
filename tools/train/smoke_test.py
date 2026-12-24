@@ -113,6 +113,35 @@ def test_determinism(root: Path, manifest: dict) -> None:
         env_b.close()
 
 
+def test_hybrid_neutral_matches_adv2(root: Path, manifest: dict) -> None:
+    """hybrid 控制器中性动作(4)应与 bot_advance2 模块逐 tick 输出一致。"""
+    names = {b["name"] for b in manifest["botModules"]}
+    if "bot_advance2" not in names:
+        print("[hybrid] skipped (bot_advance2 module not built)")
+        return
+    weapons = [w["id"] for w in manifest["weapons"]]
+    w = "katana" if "katana" in weapons else weapons[0]
+    sc = {
+        "seed": 24680,
+        "map": "basic.tmj",
+        "mode": "1v1",
+        "weapons": [w, w],
+        "maxTicks": 200,
+    }
+    bp = {"reactionTicks": 12, "aimNoiseRadians": 0.0, "decisionTicks": 6, "useSkills": 1}
+    with StickFightEnv(root, num_envs=1, threads=1, learner_actor=0, bot_params=bp) as env_bot, \
+         StickFightEnv(root, num_envs=1, threads=1, learner_actor=0, bot_params=bp) as env_hy:
+        env_bot.reset(0, dict(sc, controllers=["bot:bot_advance2", "bot:bot_advance2"]))
+        env_hy.reset(0, dict(sc, controllers=["hybrid", "bot:bot_advance2"]))
+        for step in range(20):
+            r_bot = env_bot.step([0])
+            r_hy = env_hy.step([4])  # HYBRID_NEUTRAL_ACTION
+            assert int(r_bot.actions[0, 0]) == int(r_hy.actions[0, 0]), f"hybrid action mismatch step {step}"
+            assert np.array_equal(r_bot.hp, r_hy.hp)
+            assert np.array_equal(r_bot.obs, r_hy.obs)
+        print("[hybrid] neutral action matches bot_advance2 over 20 ticks")
+
+
 def test_bc_and_reward_consistency(root: Path, manifest: dict) -> None:
     opp = _pick_opponent(manifest)
     weapons = [w["id"] for w in manifest["weapons"]]
@@ -303,6 +332,7 @@ def main() -> int:
     root = project_root()
     manifest = test_manifest(root)
     test_determinism(root, manifest)
+    test_hybrid_neutral_matches_adv2(root, manifest)
     test_bc_and_reward_consistency(root, manifest)
     test_1v3(root, manifest)
     test_incremental_helpers(manifest)

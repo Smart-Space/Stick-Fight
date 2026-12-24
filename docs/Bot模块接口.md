@@ -76,6 +76,23 @@ uint8_t SfBotThink(SfBotHandle, const sf::World* world, const SfBotParams* param
   `SkillTravelTicks` 等武器表；`SfBotParams` 四个参数的界面含义与默认模块一致
   （`useSkills=0` 时只使用普通攻击）。
 
+## 混合式专家模块（bot_master）
+
+`src/bot_master/bot_master.cpp`（CMake 目标 `stickfight_bot_master`，产物
+`build/bin/<Config>/bots/bot_master.dll`，模块名 `bot_master`）是 D14 混合式实现：
+
+- 执行器：复用 `src/bot_advance2/adv2_core.h`（`bot_advance2.cpp` 仅保留 C ABI 壳）的
+  寻路/跳跃/瞄准/技能对准逻辑，通过 `src/bot_advance2/adv2_intent.h` 的 9 个高层动作
+  （3 档期望距离 × 3 档压近倾向）调节 `rangeScale` / `engageBias`；中性动作 `4` 与原
+  `bot_advance2` 行为一致；
+- 决策头：每 4 tick（15Hz）用最近 4 帧 `BuildBotObs` 观测做一次确定性 MLP 前向
+  （1036 → 128 → 128 → 9 类动作），其余 tick 保持同一高层意图；
+- 权重文件：默认查找模块同目录 `bot_master.bin`，也可用环境变量
+  `SF_BOT_MASTER_WEIGHTS` 指定；文件缺失/格式不符时自动回退为中性 adv2 意图；
+- 训练/导出：`tools/train/policy.py` 导出权重（版本 2 二进制格式），
+  `tools/train/train_hybrid_1v1.py` 为可断点续训、可增量扩展地图/武器的 1v1 PPO 验证脚本；
+- 1v1 小规模验证结果见 `docs/bot_master1v1小规模验证.md`。
+
 ## 加载与替换
 
 宿主依次扫描：exe 所在目录的 `bots/`、项目根目录的 `bots/`、当前工作目录的 `bots/`，
