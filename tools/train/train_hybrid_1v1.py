@@ -154,10 +154,27 @@ def check_manifest_compat(old: dict[str, Any] | None, new: dict[str, Any]) -> di
 # 训练场景采样
 # ---------------------------------------------------------------------------
 class ScenarioSampler:
-    def __init__(self, maps: list[str], weapons: list[str], max_ticks: int, seed: int) -> None:
+    def __init__(
+        self,
+        maps: list[str],
+        weapons: list[str],
+        max_ticks: int,
+        seed: int,
+        *,
+        mirror_prob: float = 0.0,
+        core_maps: list[str] | None = None,
+        core_weapons: list[str] | None = None,
+        core_prob: float = 0.0,
+    ) -> None:
         self.maps = list(maps)
         self.weapons = list(weapons)
         self.max_ticks = int(max_ticks)
+        self.mirror_prob = float(max(0.0, min(1.0, mirror_prob)))
+        self.core_maps = list(core_maps or [])
+        self.core_weapons = list(core_weapons or [])
+        self.core_prob = float(max(0.0, min(1.0, core_prob)))
+        if self.core_prob > 0.0 and (not self.core_maps or not self.core_weapons):
+            raise ValueError("core_prob > 0 requires non-empty core maps and core weapons")
         self.rng = random.Random(seed)
 
     def state(self) -> Any:
@@ -168,9 +185,15 @@ class ScenarioSampler:
 
     def next_scenario(self, learner_actor: int = 0, controllers: list[str] | None = None) -> dict[str, Any]:
         seed = self.rng.getrandbits(32)
-        map_name = self.rng.choice(self.maps)
-        learner_weapon = self.rng.choice(self.weapons)
-        opp_weapon = self.rng.choice(self.weapons)
+        use_core = self.core_prob > 0.0 and self.rng.random() < self.core_prob
+        pool_maps = self.core_maps if use_core else self.maps
+        pool_weapons = self.core_weapons if use_core else self.weapons
+        map_name = self.rng.choice(pool_maps)
+        learner_weapon = self.rng.choice(pool_weapons)
+        if self.mirror_prob > 0.0 and self.rng.random() < self.mirror_prob:
+            opp_weapon = learner_weapon
+        else:
+            opp_weapon = self.rng.choice(pool_weapons)
         if controllers is None:
             controllers = (
                 ["hybrid", OPPONENT_CTRL]
@@ -230,6 +253,7 @@ def save_checkpoint(
     pools: dict[str, list[str]],
     args: argparse.Namespace,
     best_eval: dict[str, Any] | None,
+    eval_key: dict[str, Any] | None = None,
 ) -> None:
     payload = {
         "version": 1,
@@ -248,6 +272,7 @@ def save_checkpoint(
         "numpy_rng_state": np.random.get_state(),
         "python_rng_state": random.getstate(),
         "best_eval": best_eval,
+        "eval_key": eval_key,
     }
     atomic_torch_save(payload, path)
 
@@ -444,7 +469,13 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--updates", type=int, default=50)
     p.add_argument("--ppo-epochs", type=int, default=4)
     p.add_argument("--minibatch", type=int, default=512)
-    p.add_argument("--lr", type=float, default=3e-4)
+    p.add_argument("--lr", type=float, default=None, help="????????????? checkpoint ??????")
+    p.add_argument("--reset-optimizer", action="store_true", help="????????????? Adam ?????")
+    p.add_argument("--mirror-prob", type=float, default=0.0, help="??????????????0=?????1=?????")
+    p.add_argument("--core-prob", type=float, default=0.0, help="??????core-maps x core-weapons????")
+    p.add_argument("--core-maps", default=",".join(DEFAULT_MAPS), help="?????????? pilot2 ? 4 ??")
+    p.add_argument("--core-weapons", default=",".join(DEFAULT_WEAPONS), help="?????????? pilot2 ? 5 ???")
+    p.add_argument("--reward-timeout", type=float, default=None, help="??????? timeout ?????? 0.5 ?????? 0.0?")
     p.add_argument("--gamma", type=float, default=0.995)
     p.add_argument("--gae-lambda", type=float, default=0.95)
     p.add_argument("--clip", type=float, default=0.2)
@@ -629,17 +660,51 @@ def main() -> int:
         if int(ckpt["obs_dim"]) != int(manifest["obsDim"]):
             raise ValueError("checkpoint obs_dim mismatch")
 
+    requested_lr = args.lr
+    base_lr = 3e-4 if requested_lr is None else float(requested_lr)
     policy = HybridPolicy(manifest["obsDim"], frame_stack=args.frame_stack, hidden=hidden)
-    optimizer = torch.optim.Adam(policy.parameters(), lr=args.lr)
+    optimizer = torch.optim.Adam(policy.parameters(), lr=base_lr)
     if ckpt is not None and not args.eval_only:
         policy.load_state_dict(ckpt["model_state"])
-        if "optimizer_state" in ckpt:
+        if args.reset_optimizer:
+            print("[optimizer] reset (weights only from checkpoint)")
+        elif "optimizer_state" in ckpt:
             optimizer.load_state_dict(ckpt["optimizer_state"])
+            if requested_lr is not None:
+                for group in optimizer.param_groups:
+                    group["lr"] = float(requested_lr)
     elif ckpt is not None and args.eval_only:
         policy.load_state_dict(ckpt["model_state"])
+    effective_lr = (
+        float(optimizer.param_groups[0]["lr"])
+        if ckpt is not None and not args.eval_only and "optimizer_state" in ckpt and not args.reset_optimizer
+        else base_lr
+    )
+    args.lr = effective_lr
     update_idx = int(ckpt["update"]) if ckpt is not None and not args.eval_only else 0
     global_steps = int(ckpt["global_steps"]) if ckpt is not None and not args.eval_only else 0
+    eval_key = {
+        "maps": list(eval_maps),
+        "weapons": list(eval_weapons),
+        "seeds": list(eval_seeds),
+        "max_ticks": int(args.max_ticks),
+        "action_repeat": int(args.action_repeat),
+        "bot_params": DEFAULT_BOT_PARAMS,
+    }
     best_eval = ckpt.get("best_eval") if ckpt is not None else None
+    if ckpt is not None and best_eval is not None and ckpt.get("eval_key") != eval_key:
+        print("[best] eval config changed or legacy checkpoint; reset best_eval")
+        best_eval = None
+    if args.core_prob > 0.0:
+        all_maps = [m["name"] for m in manifest["maps"]]
+        all_weapons = [w["id"] for w in manifest["weapons"]]
+        core_maps = resolve_resource_list(args.core_maps, all_maps, "maps")
+        core_weapons = resolve_resource_list(args.core_weapons, all_weapons, "weapons")
+    else:
+        core_maps = []
+        core_weapons = []
+    if not (0.0 <= args.mirror_prob <= 1.0) or not (0.0 <= args.core_prob <= 1.0):
+        raise ValueError("--mirror-prob and --core-prob must be in [0, 1]")
 
     run_dir = Path(args.run_dir)
     if ckpt is not None and args.resume:
@@ -705,16 +770,22 @@ def main() -> int:
         return 0
 
     if ckpt is not None:
-        policy.load_state_dict(ckpt["model_state"])
-        if "optimizer_state" in ckpt:
-            optimizer.load_state_dict(ckpt["optimizer_state"])
-        if "scenario_rng_state" in ckpt:
-            pass
         torch.set_rng_state(ckpt["torch_rng_state"])
         np.random.set_state(ckpt["numpy_rng_state"])
         random.setstate(ckpt["python_rng_state"])
-        print(f"[resume] update={update_idx} global_steps={global_steps} from {resume_path}")
-    sampler = ScenarioSampler(maps, weapons, args.max_ticks, args.seed)
+        print(f"[resume] update={update_idx} global_steps={global_steps} lr={effective_lr:g} from {resume_path}")
+    sampler = ScenarioSampler(
+        maps, weapons, args.max_ticks, args.seed,
+        mirror_prob=args.mirror_prob,
+        core_maps=core_maps,
+        core_weapons=core_weapons,
+        core_prob=args.core_prob,
+    )
+    print(f"[sampler] maps={len(maps)} weapons={len(weapons)} mirror_prob={args.mirror_prob:g} "
+          f"core_prob={args.core_prob:g} max_ticks={args.max_ticks}")
+    reward_cfg = None
+    if args.reward_timeout is not None:
+        reward_cfg = {"timeout": float(args.reward_timeout)}
     if ckpt is not None and "scenario_rng_state" in ckpt:
         sampler.set_state(ckpt["scenario_rng_state"])
 
@@ -727,6 +798,7 @@ def main() -> int:
         action_repeat=args.action_repeat,
         max_ticks=args.max_ticks,
         bot_params=DEFAULT_BOT_PARAMS,
+        reward=reward_cfg,
         load_manifest=False,
     )
     try:
@@ -901,7 +973,7 @@ def main() -> int:
                     export_weights(policy, run_dir / "bot_master_best.bin", args)
             save_checkpoint(
                 ckpt_path, policy, optimizer, update_idx, global_steps, sampler,
-                manifest_snap, {"maps": maps, "weapons": weapons}, args, best_eval,
+                manifest_snap, {"maps": maps, "weapons": weapons}, args, best_eval, eval_key,
             )
             total_decisions = 0
             if interrupted:
@@ -911,7 +983,7 @@ def main() -> int:
         print("\n[interrupt] saving current checkpoint ...")
         save_checkpoint(
             ckpt_path, policy, optimizer, update_idx, global_steps, sampler,
-            manifest_snap, {"maps": maps, "weapons": weapons}, args, best_eval,
+            manifest_snap, {"maps": maps, "weapons": weapons}, args, best_eval, eval_key,
         )
     finally:
         env.close()
@@ -919,7 +991,7 @@ def main() -> int:
     export_weights(policy, weight_path, args)
     save_checkpoint(
         ckpt_path, policy, optimizer, update_idx, global_steps, sampler,
-        manifest_snap, {"maps": maps, "weapons": weapons}, args, best_eval,
+        manifest_snap, {"maps": maps, "weapons": weapons}, args, best_eval, eval_key,
     )
     print(f"[done] updates={update_idx} steps={global_steps} ckpt={ckpt_path} weights={weight_path}")
     if args.deploy:
