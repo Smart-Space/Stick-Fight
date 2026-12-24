@@ -202,7 +202,8 @@ float WeaponTargetAngle(const Actor& actor) {
 // - 与其他角色的武器碰撞（双方各用自己的 pendulum 参数）
 // 只在步进子步内调用，避免高速扫掠穿透到错误一侧。
 void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACTORS],
-                           int iterations, StickBodyCache (&bodyCache)[MAX_ACTORS],
+                           bool (&impulseDone)[MAX_ACTORS], int iterations,
+                           StickBodyCache (&bodyCache)[MAX_ACTORS],
                            const WeaponContactProfile (&profiles)[MAX_ACTORS],
                            WeaponSampleCache (&sampleCaches)[MAX_ACTORS]) {
     const Tuning& t = world.tune;
@@ -394,9 +395,14 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
             const Vec2 perpR = {-r.y, r.x};
             const Vec2 weaponPointVel = wp.gripVel + perpR * wp.angularVel;
             const float relVel = Dot(comOther - weaponPointVel, bestNormal);
-            if (relVel < 0.0f) {
+            if (relVel < 0.0f && !impulseDone[otherIndex]) {
                 const float impulseMag = -(1.0f + restA) * relVel / totalInv * forceA;
                 if (impulseMag > 0.0f) {
+                    // 同一把武器每次 StepWeapon（每 tick）对同一目标只施加一次速度冲量。
+                    // 刀身夹在躯干与手臂等反向接触面之间时，若每个子步/迭代都重复按
+                    // 当前最深接触施加带恢复系数的冲量，正反面会交替把角色越推越快；
+                    // 位置和接触检测仍继续做，伤害仍由每 tick 的 weaponContactMask 去重。
+                    impulseDone[otherIndex] = true;
                     const Vec2 impulseOnOther = bestNormal * impulseMag;
                     ApplyActorBodyImpulse(world, otherIndex, impulseOnOther, bestContact,
                                           bestBodyNode.part, bestBodyNode.limb, bestBodyNode.side,
@@ -709,6 +715,7 @@ void StepWeapon(World& world, int actorIndex) {
     const float target = WeaponTargetAngle(actor);
 
     bool touched[MAX_ACTORS] = {};
+    bool impulseDone[MAX_ACTORS] = {};
     StickBodyCache otherBodyCache[MAX_ACTORS] = {};
     WeaponContactProfile profiles[MAX_ACTORS] = {};
     WeaponSampleCache sampleCaches[MAX_ACTORS] = {};
@@ -735,8 +742,9 @@ void StepWeapon(World& world, int actorIndex) {
         // 每个子步修正碰撞并同步被碰撞反弹修正后的角度与角速度。
         wp.angle = phi;
         wp.angularVel = omega;
-        ResolveWeaponContacts(world, actorIndex, touched, kCollisionIterationsPerSubStep,
-                              otherBodyCache, profiles, sampleCaches);
+        ResolveWeaponContacts(world, actorIndex, touched, impulseDone,
+                              kCollisionIterationsPerSubStep, otherBodyCache, profiles,
+                              sampleCaches);
         phi = wp.angle;
         omega = wp.angularVel;
     }
