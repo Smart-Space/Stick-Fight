@@ -103,21 +103,21 @@ set_target_properties(stickfight_bot_default PROPERTIES
 )
 sf_set_target_flags(stickfight_bot_default)
 
-# --- D11 optional advanced Bot dynamic module (hand-written utility AI) ------
-# Outputs bots/bot_advance.dll; selectable in the Debug bot-module dropdown.
-add_library(stickfight_bot_advance SHARED
-  src/bot_advance/bot_advance.cpp
+# --- D12 advanced Bot dynamic module -------------------
+# Outputs bots/bot_advance2.dll; selectable in the Debug bot-module dropdown.
+add_library(stickfight_bot_advance2 SHARED
+  src/bot_advance2/bot_advance2.cpp
 )
-target_include_directories(stickfight_bot_advance PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_compile_definitions(stickfight_bot_advance PRIVATE SF_BOT_BUILD=1)
-set_target_properties(stickfight_bot_advance PROPERTIES
+target_include_directories(stickfight_bot_advance2 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_definitions(stickfight_bot_advance2 PRIVATE SF_BOT_BUILD=1)
+set_target_properties(stickfight_bot_advance2 PROPERTIES
   PREFIX ""
-  OUTPUT_NAME "bot_advance"
+  OUTPUT_NAME "bot_advance2"
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>/bots"
   LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>/bots"
   ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib/$<CONFIG>"
 )
-sf_set_target_flags(stickfight_bot_advance)
+sf_set_target_flags(stickfight_bot_advance2)
 
 # --- Headless weapon balance benchmark tool ----------------------------------
 # Runs deterministic bot-vs-bot matches without raylib and reports win score,
@@ -128,7 +128,7 @@ add_executable(StickFightBalance
 )
 target_include_directories(StickFightBalance PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(StickFightBalance PRIVATE stickfight_sim ${CMAKE_DL_LIBS})
-add_dependencies(StickFightBalance stickfight_bot_default stickfight_bot_advance)
+add_dependencies(StickFightBalance stickfight_bot_default stickfight_bot_advance2)
 sf_set_target_flags(StickFightBalance)
 if(WIN32)
   target_link_libraries(StickFightBalance PRIVATE ws2_32)
@@ -145,7 +145,7 @@ target_link_libraries(StickFight PRIVATE stickfight_sim stickfight_imgui raylib 
 if(WIN32)
   target_link_libraries(StickFight PRIVATE ws2_32 imm32 shell32)
 endif()
-add_dependencies(StickFight stickfight_bot_default stickfight_bot_advance)
+add_dependencies(StickFight stickfight_bot_default stickfight_bot_advance2)
 sf_set_target_flags(StickFight)
 # The F1 debug/tuning panel and ImGui integration exist only in Debug builds.
 target_compile_definitions(StickFight PRIVATE

@@ -32,4 +32,4 @@ C++20 火柴人武器格斗游戏。`docs/总规划.md` 是最初的路线图，
 - 武器制作：docs\武器制作流程.md、docs\武器平衡测试工具.md
 - 地图设计：docs\地图制作流程.md
 - 网络模块：docs\网络模块.md
-- 机器人制作：docs\Bot模块接口.md（bot_advance需要注册武器sf::WeaponKind）
+- 机器人制作：docs\Bot模块接口.md（bot_advance2需要注册武器sf::WeaponKind）

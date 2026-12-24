@@ -49,28 +49,33 @@ uint8_t SfBotThink(SfBotHandle, const sf::World* world, const SfBotParams* param
 - `decisionTicks`：决策间隔（tick），默认 6；越小决策/转身越勤；
 - `useSkills`：是否允许释放 M / Space 技能（1/0），默认开启。
 
-## 高级模块（bot_advance）
+## 高级模块（bot_advance2）
 
-`src/bot_advance/bot_advance.cpp` 是一个可选的高级 Bot 实现（CMake 目标 `stickfight_bot_advance`，
-产物 `build/bin/<Config>/bots/bot_advance.dll`，模块名 `bot_advance`）：
+`src/bot_advance2/bot_advance2.cpp` 是可选的高级 Bot 实现（CMake 目标 `stickfight_bot_advance2`，
+产物 `build/bin/<Config>/bots/bot_advance2.dll`，模块名 `bot_advance2`），与默认模块使用
+同一 C ABI / 只读 POD 约束，可在 Debug 面板和 Release 的 ADVANCE 难度中选择：
 
 - 只依赖 `src/sim/bot_api.h` / `sim/types.h` 的只读 POD `World`，不链接 raylib/前端/模拟库，
   随机只来自句柄内由 `seed` 初始化的 RNG，满足确定性；
-- 手写效用 AI：感知层维护敌人冷却/侵略性/闪避习惯模型、危险度与控制度图、
-  动态平台（移动平台/旋转板）的时间预测；决策层对 HOLD/ENGAGE/FLANK/KITE/RETREAT/
-  PUNISH/FINISH/ZONE 打分并带承诺时间与迟滞切换；执行层做八向瞄准/预判、时间依赖 A*
-  寻路（含动态平台等待时间窗与跳跃/下落边）、计划跳跃、技能期望效用与冷却经济；
-- 技能/大招节奏：技能可用且目标进入实际射程/命中锥即积极释放；大招不再等待完美时机，
-  只在后撤且非保命/确杀时留手。技能与大招不检查队友，也不因队友可能被波及而扣分；
-  技能射程表按各武器实际弹道距离配置；
-- 队友安全：普通攻击的瞄准/当前武器姿态/起跳落点会避开队友并保持间距，队友在虫洞
-  附近时避免普通武器扫到虫洞；技能与大招不考虑友伤；
-- 地刺/地形：窄刺安全时跳过或由时空调度绕行，宽刺/顶板挡住时停在安全距离，下方有地刺时
-  不落单向平台；寻路长时间无路点进展或宽刺挡路时放弃绕路改正面交战，虫洞可跳过时不硬踩；
-- 新增武器：`bot_advance` 需要把新的 `sf::WeaponKind` 注册进 `PreferredRange`、
-  `GetSkillProfile`、`SkillTravelTicks` 以及普通攻击/瞄准相关的武器表；
-- `SfBotParams` 的 `reactionTicks`、`aimNoiseRadians`、`decisionTicks`、`useSkills`
-  与默认模块含义一致。
+
+- 可变高度跳跃：仍须按住 W 蓄满 40 tick 才能起跳；起跳后按目标落点与天花板高度
+  动态选择上升阶段继续按住 W 的时长（切换 `jumpHoldGravityMul`：立刻松 W 为短跳，
+  可钻低顶棚/跳窄刺，持续按住为长跳，可上高台/跨沟），空中 PD 修正落点。直走遇
+  尖刺/弹簧/虫洞提前 58px 触发落点预检并原地蓄满起跳，不可安全落地则停在障碍前。
+- 接触武器贴近压制：按武器碰撞长度设置贴身距离；武器命中后不主动后撤，利用对方
+  被击退或走位产生的自然接触断开继续追打。
+- 技能/大招：取消保守期望收益阈值，冷却就绪且预测目标满足命中锥时积极释放；
+  当前手部朝向未对准时最多用 3 tick 摆臂再按 M/Space（技能方向取上一 tick 姿态），
+  打刀小技能按当 tick 八向按键瞄准；技能与大招不考虑队友误伤。
+- 寻路：按需构建静态格点 + 当前移动平台顶面节点 A*；实体/单向平台均作为障碍，
+  低矮贴地地刺允许跳过；寻路不可达时原地用技能周旋；非计划滞空仅在朝目标方向
+  会落到地刺/断层时才改就近安全落点。
+- 多 Bot：按同队存活顺位分配左右侧翼偏移目标点；普通攻击继续硬规避队友
+  （瞄准/当前姿态/起跳落点/贴身间距）；技能与大招不检查队友。
+- 新增 `sf::WeaponKind` 时需要同步注册到 `PreferredRange`、`GetSkillProfile`、
+  `SkillTravelTicks` 等武器表；`SfBotParams` 四个参数的界面含义与默认模块一致
+  （`useSkills=0` 时只使用普通攻击）。
+
 ## 加载与替换
 
 宿主依次扫描：exe 所在目录的 `bots/`、项目根目录的 `bots/`、当前工作目录的 `bots/`，

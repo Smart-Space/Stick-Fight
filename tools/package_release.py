@@ -96,7 +96,10 @@ def build_third_party_notices(build_dir: Path) -> str:
 def write_package(out_zip: Path, build_dir: Path, notices: str) -> None:
     release_dir = build_dir / "bin" / "Release"
     exe_path = release_dir / "StickFight.exe"
-    bot_dll = release_dir / "bots" / "default_bot.dll"
+    bot_dlls = (
+        release_dir / "bots" / "default_bot.dll",
+        release_dir / "bots" / "bot_advance2.dll",
+    )
     assets_dir = REPO_ROOT / "assets"
     config_dir = REPO_ROOT / "config" / "default"
     license_path = REPO_ROOT / "LICENSE"
@@ -104,7 +107,7 @@ def write_package(out_zip: Path, build_dir: Path, notices: str) -> None:
     map_editor_path = REPO_ROOT / "tools" / "map_editor.py"
     map_guide_path = REPO_ROOT / "docs" / "地图制作流程.md"
 
-    for path in (exe_path, bot_dll, assets_dir, config_dir, license_path, readme_path,
+    for path in (exe_path, *bot_dlls, assets_dir, config_dir, license_path, readme_path,
                  map_editor_path, map_guide_path):
         if not path.exists():
             fail(f"missing required file or directory: {path}")
@@ -113,7 +116,8 @@ def write_package(out_zip: Path, build_dir: Path, notices: str) -> None:
     top = GAME_NAME
     with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
         zf.write(exe_path, f"{top}/StickFight.exe")
-        zf.write(bot_dll, f"{top}/bots/default_bot.dll")
+        for bot_dll in bot_dlls:
+            zf.write(bot_dll, f"{top}/bots/{bot_dll.name}")
         for folder, src_dir in (("assets", assets_dir), ("config/default", config_dir)):
             for path in sorted(src_dir.rglob("*")):
                 if path.is_file():

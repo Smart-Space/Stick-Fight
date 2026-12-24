@@ -65,7 +65,7 @@ struct ReleaseSettings {
     bool botWeaponRandom = true;
     std::string botWeaponId = "katana";
     int botCount = 3;
-    int botDifficulty = 0; // 0 = default_bot, 1 = bot_advance
+    int botDifficulty = 0; // 0 = default_bot, 1 = bot_advance2
     int jumpBinding = KEY_W;
     int skillBinding = KEY_M;
     int ultBinding = KEY_SPACE;
@@ -1812,13 +1812,13 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         if (count <= 0) {
             return -1;
         }
-        const char* wanted = (settings.botDifficulty == 1) ? "bot_advance" : "default_bot";
+        const char* wanted = (settings.botDifficulty == 1) ? "bot_advance2" : "default_bot";
         for (int i = 0; i < count; ++i) {
             if (LowerAscii(botHost.ModuleName(i)) == wanted) {
                 return i;
             }
         }
-        const char* fallback = (settings.botDifficulty == 1) ? "default_bot" : "bot_advance";
+        const char* fallback = (settings.botDifficulty == 1) ? "default_bot" : "bot_advance2";
         for (int i = 0; i < count; ++i) {
             if (LowerAscii(botHost.ModuleName(i)) == fallback) {
                 return i;
