@@ -64,6 +64,8 @@ struct ReleaseSettings {
     std::string weaponId = "katana";
     bool botWeaponRandom = true;
     std::string botWeaponId = "katana";
+    int botCount = 3;
+    int botDifficulty = 0; // 0 = default_bot, 1 = bot_advance
     int jumpBinding = KEY_W;
     int skillBinding = KEY_M;
     int ultBinding = KEY_SPACE;
@@ -425,6 +427,12 @@ bool LoadReleaseSettings(const std::string& path, ReleaseSettings& out) {
         if (j.contains("botWeaponId") && j["botWeaponId"].is_string()) {
             out.botWeaponId = j["botWeaponId"].get<std::string>();
         }
+        if (j.contains("botCount") && j["botCount"].is_number_integer()) {
+            out.botCount = std::clamp(j["botCount"].get<int>(), 1, 3);
+        }
+        if (j.contains("botDifficulty") && j["botDifficulty"].is_number_integer()) {
+            out.botDifficulty = std::clamp(j["botDifficulty"].get<int>(), 0, 1);
+        }
         auto readBinding = [&](const char* key, int& target) {
             if (j.contains(key) && j[key].is_number_integer()) {
                 const int value = j[key].get<int>();
@@ -458,6 +466,8 @@ bool SaveReleaseSettings(const std::string& path, const ReleaseSettings& setting
         j["weaponId"] = settings.weaponId;
         j["botWeaponRandom"] = settings.botWeaponRandom;
         j["botWeaponId"] = settings.botWeaponId;
+        j["botCount"] = settings.botCount;
+        j["botDifficulty"] = settings.botDifficulty;
         j["jumpBinding"] = settings.jumpBinding;
         j["skillBinding"] = settings.skillBinding;
         j["ultBinding"] = settings.ultBinding;
@@ -832,6 +842,31 @@ void DrawButton(Rectangle logical, const char* label, bool hover, bool primary, 
              text);
 }
 
+Rectangle SegmentButtonRect(Rectangle control, int index, int count) {
+    constexpr float kGap = 4.0f;
+    const float width = (control.width - kGap * static_cast<float>(count - 1)) /
+                        static_cast<float>(count);
+    return {control.x + static_cast<float>(index) * (width + kGap), control.y, width,
+            control.height};
+}
+
+int HitSegmentButton(Rectangle control, int count, Vector2 mouse) {
+    for (int i = 0; i < count; ++i) {
+        if (PointInRect(mouse, SegmentButtonRect(control, i, count))) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void DrawSegmentButton(Rectangle control, const char* const* labels, int count, int selected,
+                       Vector2 mouse, float s, float fontSize) {
+    for (int i = 0; i < count; ++i) {
+        const Rectangle rect = SegmentButtonRect(control, i, count);
+        DrawButton(rect, labels[i], PointInRect(mouse, rect), i == selected, false, s, fontSize);
+    }
+}
+
 struct ReleaseMenuLayout {
     float lw = 1280.0f;
     float lh = 800.0f;
@@ -844,7 +879,11 @@ struct ReleaseMenuLayout {
     float weaponLabelY = 0.0f;
     Rectangle weaponButton{};
     Rectangle weaponPopup{};
-    Rectangle botButtons[3]{};
+    float botCountLabelY = 0.0f;
+    Rectangle botCountSegment{};
+    float botDifficultyLabelY = 0.0f;
+    Rectangle botDifficultySegment{};
+    Rectangle startBotButton{};
     float botWeaponLabelY = 0.0f;
     Rectangle botWeaponModeButton{};
     float botWeaponLabelYFixed = 0.0f;
@@ -895,11 +934,14 @@ ReleaseMenuLayout ComputeMenuLayout(float lw, float lh, int weaponCount, bool bo
 
     const float rightX = L.rightCard.x + pad;
     const float rightW = sideW - 2.0f * pad;
-    const float botY = L.rightCard.y + 82.0f;
-    for (int i = 0; i < 3; ++i) {
-        L.botButtons[i] = {rightX, botY + static_cast<float>(i) * 54.0f, rightW, 46.0f};
-    }
-    L.botWeaponLabelY = botY + 3.0f * 54.0f + 14.0f;
+    L.botCountLabelY = L.rightCard.y + 56.0f;
+    L.botCountSegment = {rightX, L.botCountLabelY + 20.0f, rightW, 38.0f};
+    L.botDifficultyLabelY = L.botCountSegment.y + L.botCountSegment.height + 14.0f;
+    L.botDifficultySegment = {rightX, L.botDifficultyLabelY + 20.0f, rightW, 38.0f};
+    L.startBotButton = {rightX,
+                        L.botDifficultySegment.y + L.botDifficultySegment.height + 14.0f,
+                        rightW, 46.0f};
+    L.botWeaponLabelY = L.startBotButton.y + L.startBotButton.height + 18.0f;
     L.botWeaponModeButton = {rightX, L.botWeaponLabelY + 22.0f, rightW, 40.0f};
     L.botWeaponLabelYFixed = L.botWeaponModeButton.y + L.botWeaponModeButton.height + 14.0f;
     L.botWeaponButton = {rightX, L.botWeaponLabelYFixed + 22.0f, rightW, 44.0f};
@@ -1573,6 +1615,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     LoadReleaseSettings(settingsPath, settings);
     settings.colorIndex = std::clamp(settings.colorIndex, 0, kColorCount - 1);
     settings.name = SanitizeName(settings.name);
+    settings.botCount = std::clamp(settings.botCount, 1, 3);
+    settings.botDifficulty = std::clamp(settings.botDifficulty, 0, 1);
     if (!IsValidBinding(settings.jumpBinding)) {
         settings.jumpBinding = KEY_W;
     }
@@ -1689,7 +1733,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     ReleasePhase phase = ReleasePhase::Menu;
     ReleaseSessionStats stats{};
     bool paused = false;
-    int currentBotCount = 3;
+    int currentBotCount = std::clamp(settings.botCount, 1, 3);
+    int activeBotModule = 0;
     bool mapTestMode = false;      // CLI `map <name>`：Bot 静止、相机固定显示全图
     std::string pinnedMapPath;     // CLI `map <name>`：整场固定在该地图
     std::string currentMapPath;
@@ -1762,10 +1807,34 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         return h;
     };
 
+    auto ResolveBotModuleIndex = [&]() -> int {
+        const int count = botHost.ModuleCount();
+        if (count <= 0) {
+            return -1;
+        }
+        const char* wanted = (settings.botDifficulty == 1) ? "bot_advance" : "default_bot";
+        for (int i = 0; i < count; ++i) {
+            if (LowerAscii(botHost.ModuleName(i)) == wanted) {
+                return i;
+            }
+        }
+        const char* fallback = (settings.botDifficulty == 1) ? "default_bot" : "bot_advance";
+        for (int i = 0; i < count; ++i) {
+            if (LowerAscii(botHost.ModuleName(i)) == fallback) {
+                return i;
+            }
+        }
+        return 0;
+    };
+
     auto RebuildBots = [&]() {
         botHost.DestroyAll();
         if (mapTestMode || botHost.ModuleCount() <= 0) {
             return;
+        }
+        activeBotModule = ResolveBotModuleIndex();
+        if (activeBotModule < 0) {
+            activeBotModule = 0;
         }
         for (int i = 1; i < MAX_ACTORS; ++i) {
             const Actor& actor = world.actors[i];
@@ -1778,7 +1847,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 botSeed = 0x9E3779B9u;
             }
             std::string botErr;
-            if (!botHost.CreateInstance(0, i, botSeed, &botErr)) {
+            if (!botHost.CreateInstance(activeBotModule, i, botSeed, &botErr)) {
                 TraceLog(LOG_WARNING, "StickFight: bot init failed: %s", botErr.c_str());
             }
         }
@@ -2189,7 +2258,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                     continue;
                 }
                 if (botHost.ModuleCount() > 0) {
-                    cmds[i] = botHost.Think(0, i, world, botParams);
+                    cmds[i] = botHost.Think(activeBotModule, i, world, botParams);
                 } else {
                     cmds[i] = ThinkBot(world, i);
                 }
@@ -2800,6 +2869,31 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                             CloseMenuWeaponPopups();
                             handled = true;
                         }
+                        if (!handled) {
+                            const int countHit = HitSegmentButton(menuLayout.botCountSegment, 3, mouse);
+                            if (countHit >= 0) {
+                                settings.botCount = countHit + 1;
+                                SaveSettings();
+                                CloseMenuWeaponPopups();
+                                handled = true;
+                            }
+                        }
+                        if (!handled) {
+                            const int diffHit =
+                                HitSegmentButton(menuLayout.botDifficultySegment, 2, mouse);
+                            if (diffHit >= 0) {
+                                settings.botDifficulty = diffHit;
+                                SaveSettings();
+                                CloseMenuWeaponPopups();
+                                handled = true;
+                            }
+                        }
+                        if (!handled && PointInRect(mouse, menuLayout.startBotButton)) {
+                            StartSession(settings.botCount);
+                            nameEdit = false;
+                            CloseMenuWeaponPopups();
+                            handled = true;
+                        }
                         if (!handled && !settings.botWeaponRandom &&
                             PointInRect(mouse, menuLayout.botWeaponButton)) {
                             release_ui::CloseWeaponPopup(menuCustomize);
@@ -2835,16 +2929,6 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                             menuModal = MenuModal::Controls;
                             CloseMenuWeaponPopups();
                             handled = true;
-                        }
-                        if (!handled) {
-                            for (int i = 0; i < 3; ++i) {
-                                if (PointInRect(mouse, menuLayout.botButtons[i])) {
-                                    StartSession(i + 1);
-                                    nameEdit = false;
-                                    CloseMenuWeaponPopups();
-                                    break;
-                                }
-                            }
                         }
                     }
                 }
@@ -3248,13 +3332,22 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             DrawGlassPanel(menuLayout.rightCard, s, kPanelFill, kPanelBorder, 0.06f, 2.0f);
             DrawTextLeft("MODE", menuLayout.rightCard.x + 18.0f, menuLayout.rightCard.y + 20.0f,
                          20.0f, kUiTextPrimary, s);
-            DrawTextLeft("PLAY AGAINST BOTS", menuLayout.rightCard.x + 18.0f,
-                         menuLayout.rightCard.y + 56.0f, 13.0f, kUiTextSecondary, s);
-            const char* botLabels[3] = {"1 BOT", "2 BOTS", "3 BOTS"};
-            for (int i = 0; i < 3; ++i) {
-                DrawButton(menuLayout.botButtons[i], botLabels[i],
-                           PointInRect(mouse, menuLayout.botButtons[i]), true, false, s, 18.0f);
+            DrawTextLeft("BOT COUNT", menuLayout.rightCard.x + 18.0f,
+                         menuLayout.botCountLabelY, 13.0f, kUiTextSecondary, s);
+            {
+                const char* countLabels[3] = {"1 BOT", "2 BOTS", "3 BOTS"};
+                DrawSegmentButton(menuLayout.botCountSegment, countLabels, 3,
+                                  std::clamp(settings.botCount, 1, 3) - 1, mouse, s, 15.0f);
             }
+            DrawTextLeft("BOT DIFFICULTY", menuLayout.rightCard.x + 18.0f,
+                         menuLayout.botDifficultyLabelY, 13.0f, kUiTextSecondary, s);
+            {
+                const char* difficultyLabels[2] = {"DEFAULT", "ADVANCE"};
+                DrawSegmentButton(menuLayout.botDifficultySegment, difficultyLabels, 2,
+                                  std::clamp(settings.botDifficulty, 0, 1), mouse, s, 14.0f);
+            }
+            DrawButton(menuLayout.startBotButton, "START BOT MATCH",
+                       PointInRect(mouse, menuLayout.startBotButton), true, false, s, 17.0f);
             DrawTextLeft("BOT WEAPON", menuLayout.rightCard.x + 18.0f,
                          menuLayout.botWeaponLabelY, 13.0f, kUiTextSecondary, s);
             DrawButton(menuLayout.botWeaponModeButton,
