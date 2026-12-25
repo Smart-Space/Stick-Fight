@@ -27,6 +27,7 @@ from stickfight_env import (  # noqa: E402
     discover,
     project_root,
 )
+from policy import HYBRID_ACTION_COUNT, HYBRID_NEUTRAL_ACTION  # noqa: E402
 
 
 def _pick_opponent(manifest: dict) -> str | None:
@@ -113,8 +114,9 @@ def test_determinism(root: Path, manifest: dict) -> None:
         env_b.close()
 
 
-def test_hybrid_neutral_matches_adv2(root: Path, manifest: dict) -> None:
-    """hybrid 控制器中性动作(4)应与 bot_advance2 模块逐 tick 输出一致。"""
+def test_hybrid_driver_smoke(root: Path, manifest: dict) -> None:
+    """bot_master 专用驱动：hybrid 中性动作确定性可运行，5 个动作均有效。"""
+    assert HYBRID_ACTION_COUNT == 5, f"unexpected hybrid action count {HYBRID_ACTION_COUNT}"
     names = {b["name"] for b in manifest["botModules"]}
     if "bot_advance2" not in names:
         print("[hybrid] skipped (bot_advance2 module not built)")
@@ -129,17 +131,22 @@ def test_hybrid_neutral_matches_adv2(root: Path, manifest: dict) -> None:
         "maxTicks": 200,
     }
     bp = {"reactionTicks": 12, "aimNoiseRadians": 0.0, "decisionTicks": 6, "useSkills": 1}
-    with StickFightEnv(root, num_envs=1, threads=1, learner_actor=0, bot_params=bp) as env_bot, \
-         StickFightEnv(root, num_envs=1, threads=1, learner_actor=0, bot_params=bp) as env_hy:
-        env_bot.reset(0, dict(sc, controllers=["bot:bot_advance2", "bot:bot_advance2"]))
-        env_hy.reset(0, dict(sc, controllers=["hybrid", "bot:bot_advance2"]))
+    with StickFightEnv(root, num_envs=1, threads=1, learner_actor=0, bot_params=bp) as env_a, \
+         StickFightEnv(root, num_envs=1, threads=1, learner_actor=0, bot_params=bp) as env_b:
+        env_a.reset(0, dict(sc, controllers=["hybrid", "bot:bot_advance2"]))
+        env_b.reset(0, dict(sc, controllers=["hybrid", "bot:bot_advance2"]))
         for step in range(20):
-            r_bot = env_bot.step([0])
-            r_hy = env_hy.step([4])  # HYBRID_NEUTRAL_ACTION
-            assert int(r_bot.actions[0, 0]) == int(r_hy.actions[0, 0]), f"hybrid action mismatch step {step}"
-            assert np.array_equal(r_bot.hp, r_hy.hp)
-            assert np.array_equal(r_bot.obs, r_hy.obs)
-        print("[hybrid] neutral action matches bot_advance2 over 20 ticks")
+            r_a = env_a.step([HYBRID_NEUTRAL_ACTION])
+            r_b = env_b.step([HYBRID_NEUTRAL_ACTION])
+            assert np.array_equal(r_a.obs, r_b.obs), f"hybrid determinism mismatch step {step}"
+            assert np.array_equal(r_a.actions, r_b.actions)
+            assert np.isfinite(r_a.obs).all()
+        for action_id in range(HYBRID_ACTION_COUNT):
+            env_a.reset(0, dict(sc, controllers=["hybrid", "bot:bot_advance2"]))
+            out = env_a.step([action_id])
+            assert np.isfinite(out.obs).all()
+        print(f"[hybrid] dedicated master driver deterministic over 20 ticks; "
+              f"all {HYBRID_ACTION_COUNT} actions step ok")
 
 
 def test_bc_and_reward_consistency(root: Path, manifest: dict) -> None:
@@ -332,7 +339,7 @@ def main() -> int:
     root = project_root()
     manifest = test_manifest(root)
     test_determinism(root, manifest)
-    test_hybrid_neutral_matches_adv2(root, manifest)
+    test_hybrid_driver_smoke(root, manifest)
     test_bc_and_reward_consistency(root, manifest)
     test_1v3(root, manifest)
     test_incremental_helpers(manifest)

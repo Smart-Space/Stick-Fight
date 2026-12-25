@@ -81,17 +81,20 @@ uint8_t SfBotThink(SfBotHandle, const sf::World* world, const SfBotParams* param
 `src/bot_master/bot_master.cpp`（CMake 目标 `stickfight_bot_master`，产物
 `build/bin/<Config>/bots/bot_master.dll`，模块名 `bot_master`）是 D14 混合式实现：
 
-- 执行器：复用 `src/bot_advance2/adv2_core.h`（`bot_advance2.cpp` 仅保留 C ABI 壳）的
-  寻路/跳跃/瞄准/技能对准逻辑，通过 `src/bot_advance2/adv2_intent.h` 的 9 个高层动作
-  （3 档期望距离 × 3 档压近倾向）调节 `rangeScale` / `engageBias`；中性动作 `4` 与原
-  `bot_advance2` 行为一致；
+- 执行器：使用 `bot_master` 专用驱动 `src/bot_master/master_driver.h`（从 `adv2_core` 分叉并
+  独立演进，不再复用 `src/bot_advance2/adv2_core.h`；对手 `bot_advance2` 行为与难度保持不变），
+  通过 `src/bot_master/master_intent.h` 的 5 个高层动作调节 `rangeScale` / `engageBias` /
+  `evadeMode`（贴近压制、稳定贴近、标准距离强压近、中性、后撤/规避）。专用驱动加入收尾策略：
+  全局收紧保持距离（0.65×）提高普攻/技能命中与压迫；规避只后退到 1.25×保持距离后停下继续输出；
+  领先 ≥20 HP 时进一步压近距离，把领先/超时局转为击杀；
 - 决策头：每 4 tick（15Hz）用最近 4 帧 `BuildBotObs` 观测做一次确定性 MLP 前向
-  （1036 → 128 → 128 → 9 类动作），其余 tick 保持同一高层意图；
+  （1036 → 128 → 128 → 5 类动作），其余 tick 保持同一高层意图；
 - 权重文件：默认查找模块同目录 `bot_master.bin`，也可用环境变量
-  `SF_BOT_MASTER_WEIGHTS` 指定；文件缺失/格式不符时自动回退为中性 adv2 意图；
-- 训练/导出：`tools/train/policy.py` 导出权重（版本 2 二进制格式），
-  `tools/train/train_hybrid_1v1.py` 为可断点续训、可增量扩展地图/武器的 1v1 PPO 验证脚本；
-- 1v1 小规模验证结果见 `docs/bot_master1v1小规模验证.md`。
+  `SF_BOT_MASTER_WEIGHTS` 指定；仅支持版本 4（5 动作）权重，文件缺失/格式不符/旧版本
+  权重时自动回退为中性意图；
+- 训练/导出：`tools/train/policy.py` 导出并读取版本 4 权重，
+  `tools/train/train_hybrid_1v1.py` 为可断点续训、可增量扩展地图/武器的 1v1 PPO 验证脚本，
+  支持 `--paired-ref` 在同批固定场景上输出逐局配对差；
 
 ## 加载与替换
 

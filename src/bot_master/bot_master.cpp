@@ -1,10 +1,10 @@
-// D14 bot_master 混合式专家 Bot：adv2 执行器 + 小 MLP 高层决策头。
+// D14 bot_master 混合式专家 Bot：master 专用驱动 + 小 MLP 高层决策头。
 //
 // 每 4 tick（15Hz）根据最近 4 帧观测（src/sim/bot_obs.h）做一次确定性前向，
-// 输出 36 个高层动作之一解码为 Adv2Intent；每个 tick 由 adv2 执行器
-// （src/bot_advance2/adv2_core.h，与训练环境共用）生成最终 1 字节按键。
+// 输出 5 个高层动作之一解码为 MasterIntent；每个 tick 由 bot_master 专用驱动
+// （src/bot_master/master_driver.h，与训练环境共用）生成最终 1 字节按键。
 // 权重文件默认查找 bot_master.dll 同目录下的 bot_master.bin，可用环境变量
-// SF_BOT_MASTER_WEIGHTS 覆盖；缺失/无效时回退为中性意图（等价原 adv2）。
+// SF_BOT_MASTER_WEIGHTS 覆盖；缺失/无效时回退为中性意图。
 
 #include <algorithm>
 #include <cmath>
@@ -16,8 +16,8 @@
 #include <system_error>
 #include <vector>
 
-#include "bot_advance2/adv2_core.h"
-#include "bot_advance2/adv2_intent.h"
+#include "bot_master/master_driver.h"
+#include "bot_master/master_intent.h"
 #include "sim/bot_api.h"
 #include "sim/bot_obs.h"
 
@@ -41,7 +41,7 @@ constexpr int kModelFrameStack = 4;
 constexpr int kModelHidden0 = 128;
 constexpr int kModelHidden1 = 128;
 constexpr int kInputDim = sf::BOT_OBS_DIM * kModelFrameStack;
-constexpr uint32_t kWeightVersion = 2u;
+constexpr uint32_t kWeightVersion = 4u;
 constexpr int kNumTensors = 8;
 
 struct MlpModel {
@@ -88,19 +88,21 @@ struct MlpModel {
         h1 = static_cast<int>(hdr[4]);
         decisionInterval = static_cast<int>(hdr[5]);
         const uint32_t numTensors = hdr[6];
-        if (version != kWeightVersion || obsDim != sf::BOT_OBS_DIM ||
-            frameStack != kModelFrameStack || h0 != kModelHidden0 || h1 != kModelHidden1 ||
+        if (version != kWeightVersion ||
+            obsDim != sf::BOT_OBS_DIM || frameStack != kModelFrameStack ||
+            h0 != kModelHidden0 || h1 != kModelHidden1 ||
             decisionInterval < 1 || decisionInterval > 60 ||
             numTensors != static_cast<uint32_t>(kNumTensors)) {
             return false;
         }
+        constexpr int actionCountSize = sf::MASTER_ACTION_COUNT;
         const size_t inDim = static_cast<size_t>(obsDim) * static_cast<size_t>(frameStack);
         const size_t u0 = static_cast<size_t>(h0);
         const size_t u1 = static_cast<size_t>(h1);
         if (!ReadFloats(f, fc1w, u0 * inDim) || !ReadFloats(f, fc1b, u0) ||
             !ReadFloats(f, fc2w, u1 * u0) || !ReadFloats(f, fc2b, u1) ||
-            !ReadFloats(f, actionW, static_cast<size_t>(sf::HYBRID_ACTION_COUNT) * u1) ||
-            !ReadFloats(f, actionB, static_cast<size_t>(sf::HYBRID_ACTION_COUNT)) ||
+            !ReadFloats(f, actionW, static_cast<size_t>(actionCountSize) * u1) ||
+            !ReadFloats(f, actionB, static_cast<size_t>(actionCountSize)) ||
             !ReadFloats(f, valueW, u1) || !ReadFloats(f, valueB, 1u)) {
             return false;
         }
@@ -132,10 +134,10 @@ struct MlpModel {
         return best;
     }
 
-    // 返回高层动作 id（0..35）；模型无效时返回中性动作。
+    // 返回高层动作 id（0..4）；模型无效时返回中性动作。
     int Predict(const float* inputFlat) const {
         if (!valid) {
-            return sf::HYBRID_NEUTRAL_ACTION;
+            return sf::MASTER_NEUTRAL_ACTION;
         }
         const int inDim = obsDim * frameStack;
         float h1buf[kModelHidden0];
@@ -148,9 +150,9 @@ struct MlpModel {
         for (int i = 0; i < h1; ++i) {
             h2buf[i] = h2buf[i] > 0.0f ? h2buf[i] : 0.0f;
         }
-        float actionLogits[sf::HYBRID_ACTION_COUNT];
-        Linear(actionW, actionB, sf::HYBRID_ACTION_COUNT, h1, h2buf, actionLogits);
-        return ArgMax(actionLogits, sf::HYBRID_ACTION_COUNT);
+        float actionLogits[sf::MASTER_ACTION_COUNT];
+        Linear(actionW, actionB, sf::MASTER_ACTION_COUNT, h1, h2buf, actionLogits);
+        return ArgMax(actionLogits, sf::MASTER_ACTION_COUNT);
     }
 };
 
@@ -221,22 +223,22 @@ const MlpModel& GetModel() {
 }
 
 struct MasterState {
-    BotState exec{};
+    bot_master_driver::BotState exec{};
     int actorIndex = 0;
     uint32_t seed = 1u;
     float frames[kModelFrameStack][sf::BOT_OBS_DIM] = {};
     bool stackInit = false;
     int lastDecisionTick = -1;
-    uint8_t currentActionId = sf::HYBRID_NEUTRAL_ACTION;
+    uint8_t currentActionId = sf::MASTER_NEUTRAL_ACTION;
 };
 
 void ResetMaster(MasterState& st, uint32_t seed, int actorIndex) {
-    ResetState(st.exec, seed, actorIndex);
+    bot_master_driver::ResetState(st.exec, seed, actorIndex);
     st.actorIndex = actorIndex;
     st.seed = seed;
     st.stackInit = false;
     st.lastDecisionTick = -1;
-    st.currentActionId = sf::HYBRID_NEUTRAL_ACTION;
+    st.currentActionId = static_cast<uint8_t>(sf::MASTER_NEUTRAL_ACTION);
     for (int f = 0; f < kModelFrameStack; ++f) {
         for (int d = 0; d < sf::BOT_OBS_DIM; ++d) {
             st.frames[f][d] = 0.0f;
@@ -252,8 +254,8 @@ uint8_t ThinkMaster(MasterState& st, const sf::World& world, const SfBotParams* 
     const sf::Actor& self = world.actors[selfIndex];
     if (self.active == 0 || self.dead != 0) {
         // 保持执行器内部状态与死亡处理一致，返回空输入。
-        sf::Adv2Intent intent = sf::DecodeHybridAction(st.currentActionId);
-        return ThinkAdvance2(st.exec, world, params, &intent) & 0u;
+        sf::MasterIntent intent = sf::DecodeMasterAction(st.currentActionId);
+        return bot_master_driver::ThinkMaster(st.exec, world, params, &intent) & 0u;
     }
     const int tick = world.tick;
     if (st.lastDecisionTick >= 0 && tick < st.lastDecisionTick) {
@@ -287,14 +289,12 @@ uint8_t ThinkMaster(MasterState& st, const sf::World& world, const SfBotParams* 
             std::memcpy(inputFlat + f * sf::BOT_OBS_DIM, st.frames[f],
                         sizeof(st.frames[f]));
         }
-        const int actionId = GetModel().Predict(inputFlat);
-        st.currentActionId = static_cast<uint8_t>(actionId >= 0 && actionId < sf::HYBRID_ACTION_COUNT
-                                                      ? actionId
-                                                      : sf::HYBRID_NEUTRAL_ACTION);
+        const MlpModel& model = GetModel();
+        st.currentActionId = static_cast<uint8_t>(model.Predict(inputFlat));
         st.lastDecisionTick = tick;
     }
-    const sf::Adv2Intent intent = sf::DecodeHybridAction(st.currentActionId);
-    return ThinkAdvance2(st.exec, world, params, &intent);
+    const sf::MasterIntent intent = sf::DecodeMasterAction(st.currentActionId);
+    return bot_master_driver::ThinkMaster(st.exec, world, params, &intent);
 }
 
 } // namespace
@@ -321,7 +321,7 @@ SF_BOT_EXPORT SfBotHandle SF_BOT_CALL SfBotCreate(const SfBotCreateInfo* info) {
     if (info->actorIndex < 0 || info->actorIndex >= sf::MAX_ACTORS) {
         return nullptr;
     }
-    (void)GetModel(); // 预热权重（缺失时后续安全回退为中性 adv2）
+    (void)GetModel(); // 预热权重（缺失/无效时后续安全回退为中性意图）
     auto* state = new MasterState();
     ResetMaster(*state, info->seed, info->actorIndex);
     return reinterpret_cast<SfBotHandle>(state);

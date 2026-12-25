@@ -1,8 +1,9 @@
 """bot_master 1v1 小规模混合方案训练/评估脚本（D14）。
 
-方案：adv2 执行器（寻路/跳跃/瞄准/技能对准）+ 小 MLP 高层决策头。
-高层动作 9 个 = 距离档 3 × 压近倾向 3，见 src/bot_advance2/adv2_intent.h。
-中性动作 4 等价原 bot_advance2；策略头偏置初始化到中性，PPO 在此基础上探索。
+方案：bot_master 专用驱动（寻路/跳跃/瞄准/技能对准）+ 小 MLP 高层决策头。
+高层动作 5 个（贴近压制、稳定贴近、标准距离强压近、中性、后撤规避），见 src/bot_master/master_intent.h。
+执行器使用 bot_master 专用驱动 master_driver.h（与 bot_advance2 对手解耦）；
+中性动作 3 使用中性意图参数；策略头偏置初始化到中性，PPO 在此基础上探索。
 
 训练流程可继续、可增量：
 - 每个 PPO update 结束原子保存 checkpoint（模型/优化器/RNG/step/manifest 签名/资源池）；
@@ -47,9 +48,9 @@ from policy import (  # noqa: E402
     HYBRID_NEUTRAL_ACTION,
     HybridPolicy,
     decode_action,
-    encode_action,
     flatten_frames,
     init_frame_stack,
+    load_reference_policy,
     push_frame,
     reset_frame_stack_row,
     save_policy_binary,
@@ -256,7 +257,8 @@ def save_checkpoint(
     eval_key: dict[str, Any] | None = None,
 ) -> None:
     payload = {
-        "version": 1,
+        "version": 2,
+        "action_dim": int(policy.action_count),
         "model_state": policy.state_dict(),
         "optimizer_state": optimizer.state_dict(),
         "update": int(update),
@@ -378,6 +380,8 @@ def evaluate_policy(
     dealt = np.zeros(total, dtype=np.float64)
     taken = np.zeros(total, dtype=np.float64)
     ticks = np.zeros(total, dtype=np.float64)
+    action_counts = np.zeros(HYBRID_ACTION_COUNT, dtype=np.int64)
+    decision_count = 0
     try:
         stacks: dict[int, np.ndarray] = {}
         for actor, env in envs.items():
@@ -391,6 +395,11 @@ def evaluate_policy(
                 all_done = False
                 flat = flatten_frames(stacks[actor])
                 actions = policy_fn(flat)
+                active = ~env.done.astype(bool)
+                if active.any():
+                    chosen = actions[active].astype(np.int64)
+                    action_counts += np.bincount(chosen, minlength=HYBRID_ACTION_COUNT)[:HYBRID_ACTION_COUNT]
+                    decision_count += int(active.sum())
                 actions = np.where(env.done.astype(bool), HYBRID_NEUTRAL_ACTION, actions).astype(np.uint8)
                 res = env.step(actions)
                 done_mask = res.done.astype(bool).copy()
@@ -428,6 +437,50 @@ def evaluate_policy(
         "avg_damage_taken": float(taken[:total - unfinished].mean()) if total > unfinished else 0.0,
         "avg_seconds": float(ticks[:total - unfinished].mean() / 60.0) if total > unfinished else 0.0,
         "outcomes_counts": {OUTCOME_NAMES[k]: int(np.sum(outcomes == k)) for k in range(5)},
+        "outcomes": [int(x) for x in outcomes.tolist()],
+        "action_counts": [int(x) for x in action_counts.tolist()],
+        "decision_count": decision_count,
+    }
+
+
+def outcome_scores(outcomes: list[int] | np.ndarray) -> np.ndarray:
+    """胜=1、负=0、平/超时=0.5、未结束=NaN（与 evaluate_policy score 口径一致）。"""
+    oc = np.asarray(outcomes, dtype=np.int8)
+    score = np.full(oc.shape, np.nan, dtype=np.float64)
+    score[oc == 1] = 1.0
+    score[oc == 2] = 0.0
+    score[(oc == 3) | (oc == 4)] = 0.5
+    return score
+
+
+def paired_compare(ref_res: dict[str, Any], cand_res: dict[str, Any]) -> dict[str, Any]:
+    """同一组固定场景上计算候选相对参考的逐局配对差及标准误（score 为 0/0.5/1）。"""
+    ref = np.asarray(ref_res["outcomes"], dtype=np.int8)
+    cand = np.asarray(cand_res["outcomes"], dtype=np.int8)
+    if ref.shape != cand.shape:
+        raise ValueError(f"paired eval length mismatch: ref={ref.shape} cand={cand.shape}")
+    ref_score = outcome_scores(ref)
+    cand_score = outcome_scores(cand)
+    both = ~np.isnan(ref_score) & ~np.isnan(cand_score)
+    n = int(both.sum())
+    if n == 0:
+        return {
+            "games": 0, "paired_diff": 0.0, "se": 0.0, "z": 0.0,
+            "ref_score": 0.0, "cand_score": 0.0, "swing_gain": 0, "swing_loss": 0,
+        }
+    diff = (cand_score - ref_score)[both]
+    mean = float(diff.mean())
+    se = float(diff.std(ddof=1) / np.sqrt(n)) if n > 1 else 0.0
+    z = mean / se if se > 1e-12 else 0.0
+    return {
+        "games": n,
+        "paired_diff": mean,
+        "se": se,
+        "z": float(z),
+        "ref_score": float(ref_score[both].mean()),
+        "cand_score": float(cand_score[both].mean()),
+        "swing_gain": int(np.sum((cand == 1) & (ref == 2))),
+        "swing_loss": int(np.sum((cand == 2) & (ref == 1))),
     }
 
 
@@ -459,6 +512,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--eval-maps", default=None)
     p.add_argument("--eval-weapons", default=None)
     p.add_argument("--eval-seeds", default="1001,2002")
+    p.add_argument("--paired-ref", default=None,
+                   help="参考策略权重 .bin 或 checkpoint .pt，每次评估在同一批场景上输出配对差")
     p.add_argument("--num-envs", type=int, default=16)
     p.add_argument("--threads", type=int, default=12)
     p.add_argument("--frame-stack", type=int, default=4)
@@ -652,6 +707,13 @@ def main() -> int:
     if len(hidden) != 2:
         raise ValueError("--hidden must be H0,H1")
     if args.resume is not None and ckpt is not None:
+        ckpt_action_dim = ckpt.get("action_dim")
+        if ckpt_action_dim != int(HYBRID_ACTION_COUNT):
+            raise ValueError(
+                f"checkpoint action space mismatch: ckpt action_dim={ckpt_action_dim} "
+                f"vs current {HYBRID_ACTION_COUNT}; old action-space checkpoints cannot be resumed, "
+                "start a new run directory"
+            )
         if int(ckpt["frame_stack"]) != args.frame_stack or list(ckpt["hidden"]) != list(hidden):
             raise ValueError(
                 f"checkpoint architecture mismatch: ckpt frame_stack={ckpt['frame_stack']} "
@@ -664,6 +726,10 @@ def main() -> int:
     base_lr = 3e-4 if requested_lr is None else float(requested_lr)
     policy = HybridPolicy(manifest["obsDim"], frame_stack=args.frame_stack, hidden=hidden)
     optimizer = torch.optim.Adam(policy.parameters(), lr=base_lr)
+    paired_ref_policy = None
+    if args.paired_ref:
+        paired_ref_policy = load_reference_policy(args.paired_ref)
+        print(f"[paired-ref] {args.paired_ref} ({type(paired_ref_policy).__name__})")
     if ckpt is not None and not args.eval_only:
         policy.load_state_dict(ckpt["model_state"])
         if args.reset_optimizer:
@@ -690,6 +756,7 @@ def main() -> int:
         "max_ticks": int(args.max_ticks),
         "action_repeat": int(args.action_repeat),
         "bot_params": DEFAULT_BOT_PARAMS,
+        "paired_ref": str(Path(args.paired_ref).resolve()) if args.paired_ref else None,
     }
     best_eval = ckpt.get("best_eval") if ckpt is not None else None
     if ckpt is not None and best_eval is not None and ckpt.get("eval_key") != eval_key:
@@ -716,9 +783,10 @@ def main() -> int:
     ckpt_path = run_dir / "checkpoint.pt"
 
     eval_results: dict[str, Any] | None = None
+    paired_ref_res: dict[str, Any] | None = None
 
     def do_eval(tag: str) -> dict[str, Any]:
-        nonlocal eval_results
+        nonlocal eval_results, paired_ref_res
         t0 = time.perf_counter()
         scenarios = eval_scenarios(eval_maps, eval_weapons, eval_seeds, args.max_ticks)
         res = evaluate_policy(
@@ -731,6 +799,26 @@ def main() -> int:
             bot_params=DEFAULT_BOT_PARAMS,
             threads=args.threads,
         )
+        if paired_ref_policy is not None:
+            if paired_ref_res is None:
+                ref_t0 = time.perf_counter()
+                paired_ref_res = evaluate_policy(
+                    root,
+                    make_policy_fn(paired_ref_policy, deterministic=True),
+                    scenarios,
+                    obs_dim=manifest["obsDim"],
+                    frame_stack=args.frame_stack,
+                    action_repeat=args.action_repeat,
+                    bot_params=DEFAULT_BOT_PARAMS,
+                    threads=args.threads,
+                )
+                print(
+                    f"[paired-ref eval] score={paired_ref_res['score'] * 100:.2f}% "
+                    f"W/L/D/TO={paired_ref_res['wins']}/{paired_ref_res['losses']}/"
+                    f"{paired_ref_res['draws']}/{paired_ref_res['timeouts']} "
+                    f"({time.perf_counter() - ref_t0:.1f}s)"
+                )
+            res["paired_ref"] = paired_compare(paired_ref_res, res)
         res["tag"] = tag
         res["eval_seconds"] = time.perf_counter() - t0
         eval_results = res
@@ -741,6 +829,23 @@ def main() -> int:
             f"{res['avg_damage_taken']:.1f} dur={res['avg_seconds']:.1f}s "
             f"({res['eval_seconds']:.1f}s)"
         )
+        if "paired_ref" in res:
+            pr = res["paired_ref"]
+            print(
+                f"[paired {tag} vs ref] diff={pr['paired_diff'] * 100:+.2f}% "
+                f"± {pr['se'] * 100:.2f}% (z={pr['z']:.2f}, games={pr['games']}, "
+                f"swing={pr['swing_gain']}W/{pr['swing_loss']}L)",
+                flush=True,
+            )
+        counts = res.get("action_counts") or []
+        total_dec = max(1, int(res.get("decision_count", 0)))
+        if counts:
+            print(
+                "  actions: " + ", ".join(
+                    f"{i}:{100.0 * c / total_dec:.1f}%" for i, c in enumerate(counts) if c > 0
+                ),
+                flush=True,
+            )
         return res
 
     if args.eval_only:
@@ -752,7 +857,7 @@ def main() -> int:
             obs_dim=manifest["obsDim"], frame_stack=args.frame_stack,
             action_repeat=args.action_repeat, bot_params=DEFAULT_BOT_PARAMS, threads=args.threads,
         )
-        print(f"[baseline neutral adv2] W/L/D/TO={base['wins']}/{base['losses']}/"
+        print(f"[baseline neutral master] W/L/D/TO={base['wins']}/{base['losses']}/"
               f"{base['draws']}/{base['timeouts']} score={base['score'] * 100:.1f}% "
               f"dmg={base['avg_damage_dealt']:.1f}/{base['avg_damage_taken']:.1f}")
         learned = do_eval("learned")
@@ -814,7 +919,7 @@ def main() -> int:
                 action_repeat=args.action_repeat, bot_params=DEFAULT_BOT_PARAMS,
                 threads=args.threads,
             )
-            print(f"[baseline neutral adv2] W/L/D/TO={base['wins']}/{base['losses']}/"
+            print(f"[baseline neutral master] W/L/D/TO={base['wins']}/{base['losses']}/"
                   f"{base['draws']}/{base['timeouts']} score={base['score'] * 100:.1f}% "
                   f"dmg={base['avg_damage_dealt']:.1f}/{base['avg_damage_taken']:.1f}")
 
@@ -976,8 +1081,15 @@ def main() -> int:
                         global_steps, sampler, manifest_snap,
                         {"maps": maps, "weapons": weapons}, args, best_eval, eval_key,
                     )
-                    print(f"[best] u{update_idx} score={eval_dict['score'] * 100:.1f}% "
-                          f"-> bot_master_best.bin / checkpoint_best.pt")
+                    paired_note = ""
+                    if "paired_ref" in eval_dict:
+                        pr = eval_dict["paired_ref"]
+                        paired_note = (
+                            f" paired={pr['paired_diff'] * 100:+.2f}%"
+                            f"±{pr['se'] * 100:.2f}%"
+                        )
+                    print(f"[best] u{update_idx} score={eval_dict['score'] * 100:.1f}%"
+                          f"{paired_note} -> bot_master_best.bin / checkpoint_best.pt")
             save_checkpoint(
                 ckpt_path, policy, optimizer, update_idx, global_steps, sampler,
                 manifest_snap, {"maps": maps, "weapons": weapons}, args, best_eval, eval_key,

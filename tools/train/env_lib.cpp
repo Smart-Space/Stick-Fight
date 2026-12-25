@@ -24,8 +24,8 @@
 
 #include <nlohmann/json.hpp>
 
-#include "bot_advance2/adv2_core.h"
-#include "bot_advance2/adv2_intent.h"
+#include "bot_master/master_driver.h"
+#include "bot_master/master_intent.h"
 #include "front/tuning_io.h"
 #include "sim/bot_api.h"
 #include "sim/bot_obs.h"
@@ -595,10 +595,10 @@ private:
 
 struct EnvSlot {
     sf::World world{};
-    int ctrlKind[sf::MAX_ACTORS] = {}; // 0 external raw buttons, 1 bot, 2 idle, 3 hybrid adv2 executor
+    int ctrlKind[sf::MAX_ACTORS] = {}; // 0 external raw buttons, 1 bot, 2 idle, 3 hybrid master driver
     int ctrlModule[sf::MAX_ACTORS] = {-1, -1, -1, -1};
     SfBotHandle botHandles[sf::MAX_ACTORS] = {};
-    BotState hybridExec[sf::MAX_ACTORS] = {};
+    bot_master_driver::BotState hybridExec[sf::MAX_ACTORS] = {};
     bool hybridInit[sf::MAX_ACTORS] = {};
     int learnerActor = 0;
     int actionRepeat = 1;
@@ -1230,7 +1230,7 @@ int32_t SF_ENV_CALL SfTrainEnvReset(SfTrainEnvHandle handle, int32_t envIndex,
                 newCtrlKind[i] = 0;
                 newCtrlModule[i] = -1;
             } else if (lower == "hybrid") {
-                // 外部高层动作（0..35）交给 adv2 执行器，仅限 learnerActor。
+                // 外部高层动作（0..4）交给 bot_master 专用驱动，仅限 learnerActor。
                 if (i != handle->learnerActor) {
                     handle->lastError = "only learnerActor may use hybrid control";
                     return -7;
@@ -1347,7 +1347,7 @@ int32_t SF_ENV_CALL SfTrainEnvReset(SfTrainEnvHandle handle, int32_t envIndex,
                 if (hybridSeed == 0u) {
                     hybridSeed = 0x9E3779B9u;
                 }
-                ResetState(slot.hybridExec[i], hybridSeed, i);
+                bot_master_driver::ResetState(slot.hybridExec[i], hybridSeed, i);
                 slot.hybridInit[i] = true;
             }
         }
@@ -1448,8 +1448,8 @@ void StepOneSlot(SfTrainEnvHandleImpl& h, EnvSlot& slot, uint8_t actionByte, flo
     const RewardConfig& rw = h.reward;
     const bool hybridLearner = slot.ctrlKind[learner] == 3;
     const uint8_t action = (slot.ctrlKind[learner] == 0) ? static_cast<uint8_t>(actionByte & 0x3Fu) : 0u;
-    const sf::Adv2Intent hybridIntent =
-        hybridLearner ? sf::DecodeHybridAction(actionByte) : sf::Adv2Intent{};
+    const sf::MasterIntent hybridIntent =
+        hybridLearner ? sf::DecodeMasterAction(actionByte) : sf::MasterIntent{};
     double chunkReward = 0.0;
 
     for (int rep = 0; rep < slot.actionRepeat && slot.done == 0; ++rep) {
@@ -1471,8 +1471,8 @@ void StepOneSlot(SfTrainEnvHandleImpl& h, EnvSlot& slot, uint8_t actionByte, flo
                 }
             } else if (slot.ctrlKind[i] == 3) {
                 if (slot.hybridInit[i]) {
-                    buttons = ThinkAdvance2(slot.hybridExec[i], slot.world, &h.botParams,
-                                            &hybridIntent);
+                    buttons = bot_master_driver::ThinkMaster(slot.hybridExec[i], slot.world,
+                                                     &h.botParams, &hybridIntent);
                 }
             } else if (slot.ctrlKind[i] == 0) {
                 buttons = (i == learner) ? action : 0u;
