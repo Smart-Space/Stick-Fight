@@ -971,6 +971,13 @@ def main() -> int:
                 if best_eval is None or eval_dict["score"] > best_eval.get("score", -1.0):
                     best_eval = eval_dict
                     export_weights(policy, run_dir / "bot_master_best.bin", args)
+                    save_checkpoint(
+                        run_dir / "checkpoint_best.pt", policy, optimizer, update_idx,
+                        global_steps, sampler, manifest_snap,
+                        {"maps": maps, "weapons": weapons}, args, best_eval, eval_key,
+                    )
+                    print(f"[best] u{update_idx} score={eval_dict['score'] * 100:.1f}% "
+                          f"-> bot_master_best.bin / checkpoint_best.pt")
             save_checkpoint(
                 ckpt_path, policy, optimizer, update_idx, global_steps, sampler,
                 manifest_snap, {"maps": maps, "weapons": weapons}, args, best_eval, eval_key,
