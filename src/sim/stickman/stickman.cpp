@@ -417,6 +417,35 @@ void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor,
     p.footVelL.y = 0.0f;
     p.footVelR.y = 0.0f;
 
+    // 滑冰滑步：低重心单脚前伸滑行、后脚拖后并随相位轻微抬起/摆动，
+    // 不再执行普通交替迈步；离开冰面后 slideBlend 平滑衰减回普通步态。
+    if (p.slideBlend > 0.02f) {
+        p.stepActive = 0;
+        const int dir = (p.slideDir != 0) ? static_cast<int>(p.slideDir)
+                                          : ((actor.vel.x >= 0.0f) ? 1 : -1);
+        const float dirSign = static_cast<float>(dir);
+        const float blend = Clamp(p.slideBlend, 0.0f, 1.0f);
+        const float sway = std::sin(p.slidePhase) * legLen * 0.055f * blend;
+        const float backLift =
+            (0.5f + 0.5f * std::sin(p.slidePhase * 1.0f + kPi * 0.5f)) * 3.0f * blend;
+        const float frontX = actor.pos.x + dirSign * (legLen * 0.34f * blend + sway);
+        const float backX = actor.pos.x - dirSign * (legLen * 0.26f * blend - sway * 0.7f);
+        const float frontY = groundY;
+        const float backY = groundY + backLift;
+
+        Vec2& frontFoot = (dir > 0) ? p.footR : p.footL;
+        Vec2& backFoot = (dir > 0) ? p.footL : p.footR;
+        const float follow = 1.0f - std::exp(-50.0f * dt);
+        const float rate = Clamp(follow * std::max(blend, 0.25f), 0.0f, 1.0f);
+        frontFoot.x += (Clamp(frontX, 1.0f, worldW - 1.0f) - frontFoot.x) * rate;
+        frontFoot.y += (frontY - frontFoot.y) * rate;
+        backFoot.x += (Clamp(backX, 1.0f, worldW - 1.0f) - backFoot.x) * rate;
+        backFoot.y += (backY - backFoot.y) * rate;
+        p.footVelL = {};
+        p.footVelR = {};
+        return;
+    }
+
     if (p.stepActive != 0) {
         p.stepElapsed += motionSpeed;
         const bool movingNow = !holdStand && std::fabs(actor.vel.x) > 8.0f;
@@ -888,15 +917,38 @@ void StepStickPose(World& world, int actorIndex) {
 
     const float groundY = actor.pos.y - ACTOR_HALF_H;
 
+    // 滑冰滑步状态：仅在接地、未被击飞且存在明显水平速度时进入。
+    const bool onIce =
+        grounded && (QueryTerrainContact(world, actor.pos, Vec2{ACTOR_HALF_W, ACTOR_HALF_H}) &
+                     ACTOR_TERRAIN_ICE) != 0;
+    const float poseSpeedAbs = std::fabs(actor.vel.x);
+    const bool slidingNow = grounded && onIce && !recovering && poseSpeedAbs > 30.0f;
+    p.slideBlend = MoveToward(p.slideBlend, slidingNow ? 1.0f : 0.0f,
+                              dt * (slidingNow ? 10.0f : 7.0f));
+    if (slidingNow) {
+        p.slideDir = (actor.vel.x >= 0.0f) ? static_cast<int8_t>(1) : static_cast<int8_t>(-1);
+    } else if (p.slideBlend <= 0.001f) {
+        p.slideBlend = 0.0f;
+        if (poseSpeedAbs < 10.0f) {
+            p.slideDir = 0;
+        }
+    }
+    if (p.slideBlend > 0.0f || slidingNow) {
+        p.slidePhase += dt * (4.5f + std::min(poseSpeedAbs, 450.0f) * 0.025f);
+    }
+
     // 髋部目标高度 = 地面 + legLen * hipHeightRatio（曲腿的来源）。
     // 空中沿用地面对应的相对偏移，使髋部目标随碰撞盒连续移动。
     const float airOffsetY = ACTOR_HALF_H - legLen * ratio;
     Vec2 hipTarget = {actor.pos.x, actor.pos.y - airOffsetY};
     if (grounded) {
-        // 行走时略微下蹲：增加腿部水平可达范围，让步频可以更慢、步幅更自然。
+        // 行走时略微下蹲：增加腿部水平可达范围，让步频可以更慢、步幅更自然；
+        // 滑冰滑步时进一步压低重心，形成低姿态滑行。
         const float walkRatio = std::min(ratio, Clamp(t.walkHipHeightRatio, 0.2f, 0.96f));
         const bool walking = !recovering && std::fabs(actor.vel.x) > 8.0f;
-        const float activeRatio = walking ? walkRatio : ratio;
+        float activeRatio = walking ? walkRatio : ratio;
+        const float slideRatio = std::max(0.25f, walkRatio * 0.82f);
+        activeRatio += (slideRatio - activeRatio) * Clamp(p.slideBlend, 0.0f, 1.0f);
         hipTarget.y = groundY + legLen * activeRatio;
 
         // 落地时给髋部一个向下冲量 -> 腿部弹簧压缩。
@@ -945,8 +997,10 @@ void StepStickPose(World& world, int actorIndex) {
         }
     }
 
-    // 膝盖朝向：行走时采用平面侧视（双膝朝移动方向），其余时候保持静止对称腿型。
-    if (grounded && !recovering && std::fabs(actor.vel.x) > 8.0f) {
+    // 膝盖朝向：行走/滑冰时采用平面侧视（双膝朝移动方向），其余时候保持静止对称腿型。
+    if (grounded && !recovering && p.slideBlend > 0.25f && p.slideDir != 0) {
+        p.kneeMode = p.slideDir;
+    } else if (grounded && !recovering && std::fabs(actor.vel.x) > 8.0f) {
         p.kneeMode = (actor.vel.x > 0.0f) ? 1 : -1;
     } else if (!grounded && Held(actor.prevButtons, BTN_DOWN)) {
         p.kneeMode = actor.facing;
@@ -965,7 +1019,11 @@ void StepStickPose(World& world, int actorIndex) {
 
     // 躯干物理：弹簧阻尼回正 + 速度前倾目标；碰撞冲量会直接改写 torsoLeanVel。
     const float maxLean = std::fabs(t.maxTorsoLean);
-    const float targetLean = Clamp(actor.vel.x * t.torsoLeanGain, -maxLean, maxLean);
+    float targetLean = Clamp(actor.vel.x * t.torsoLeanGain, -maxLean, maxLean);
+    if (p.slideBlend > 0.0f && p.slideDir != 0) {
+        targetLean = Clamp(targetLean + static_cast<float>(p.slideDir) * 0.12f * p.slideBlend,
+                           -maxLean, maxLean);
+    }
     const float leanK = std::max(0.0f, t.torsoLeanStiffness);
     const float leanC = std::max(0.0f, t.torsoLeanDamping);
     p.torsoLeanVel += (leanK * (targetLean - p.torsoLean) - leanC * p.torsoLeanVel) * dt;

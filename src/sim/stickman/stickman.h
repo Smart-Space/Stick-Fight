@@ -36,6 +36,12 @@ struct StickPose {
     Vec2 stepFrom{};
     Vec2 stepTarget{};
 
+    // 滑冰地形滑步姿态：slideBlend 在普通步态与低重心滑步之间平滑过渡；
+    // slidePhase 驱动滑行时的前后摆动/后脚轻抬；slideDir 为滑行方向（+1 右 / -1 左）。
+    float slideBlend = 0.0f;
+    float slidePhase = 0.0f;
+    int8_t slideDir = 0;
+
     float torsoLean = 0.0f;
     float prevTorsoLean = 0.0f;
     float torsoLeanVel = 0.0f;

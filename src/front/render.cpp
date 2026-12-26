@@ -160,6 +160,13 @@ constexpr Color kSpikeBase{158, 52, 66, 255};
 // 加速通道：浅绿色头部到透明尾部渐变。
 constexpr Color kAccelLaneHead{158, 240, 190, 200};
 constexpr Color kAccelLaneTail{158, 240, 190, 0};
+// 滑冰地形：冰蓝底色 + 深蓝边 + 白色高光；蜂蜜地形：琥珀色底 + 深褐边与滴落圆点。
+constexpr Color kIceBody{168, 226, 252, 235};
+constexpr Color kIceEdge{76, 158, 222, 255};
+constexpr Color kIceGlint{245, 253, 255, 225};
+constexpr Color kHoneyBody{246, 178, 38, 245};
+constexpr Color kHoneyEdge{178, 102, 12, 255};
+constexpr Color kHoneyGloss{255, 224, 132, 235};
 // 虫洞：黑色内部 + 彩色外框，同对的虫洞共用颜色。
 constexpr Color kWormholeInner{8, 10, 14, 255};
 constexpr Color kWormholeFrames[] = {
@@ -623,6 +630,52 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
                     const float mid = (x0 + x1) * 0.5f;
                     DrawTriangleVisible(ToScreen(mid, tipY), ToScreen(x0, baseEdgeY),
                                         ToScreen(x1, baseEdgeY), kSpikeBody);
+                }
+            }
+        } else if (entity.type == MAP_ENTITY_ICE || entity.type == MAP_ENTITY_HONEY) {
+            if (frameHx <= 0.0f || frameHy <= 0.0f) {
+                continue;
+            }
+            const bool isIce = entity.type == MAP_ENTITY_ICE;
+            sf::Vec2 dir = sf::Normalize(entity.attachBaseDir);
+            if (sf::LengthSq(dir) <= 0.5f) {
+                dir = (frameHx >= frameHy) ? sf::Vec2{0.0f, 1.0f} : sf::Vec2{-1.0f, 0.0f};
+            }
+            const sf::Vec2 localDir = sf::Rotate(dir, -frameAngle);
+            const bool verticalStrip = frameHy > frameHx;
+            DrawQuad(-frameHx, -frameHy, frameHx, frameHy, isIce ? kIceBody : kHoneyBody);
+            // 贴附面（朝外一侧）加一条高对比边，便于看清四向朝向。
+            const float edge = 2.5f;
+            if (verticalStrip) {
+                const bool faceLeft = localDir.x < 0.0f;
+                const float ex0 = faceLeft ? -frameHx : frameHx - edge;
+                DrawQuad(ex0, -frameHy, ex0 + edge, frameHy, isIce ? kIceEdge : kHoneyEdge);
+            } else {
+                const bool faceUp = localDir.y >= 0.0f;
+                const float ey0 = faceUp ? frameHy - edge : -frameHy;
+                DrawQuad(-frameHx, ey0, frameHx, ey0 + edge, isIce ? kIceEdge : kHoneyEdge);
+            }
+            // 沿长轴绘制装饰：滑冰地形画斜向反光条，蜂蜜地形画黏稠滴落圆点。
+            const float longHalf = verticalStrip ? frameHy : frameHx;
+            const float thick = verticalStrip ? frameHx : frameHy;
+            constexpr int kMarks = 4;
+            for (int m = 0; m < kMarks; ++m) {
+                const float u = (static_cast<float>(m) + 0.5f) / static_cast<float>(kMarks);
+                const float along = -longHalf + longHalf * 2.0f * u;
+                if (isIce) {
+                    const float glintHalf = std::max(0.8f, longHalf * 0.10f);
+                    const float glintW = std::max(0.8f, thick * 0.16f);
+                    if (verticalStrip) {
+                        DrawQuad(-glintW, along - glintHalf, glintW, along + glintHalf, kIceGlint);
+                    } else {
+                        DrawQuad(along - glintHalf, -glintW, along + glintHalf, glintW, kIceGlint);
+                    }
+                } else {
+                    const float outOffset = thick * 0.28f * (verticalStrip ? (localDir.x < 0.0f ? -1.0f : 1.0f)
+                                                                             : (localDir.y >= 0.0f ? 1.0f : -1.0f));
+                    const float markR = std::max(1.2f, std::min(thick * 0.28f, 3.2f));
+                    const Vector2 c = verticalStrip ? ToScreen(outOffset, along) : ToScreen(along, outOffset);
+                    DrawCircleV(c, std::max(1.0f, markR * cam.zoom), kHoneyGloss);
                 }
             }
         } else if (entity.type == MAP_ENTITY_ACCEL_LANE) {

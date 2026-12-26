@@ -31,6 +31,8 @@ void RebuildTileCaches(TileMap& map);
 void StepMapEntities(World& world);
 // D10 地图实体触发：弹簧板 / 尖刺 onEnter / onStay（每 tick 在姿态与技能结算后调用）。
 void StepMapTriggers(World& world);
+// 查询一个轴对齐盒与滑冰/蜂蜜地形的接触位掩码（ActorTerrainFlag）。
+uint8_t QueryTerrainContact(const World& world, Vec2 center, Vec2 halfExtents);
 
 // 圆 vs 轴对齐矩形（法向从矩形指向圆心，depth 为穿透深度）。
 bool CircleAABBContact(Vec2 center, float radius, Vec2 min, Vec2 max, Vec2& outNormal,

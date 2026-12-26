@@ -7,8 +7,8 @@
     缩小/放大时保持左下角对齐（底边与左边不变）。
   - 绘制实心块（solid）/单向平台（one_way）瓦片，支持拖动连续绘制与橡皮擦。
   - 放置/选择/拖动/删除 spawn1..4、弹簧板（spring）、尖刺（spike）、
-    加速通道（accel）、虫洞对（wormhole）、移动平台（moving_platform）、
-    旋转板（rotating_board），并编辑其属性。
+    滑冰地形（ice）、蜂蜜粘连地形（honey）、加速通道（accel）、
+    虫洞对（wormhole）、移动平台（moving_platform）、旋转板（rotating_board），并编辑其属性。
   - 特殊地形、移动平台与旋转板支持上/下/左/右四向朝向（属性面板用下拉框选择，
     兼容旧 horizontal/vertical 地图）；旋转板朝向由初始角度体现并显示在列表/画布箭头中。
     虫洞自动成对（两端同 pair id，删除时成对删除）。
@@ -21,7 +21,7 @@
   - 对象可复制（选中后点“复制”或 Ctrl+D）：特殊地形、移动平台与旋转板均可复制，保留自身属性；
     虫洞按对复制并换新 pair id。**不复制对象绑定**：特殊地形副本放到就近的未绑定位置，
     复制移动平台或旋转板时不会连同绑定在它上面的特殊地形一起复制。出生点不参与复制。
-  - 弹簧板/尖刺/加速通道/虫洞可贴在移动平台或旋转板任意一边（6px 内）并随平台平移/随板旋转；
+  - 弹簧板/尖刺/滑冰/蜂蜜/加速通道/虫洞可贴在移动平台或旋转板任意一边（6px 内）并随平台平移/随板旋转；
     设计器用对象列表标签、画布连线和属性面板标明绑定的平台或旋转板。
   - 撤销/重做（Ctrl+Z / Ctrl+Y）、保存（Ctrl+S）、打开（Ctrl+O）、新建（Ctrl+N）。
 
@@ -127,6 +127,27 @@ SOLID_LAYER_KEYS = {
 }
 SPRING_KEYS = {"spring", "springboard", "bouncepad", "jumppad"}
 SPIKE_KEYS = {"spike", "spikes", "hazard", "hazards"}
+ICE_KEYS = {
+    "ice",
+    "ices",
+    "icepatch",
+    "icefloor",
+    "icesurface",
+    "slippery",
+    "slick",
+    "slide",
+    "slidesurface",
+}
+HONEY_KEYS = {
+    "honey",
+    "honeys",
+    "sticky",
+    "stickyhoney",
+    "honeyterrain",
+    "glue",
+    "gluesurface",
+    "stickysurface",
+}
 ACCEL_KEYS = {
     "accel",
     "accellane",
@@ -153,7 +174,15 @@ ROTATING_BOARD_KEYS = {
     "spinner",
     "spinplatform",
 }
-SPECIAL_KINDS = {"spring", "spike", "accel_lane", "wormhole"}
+SPECIAL_KINDS = {"spring", "spike", "ice", "honey", "accel_lane", "wormhole"}
+SPECIAL_KIND_LABELS = {
+    "spring": "弹簧",
+    "spike": "尖刺",
+    "ice": "滑冰",
+    "honey": "蜂蜜",
+    "accel_lane": "加速通道",
+    "wormhole": "虫洞",
+}
 KINEMATIC_KINDS = {"moving_platform", "rotating_board"}
 
 # 配色与游戏内渲染（src/front/render.cpp）及亮色编辑器主题一致。
@@ -180,6 +209,12 @@ COLOR_SPAWN = "#d6453d"
 COLOR_SPAWN_TEXT = "#ffffff"
 COLOR_ACCEL_HEAD = "#9ef0be"
 COLOR_ACCEL_TAIL = COLOR_BG
+COLOR_ICE = "#a8e2fc"
+COLOR_ICE_EDGE = "#4c9ede"
+COLOR_ICE_GLINT = "#f5fdff"
+COLOR_HONEY = "#f6b226"
+COLOR_HONEY_EDGE = "#b2660c"
+COLOR_HONEY_GLOSS = "#ffe084"
 COLOR_WORMHOLE_FRAMES = ("#56ccff", "#be80ff", "#ffc656", "#70e894", "#ff7cb0", "#ff965a")
 COLOR_WORMHOLE_INNER = "#080a0e"
 COLOR_BINDING = "#b45309"
@@ -631,6 +666,10 @@ def classify_object(obj: dict) -> str:
         return "spring"
     if key in SPIKE_KEYS:
         return "spike"
+    if key in ICE_KEYS:
+        return "ice"
+    if key in HONEY_KEYS:
+        return "honey"
     if key in ACCEL_KEYS:
         return "accel_lane"
     if key in WORMHOLE_KEYS:
@@ -1301,6 +1340,31 @@ class MapDocument:
         set_property(obj, "dy", "float", dy)
         return obj
 
+    def _add_surface_terrain(
+        self, name: str, label: str, col: int, trow: int, orientation: str
+    ) -> dict:
+        if col < 0 or col >= self.width or trow < 0 or trow >= self.height:
+            raise ValueError(f"{label}格子超出地图范围")
+        facing = coerce_facing(name, orientation)
+        if facing in ("up", "down"):
+            w, h = float(TILE_SIZE), DEFAULT_SPECIAL_THICKNESS
+            x = col * TILE_SIZE
+            y = (trow + 1) * TILE_SIZE - h if facing == "up" else trow * TILE_SIZE
+        else:
+            w, h = DEFAULT_SPECIAL_THICKNESS, float(TILE_SIZE)
+            x = (col + 1) * TILE_SIZE - w if facing == "left" else col * TILE_SIZE
+            y = trow * TILE_SIZE
+        x, y = self._clamp_object_pos(x, y, w, h)
+        obj = self._new_rect_object(name, x, y, w, h)
+        set_property(obj, "orientation", "string", facing)
+        return obj
+
+    def add_ice(self, col: int, trow: int, orientation: str = "up") -> dict:
+        return self._add_surface_terrain("ice", "滑冰地形", col, trow, orientation)
+
+    def add_honey(self, col: int, trow: int, orientation: str = "up") -> dict:
+        return self._add_surface_terrain("honey", "蜂蜜粘连地形", col, trow, orientation)
+
     def add_accel_lane(self, col: int, trow: int, orientation: str = "up") -> dict:
         if col < 0 or col >= self.width or trow < 0 or trow >= self.height:
             raise ValueError("加速通道格子超出地图范围")
@@ -1458,7 +1522,7 @@ class MapDocument:
         return fallback if fallback is not None else candidates[0]
 
     def duplicate_object(self, obj: dict) -> list[dict]:
-        """复制可放置对象：特殊地形（弹簧/尖刺/加速通道/虫洞对）、移动平台与旋转板。
+        """复制可放置对象：特殊地形（弹簧/尖刺/滑冰/蜂蜜/加速通道/虫洞对）、移动平台与旋转板。
 
         副本保留自身属性（power/damage/accel/方向/移动/旋转参数等），分配新 id；
         不复制对象绑定关系：
@@ -1468,7 +1532,7 @@ class MapDocument:
         """
         kind = classify_object(obj)
         if kind not in SPECIAL_KINDS and kind not in KINEMATIC_KINDS:
-            raise ValueError("只能复制特殊地形、移动平台或旋转板")
+            raise ValueError("只能复制特殊地形、滑冰、蜂蜜、移动平台或旋转板")
         sources = [obj]
         new_pair_id: int | None = None
         if kind == "wormhole":
@@ -1710,6 +1774,8 @@ class MapEditorApp:
             ("出生点 4 (spawn4)", "place_spawn4"),
             ("弹簧板 (spring)", "place_spring"),
             ("尖刺 (spike)", "place_spike"),
+            ("滑冰地形 (ice)", "place_ice"),
+            ("蜂蜜粘连 (honey)", "place_honey"),
             ("加速通道 (accel)", "place_accel"),
             ("移动平台", "place_platform"),
             ("旋转板", "place_rotating_board"),
@@ -2132,7 +2198,7 @@ class MapEditorApp:
         facing = normalize_facing(self.orientation_var.get()) or "up"
         label = FACING_LABELS[facing]
         self._set_status(
-            f"特殊地形/移动平台/旋转板朝向：{label} ({facing})（弹簧/尖刺/加速通道/虫洞对/移动平台/旋转板）"
+            f"特殊地形/移动平台/旋转板朝向：{label} ({facing})（弹簧/尖刺/滑冰/蜂蜜/加速通道/虫洞对/移动平台/旋转板）"
         )
 
     def _on_mode_changed(self) -> None:
@@ -2150,6 +2216,8 @@ class MapEditorApp:
             "place_spawn4": "放置出生点 4（spawn4）",
             "place_spring": "放置弹簧板（按所选上/下/左/右朝向贴格边摆放，可贴在移动平台/旋转板任意边）",
             "place_spike": "放置尖刺（按所选上/下/左/右朝向贴格边摆放，可贴在移动平台/旋转板任意边）",
+            "place_ice": "放置滑冰地形（按所选上/下/左/右朝向贴格边摆放，角色踩上后降低摩擦并保持滑行惯性）",
+            "place_honey": "放置蜂蜜粘连地形（按所选上/下/左/右朝向贴格边摆放，接触角色移动/跳跃变慢并被持续拖拽）",
             "place_accel": "放置加速通道（长条渐变，按所选上/下/左/右朝向摆放）",
             "place_platform": "放置移动平台（按所选上/下/左/右朝向贴格边摆放，横 96×14 / 竖 14×96）",
             "place_rotating_board": "放置旋转板（朝向设为初始正面方向，默认轴心在板中心；属性面板可设置绝对轴心、角度、速度与顺/逆时针，另有“自身轴心”快捷按钮）",
@@ -2454,6 +2522,16 @@ class MapEditorApp:
                 f"D={format_number(property_number(obj, 'damage', DEFAULT_SPIKE_DAMAGE))}"
                 + self._binding_suffix(obj)
             )
+        if kind == "ice":
+            return (
+                f"滑冰[{orient}] ({format_number(x)}, {format_number(y)})"
+                + self._binding_suffix(obj)
+            )
+        if kind == "honey":
+            return (
+                f"蜂蜜粘连[{orient}] ({format_number(x)}, {format_number(y)})"
+                + self._binding_suffix(obj)
+            )
         if kind == "accel_lane":
             return (
                 f"加速通道[{orient}] ({format_number(x)}, {format_number(y)}) "
@@ -2575,6 +2653,14 @@ class MapEditorApp:
                 ("dx", "尖端方向 dx (Tiled)"),
                 ("dy", "尖端方向 dy (Tiled, 下为正)"),
                 ("damage", "伤害 damage"),
+            ]
+        elif kind in ("ice", "honey"):
+            fields = [
+                ("x", "X (px)"),
+                ("y", "Y (px)"),
+                ("width", "宽 (px)"),
+                ("height", "高 (px)"),
+                ("orientation", "朝向 orientation"),
             ]
         elif kind == "accel_lane":
             fields = [
@@ -2700,6 +2786,24 @@ class MapEditorApp:
                 foreground=COLOR_BINDING,
             ).grid(row=info_row, column=0, columnspan=2, sticky="w", pady=(round(self._px(4)), 0))
             info_row += 1
+        if kind == "ice":
+            ttk.Label(
+                self.prop_frame,
+                text="滑冰地形：角色接触时降低摩擦/加速度并保持滑行惯性",
+                foreground=COLOR_MUTED,
+                wraplength=round(self._px(292)),
+                justify=tk.LEFT,
+            ).grid(row=info_row, column=0, columnspan=2, sticky="w", pady=(round(self._px(4)), 0))
+            info_row += 1
+        if kind == "honey":
+            ttk.Label(
+                self.prop_frame,
+                text="蜂蜜粘连地形：接触角色移动/起跳变慢，并持续拖拽速度",
+                foreground=COLOR_MUTED,
+                wraplength=round(self._px(292)),
+                justify=tk.LEFT,
+            ).grid(row=info_row, column=0, columnspan=2, sticky="w", pady=(round(self._px(4)), 0))
+            info_row += 1
         if kind == "rotating_board":
             ttk.Button(
                 self.prop_frame,
@@ -2717,7 +2821,7 @@ class MapEditorApp:
             bound = self._bound_specials(self.selected)
             if bound:
                 ids = ", ".join(
-                    f"{'弹簧' if classify_object(o) == 'spring' else '尖刺' if classify_object(o) == 'spike' else '加速通道' if classify_object(o) == 'accel_lane' else '虫洞'}#{o.get('id', '?')}"
+                    f"{SPECIAL_KIND_LABELS.get(classify_object(o), '特殊地形')}#{o.get('id', '?')}"
                     for o in bound
                 )
                 ttk.Label(
@@ -2751,7 +2855,7 @@ class MapEditorApp:
             self.prop_vars["spawn_index"].set(str(index + 1 if index >= 0 else 1))
         self.prop_vars["x"].set(format_number(obj.get("x", 0.0)))
         self.prop_vars["y"].set(format_number(obj.get("y", 0.0)))
-        if kind in ("spring", "spike", "moving_platform", "rotating_board", "accel_lane", "wormhole"):
+        if kind in SPECIAL_KINDS or kind in KINEMATIC_KINDS:
             vertical_axis = (
                 object_vertical_axis(obj, kind)
                 if kind in SPECIAL_KINDS or kind in KINEMATIC_KINDS
@@ -2782,9 +2886,12 @@ class MapEditorApp:
             elif kind == "spring":
                 default_w = DEFAULT_SPECIAL_THICKNESS if vertical_axis else float(TILE_SIZE)
                 default_h = float(TILE_SIZE) if vertical_axis else DEFAULT_SPRING_H
-            else:  # spike
+            elif kind == "spike":
                 default_w = DEFAULT_SPECIAL_THICKNESS if vertical_axis else float(TILE_SIZE)
                 default_h = float(TILE_SIZE) if vertical_axis else DEFAULT_SPIKE_H
+            else:  # ice / honey：与弹簧/尖刺相同的贴边薄条默认尺寸
+                default_w = DEFAULT_SPECIAL_THICKNESS if vertical_axis else float(TILE_SIZE)
+                default_h = float(TILE_SIZE) if vertical_axis else DEFAULT_SPECIAL_THICKNESS
             self.prop_vars["width"].set(format_number(obj.get("width", default_w), default_w))
             self.prop_vars["height"].set(format_number(obj.get("height", default_h), default_h))
         if kind == "rotating_board":
@@ -3224,7 +3331,7 @@ class MapEditorApp:
             return
         kind = classify_object(self.selected)
         if kind not in SPECIAL_KINDS and kind not in KINEMATIC_KINDS:
-            self._set_status("只能复制特殊地形（弹簧/尖刺/加速通道/虫洞）、移动平台或旋转板")
+            self._set_status("只能复制特殊地形（弹簧/尖刺/滑冰/蜂蜜/加速通道/虫洞）、移动平台或旋转板")
             return
         extra = 2 if kind == "wormhole" else 1
         if self.mapdoc.count_entities() + extra > MAX_MAP_ENTITIES:
@@ -3661,6 +3768,72 @@ class MapEditorApp:
                         fill=COLOR_SPIKE,
                         outline=COLOR_SPIKE_BASE,
                     )
+        elif kind in ("ice", "honey"):
+            is_ice = kind == "ice"
+            body = COLOR_ICE if is_ice else COLOR_HONEY
+            edge = COLOR_ICE_EDGE if is_ice else COLOR_HONEY_EDGE
+            canvas.create_rectangle(
+                x0, y0, x1, y1, fill=body, outline=edge, width=max(1, round(self._px(1.0)))
+            )
+            facing = object_facing(obj, kind)
+            vertical_strip = facing in ("left", "right")
+            edge_size = max(1.5, min(self._px(3.0), (w_px if vertical_strip else h_px) * 0.32))
+            if vertical_strip:
+                edge_x0 = x0 if facing == "left" else x1 - edge_size
+                canvas.create_rectangle(
+                    edge_x0, y0, edge_x0 + edge_size, y1, fill=edge, outline=""
+                )
+                long0, long1 = y0, y1
+                thick0, thick1 = x0, x1
+            else:
+                edge_y0 = y0 if facing == "up" else y1 - edge_size
+                canvas.create_rectangle(
+                    x0, edge_y0, x1, edge_y0 + edge_size, fill=edge, outline=""
+                )
+                long0, long1 = x0, x1
+                thick0, thick1 = y0, y1
+            mark_count = 4
+            for index in range(mark_count):
+                u = (index + 0.5) / mark_count
+                along = long0 + (long1 - long0) * u
+                if is_ice:
+                    glint_w = max(1, round(self._px(1.3)))
+                    half_len = max(1.5, (long1 - long0) / mark_count * 0.28)
+                    if vertical_strip:
+                        canvas.create_line(
+                            thick0 + 1, along - half_len, thick1 - 1, along + half_len,
+                            fill=COLOR_ICE_GLINT, width=glint_w,
+                        )
+                    else:
+                        canvas.create_line(
+                            along - half_len, thick0 + 1, along + half_len, thick1 - 1,
+                            fill=COLOR_ICE_GLINT, width=glint_w,
+                        )
+                else:
+                    radius = max(1.5, min(self._px(2.2), (thick1 - thick0) * 0.20))
+                    offset = (thick1 - thick0) * 0.22
+                    if vertical_strip:
+                        cx = thick0 + offset if facing == "left" else thick1 - offset
+                        cy = along
+                    else:
+                        cx = along
+                        cy = thick0 + offset if facing == "up" else thick1 - offset
+                    canvas.create_oval(
+                        cx - radius, cy - radius, cx + radius, cy + radius,
+                        fill=COLOR_HONEY_GLOSS, outline="",
+                    )
+            text = "滑冰" if is_ice else "蜂蜜"
+            if (w_px > self._px(28.0) and h_px > self._px(12.0)) or (
+                h_px > self._px(40.0) and w_px > self._px(8.0)
+            ):
+                canvas.create_text(
+                    (x0 + x1) * 0.5,
+                    (y0 + y1) * 0.5,
+                    text=text if not vertical_strip else "\n".join(text),
+                    fill="#155a8a" if is_ice else "#7a3f00",
+                    font=self._canvas_font(8, "bold"),
+                    justify=tk.CENTER,
+                )
         elif kind == "accel_lane":
             dx, dy_tiled = object_direction_tiled(obj, "accel_lane")
             sim_dx, sim_dy = dx, -dy_tiled
@@ -4142,6 +4315,18 @@ class MapEditorApp:
                 return
             self._push_undo()
             obj = self.mapdoc.add_spike(col, trow, orientation)
+        elif mode == "place_ice":
+            if self.mapdoc.count_entities() >= MAX_MAP_ENTITIES:
+                messagebox.showwarning("对象过多", f"地图实体数量已达上限 {MAX_MAP_ENTITIES} 个。")
+                return
+            self._push_undo()
+            obj = self.mapdoc.add_ice(col, trow, orientation)
+        elif mode == "place_honey":
+            if self.mapdoc.count_entities() >= MAX_MAP_ENTITIES:
+                messagebox.showwarning("对象过多", f"地图实体数量已达上限 {MAX_MAP_ENTITIES} 个。")
+                return
+            self._push_undo()
+            obj = self.mapdoc.add_honey(col, trow, orientation)
         elif mode == "place_accel":
             if self.mapdoc.count_entities() >= MAX_MAP_ENTITIES:
                 messagebox.showwarning("对象过多", f"地图实体数量已达上限 {MAX_MAP_ENTITIES} 个。")
