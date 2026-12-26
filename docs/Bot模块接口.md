@@ -84,9 +84,11 @@ uint8_t SfBotThink(SfBotHandle, const sf::World* world, const SfBotParams* param
 - 执行器：使用 `bot_master` 专用驱动 `src/bot_master/master_driver.h`（从 `adv2_core` 分叉并
   独立演进，不再复用 `src/bot_advance2/adv2_core.h`；对手 `bot_advance2` 行为与难度保持不变），
   通过 `src/bot_master/master_intent.h` 的 5 个高层动作调节 `rangeScale` / `engageBias` /
-  `evadeMode`（贴近压制、稳定贴近、标准距离强压近、中性、后撤/规避）。专用驱动加入收尾策略：
-  全局收紧保持距离（0.65×）提高普攻/技能命中与压迫；规避只后退到 1.25×保持距离后停下继续输出；
-  领先 ≥20 HP 时进一步压近距离，把领先/超时局转为击杀；
+  `evadeMode`（贴近压制、稳定贴近、标准距离强压近、中性、后撤/规避）。专用驱动包含：
+  全局收紧保持距离（0.65×）；规避只后退到 1.25×保持距离后停下继续输出；领先 ≥20 HP 时
+  进一步压近距离并忽略规避动作强制收尾；进阶跳跃预检/执行（分轴滑动碰撞、跳上高平台时
+  先垂直上升越过平台面再水平移动，支持单向平台/高台目标）；长时间无伤害僵局时允许向
+  障碍边缘靠近后再起跳；
 - 决策头：每 4 tick（15Hz）用最近 4 帧 `BuildBotObs` 观测做一次确定性 MLP 前向
   （1036 → 128 → 128 → 5 类动作），其余 tick 保持同一高层意图；
 - 权重文件：默认查找模块同目录 `bot_master.bin`，也可用环境变量

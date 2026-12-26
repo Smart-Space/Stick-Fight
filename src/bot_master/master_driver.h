@@ -129,6 +129,8 @@ struct BotState {
     int jumpHoldRemain = 0;
     float jumpTargetX = 0.0f;
     float jumpTargetFeetY = 0.0f;
+    bool jumpAdvanced = false;
+    int jumpPlannedHold = -1;
 
     // 寻路状态。
     BotPathStep path[kPathMaxSteps];
@@ -767,18 +769,20 @@ uint8_t AimButtonsForDir(sf::Vec2 dir) {
 }
 
 // 区域/弹道技能实体对候选位置的威胁度。
-float DangerAt(const sf::World& world, int selfIndex, sf::Vec2 pos) {
+float DangerAt(const sf::World& world, int selfIndex, sf::Vec2 pos, bool includeSpikes = true) {
     const uint8_t selfTeam = world.match.actorTeam[selfIndex];
     float danger = 0.0f;
     const float feet = pos.y - sf::ACTOR_HALF_H;
 
-    for (int i = 0; i < world.map.entityCount && i < sf::MAX_MAP_ENTITIES; ++i) {
-        const sf::MapEntity& e = world.map.entities[i];
-        if (e.active == 0 || e.type != sf::MAP_ENTITY_SPIKE) {
-            continue;
-        }
-        if (sf::MapEntityOverlapsBox(e, pos, sf::Vec2{sf::ACTOR_HALF_W - 1.0f, sf::ACTOR_HALF_H - 1.0f})) {
-            danger += 1.3f;
+    if (includeSpikes) {
+        for (int i = 0; i < world.map.entityCount && i < sf::MAX_MAP_ENTITIES; ++i) {
+            const sf::MapEntity& e = world.map.entities[i];
+            if (e.active == 0 || e.type != sf::MAP_ENTITY_SPIKE) {
+                continue;
+            }
+            if (sf::MapEntityOverlapsBox(e, pos, sf::Vec2{sf::ACTOR_HALF_W - 1.0f, sf::ACTOR_HALF_H - 1.0f})) {
+                danger += 1.3f;
+            }
         }
     }
     for (int ei = 0; ei < sf::MAX_SKILL_ENTITIES; ++ei) {
@@ -1335,16 +1339,28 @@ bool JumpCorridorClear(const sf::World& world, sf::Vec2 fromPos, sf::Vec2 toPos,
             return false;
         }
     }
+    // 中间列：下落保持严格净空；跳跃允许越过低于实际跳跃高度的平台/墙体。
     const float minX = std::min(fromPos.x, toPos.x);
     const float maxX = std::max(fromPos.x, toPos.x);
     const int txMin = static_cast<int>(std::floor(minX / sf::TILE_SIZE));
     const int txMax = static_cast<int>(std::floor(maxX / sf::TILE_SIZE));
-    for (int tx = txMin + 1; tx <= txMax - 1; ++tx) {
-        const float colMin = static_cast<float>(tx * sf::TILE_SIZE);
-        const float colMax = colMin + static_cast<float>(sf::TILE_SIZE);
-        if (RectOverlapsSolid(world, colMin + 1.0f, minFeet + 4.0f, colMax - 1.0f,
-                              maxFeet + bodyH + 2.0f)) {
-            return false;
+    if (dropOnly) {
+        for (int tx = txMin + 1; tx <= txMax - 1; ++tx) {
+            const float colMin = static_cast<float>(tx * sf::TILE_SIZE);
+            const float colMax = colMin + static_cast<float>(sf::TILE_SIZE);
+            if (RectOverlapsSolid(world, colMin + 1.0f, minFeet + 4.0f, colMax - 1.0f,
+                                  maxFeet + bodyH + 2.0f)) {
+                return false;
+            }
+        }
+    } else {
+        for (int tx = txMin + 1; tx <= txMax - 1; ++tx) {
+            const float colMin = static_cast<float>(tx * sf::TILE_SIZE);
+            const float colMax = colMin + static_cast<float>(sf::TILE_SIZE);
+            if (RectOverlapsSolid(world, colMin + 1.0f, minFeet + 4.0f, colMax - 1.0f,
+                                  maxFeet + bodyH + 2.0f)) {
+                return false;
+            }
         }
     }
     // 高竖直地刺挡住通道；贴地低刺可以跳过。
@@ -1835,6 +1851,86 @@ bool SimulateAirTo(const sf::World& world, sf::Vec2 pos, float vx, float vy, int
     return false;
 }
 
+
+// 进阶跳跃模拟：与物理一致分轴滑动碰撞，可贴平台侧面上升；
+// 跳向更高落点时先垂直上升到脚底高过目标再水平移动；仅从上方越过目标高度才判定落地。
+bool SimulateAirToAdvanced(const sf::World& world, sf::Vec2 pos, float vx, float vy, int holdTicks,
+                           float targetX, float targetFeetY, float& outLandX, int& outTicks) {
+    const sf::Tuning& t = world.tune;
+    const float gravity = std::max(50.0f, t.gravity);
+    const float holdMul = sf::Clamp(t.jumpHoldGravityMul, 0.1f, 1.0f);
+    const float maxFall = std::max(50.0f, t.maxFallSpeed);
+    const float mdt = sf::DT * sf::MotionScale(t);
+    const float maxX = static_cast<float>(world.map.width * sf::TILE_SIZE) - sf::ACTOR_HALF_W;
+    const float maxY = static_cast<float>(world.map.height * sf::TILE_SIZE) - sf::ACTOR_HALF_H;
+    const float halfW = sf::ACTOR_HALF_W - 2.0f;
+    const float halfH = sf::ACTOR_HALF_H - 2.0f;
+    int holdRemain = holdTicks;
+    for (int stepIdx = 0; stepIdx < 420; ++stepIdx) {
+        bool hold = false;
+        if (holdRemain > 0 && vy > 0.0f) {
+            hold = true;
+            --holdRemain;
+        }
+        const bool steerAllowed = (pos.y - sf::ACTOR_HALF_H) > (targetFeetY + 1.0f);
+        if (steerAllowed) {
+            const int ax = AirSteerAxis(vx, targetX - pos.x, t);
+            if (ax > 0) {
+                vx = sf::MoveToward(vx, t.moveSpeed, t.airAccel * mdt);
+            } else if (ax < 0) {
+                vx = sf::MoveToward(vx, -t.moveSpeed, t.airAccel * mdt);
+            }
+        }
+        const float gMul = (hold && vy > 0.0f) ? holdMul : 1.0f;
+        vy -= gravity * gMul * mdt;
+        if (vy < -maxFall) vy = -maxFall;
+
+        const float prevX = pos.x;
+        pos.x += vx * mdt;
+        if (pos.x < sf::ACTOR_HALF_W) {
+            pos.x = sf::ACTOR_HALF_W;
+            if (vx < 0.0f) vx = 0.0f;
+        } else if (pos.x > maxX) {
+            pos.x = maxX;
+            if (vx > 0.0f) vx = 0.0f;
+        }
+        if (RectOverlapsSolid(world, pos.x - halfW, pos.y - halfH, pos.x + halfW,
+                              pos.y + halfH)) {
+            pos.x = prevX;
+            vx = 0.0f;
+        }
+
+        const float prevFeet = pos.y - sf::ACTOR_HALF_H;
+        const float prevY = pos.y;
+        pos.y += vy * mdt;
+        if (pos.y > maxY) {
+            pos.y = maxY;
+            if (vy > 0.0f) vy = 0.0f;
+        }
+        if (vy <= 0.0f && prevFeet > targetFeetY + 0.25f &&
+            pos.y - sf::ACTOR_HALF_H <= targetFeetY + 0.25f) {
+            if (BoxHitsSpikeBox(world, pos.x, pos.y, halfW, halfH - 3.0f)) {
+                return false;
+            }
+            outLandX = pos.x;
+            outTicks = stepIdx + 1;
+            return true;
+        }
+        if (RectOverlapsSolid(world, pos.x - halfW, pos.y - halfH, pos.x + halfW,
+                              pos.y + halfH)) {
+            pos.y = prevY;
+            vy = 0.0f;
+        }
+        if (pos.y < 0.0f) {
+            return false;
+        }
+        if (BoxHitsSpikeBox(world, pos.x, pos.y, halfW, halfH - 3.0f)) {
+            return false;
+        }
+    }
+    return false;
+}
+
 // 给定当前腾空状态，选择最合适的剩余按住 W tick 数。
 int ComputeAirHold(const sf::World& world, const sf::Actor& self, float targetX, float targetFeetY) {
     const sf::Tuning& t = world.tune;
@@ -1864,9 +1960,11 @@ int ComputeAirHold(const sf::World& world, const sf::Actor& self, float targetX,
     return bestHold;
 }
 
-// 预检：从站立位置满蓄力起跳后，是否存在按住 W 的可行方案。
+// 预检：优先常规轨迹；失败时尝试进阶轨迹（贴平台侧面滑动 + 先升后平移）。
 bool PreflightJump(const sf::World& world, const sf::Actor& self, float targetX,
-                   float targetFeetY) {
+                   float targetFeetY, bool* outAdvanced = nullptr, int* outHold = nullptr) {
+    if (outAdvanced != nullptr) *outAdvanced = false;
+    if (outHold != nullptr) *outHold = -1;
     const sf::Tuning& t = world.tune;
     const float gravity = std::max(50.0f, t.gravity);
     const float jumpVel = std::max(50.0f, t.jumpVel);
@@ -1888,17 +1986,43 @@ bool PreflightJump(const sf::World& world, const sf::Actor& self, float targetX,
     const int maxHold = std::min(120, std::max(0, static_cast<int>(std::ceil(maxHoldF))));
     const float halfW = sf::ACTOR_HALF_W - 2.0f;
     const float halfH = sf::ACTOR_HALF_H - 2.0f;
-    if (RectOverlapsSolid(world, p.x - halfW, p.y - halfH, p.x + halfW, p.y + halfH)) {
-        return false;
-    }
-    for (int hold = 0; hold <= maxHold; ++hold) {
-        float landX = 0.0f;
-        int ticks = 0;
-        if (!SimulateAirTo(world, p, vx, vy, hold, targetX, targetFeetY, landX, ticks)) {
-            continue;
+    if (!RectOverlapsSolid(world, p.x - halfW, p.y - halfH, p.x + halfW, p.y + halfH)) {
+        for (int hold = 0; hold <= maxHold; ++hold) {
+            float landX = 0.0f;
+            int ticks = 0;
+            if (!SimulateAirTo(world, p, vx, vy, hold, targetX, targetFeetY, landX, ticks)) {
+                continue;
+            }
+            if (std::fabs(landX - targetX) <= 16.0f) {
+                return true;
+            }
         }
-        if (std::fabs(landX - targetX) <= 16.0f) {
-            return true;
+        // 进阶兜底：起跳 tick 不提前水平移动，先垂直上升越过目标平台面。
+        sf::Vec2 ap = self.pos;
+        float avy = jumpVel - gravity * holdMul * mdt;
+        if (avy < -maxFall) avy = -maxFall;
+        ap.y += avy * mdt;
+        if (!RectOverlapsSolid(world, ap.x - halfW, ap.y - halfH, ap.x + halfW, ap.y + halfH)) {
+            float bestErr = 1e30f;
+            int bestHold = -1;
+            for (int hold = 0; hold <= maxHold; ++hold) {
+                float landX = 0.0f;
+                int ticks = 0;
+                if (!SimulateAirToAdvanced(world, ap, 0.0f, avy, hold, targetX, targetFeetY,
+                                           landX, ticks)) {
+                    continue;
+                }
+                const float err = std::fabs(landX - targetX);
+                if (err < bestErr) {
+                    bestErr = err;
+                    bestHold = hold;
+                }
+            }
+            if (bestHold >= 0 && bestErr <= 16.0f) {
+                if (outAdvanced != nullptr) *outAdvanced = true;
+                if (outHold != nullptr) *outHold = bestHold;
+                return true;
+            }
         }
     }
     return false;
@@ -1979,6 +2103,8 @@ void ClearJump(BotState& s) {
     s.jumpKind = 0;
     s.jumpStartTick = -1;
     s.jumpHoldRemain = 0;
+    s.jumpAdvanced = false;
+    s.jumpPlannedHold = -1;
 }
 
 void ClearPath(BotState& s) {
@@ -2018,7 +2144,9 @@ bool StartJumpPlan(const sf::World& world, BotState& s, int tick, int selfIndex,
                               ActorWeaponReach(world, self) + 26.0f)) {
         return false;
     }
-    if (!PreflightJump(world, self, targetX, targetFeetY)) {
+    bool advanced = false;
+    int plannedHold = -1;
+    if (!PreflightJump(world, self, targetX, targetFeetY, &advanced, &plannedHold)) {
         return false;
     }
     s.jumpPhase = JUMP_CHARGE;
@@ -2027,6 +2155,8 @@ bool StartJumpPlan(const sf::World& world, BotState& s, int tick, int selfIndex,
     s.jumpHoldRemain = 0;
     s.jumpTargetX = targetX;
     s.jumpTargetFeetY = targetFeetY;
+    s.jumpAdvanced = advanced;
+    s.jumpPlannedHold = plannedHold;
     return true;
 }
 
@@ -2039,7 +2169,12 @@ bool StepJumpPlan(const sf::World& world, BotState& s, int tick, const sf::Actor
     if (s.jumpPhase == JUMP_CHARGE) {
         if (self.onGround == 0) {
             s.jumpPhase = JUMP_AIR;
-            int hold = ComputeAirHold(world, self, s.jumpTargetX, s.jumpTargetFeetY);
+            int hold = -1;
+            if (s.jumpAdvanced && s.jumpPlannedHold >= 0) {
+                hold = s.jumpPlannedHold;
+            } else {
+                hold = ComputeAirHold(world, self, s.jumpTargetX, s.jumpTargetFeetY);
+            }
             if (hold < 0) {
                 const int fallback = 0;
                 hold = fallback;
@@ -2069,9 +2204,13 @@ bool StepJumpPlan(const sf::World& world, BotState& s, int tick, const sf::Actor
             bits |= sf::BTN_UP;
             --s.jumpHoldRemain;
         }
-        const int ax = AirSteerAxis(self.vel.x, s.jumpTargetX - self.pos.x, world.tune);
-        if (ax > 0) bits |= sf::BTN_RIGHT;
-        if (ax < 0) bits |= sf::BTN_LEFT;
+        const bool steerAllowed =
+            !s.jumpAdvanced || (self.pos.y - sf::ACTOR_HALF_H) > (s.jumpTargetFeetY + 1.0f);
+        if (steerAllowed) {
+            const int ax = AirSteerAxis(self.vel.x, s.jumpTargetX - self.pos.x, world.tune);
+            if (ax > 0) bits |= sf::BTN_RIGHT;
+            if (ax < 0) bits |= sf::BTN_LEFT;
+        }
         outButtons = bits;
         return true;
     }
@@ -2289,9 +2428,11 @@ CombatOutput DirectCombat(const sf::World& world, BotState& s, int tick, int sel
     const float dist = std::sqrt(dx * dx + dy * dy);
     const float feet = self.pos.y - sf::ACTOR_HALF_H;
     const bool melee = IsMeleeContactKind(self.weaponKind);
-    const bool evade = evadeMode != 0;
+    const float hpLead = static_cast<float>(self.hp - target.hp);
+    const bool finishMode = hpLead >= kMasterFinishLeadHp;
+    const bool evade = (evadeMode != 0) && !finishMode;
     float holdScale = kMasterRangeScale;
-    if (!evade && static_cast<float>(self.hp - target.hp) >= kMasterFinishLeadHp) {
+    if (finishMode) {
         holdScale *= kMasterFinishHoldMul;
     }
     const float hold = (PreferredRange(self.weaponKind) * holdScale) * sf::Clamp(rangeScale, 0.4f, 2.0f);
@@ -2468,16 +2609,48 @@ CombatOutput SanitizeDirectMove(const sf::World& world, BotState& s, int tick, i
     float nearD = 0.0f;
     float farD = 0.0f;
     if (SpikeOrHazardAheadQuick(world, self, axisX, nearD, farD)) {
+        const float feet = self.pos.y - sf::ACTOR_HALF_H;
         float landX = 0.0f;
         if (FindHopLanding(world, self, axisX, nearD, farD, landX)) {
-            const float feet = self.pos.y - sf::ACTOR_HALF_H;
             if (StartJumpPlan(world, s, tick, selfIndex, kJumpHop, landX, feet)) {
                 out.buttons = sf::BTN_UP;
                 out.startedJump = true;
                 return out;
             }
         }
-        // 太宽/无法安全落地：停在障碍前，保留纵向瞄准位。
+        // 太宽/无法安全落地：若走到障碍边缘再起跳就可行，则继续安全靠近；
+        // 否则停在障碍前，保留纵向瞄准位。
+        const float advance = nearD - sf::ACTOR_HALF_W - 4.0f;
+        bool canStepCloser = false;
+        const int targetIndex = s.targetIndex;
+        const bool stallBreak =
+            tick >= 240 && targetIndex >= 0 && targetIndex < sf::MAX_ACTORS &&
+            (tick - self.lastHurtTick) >= 180 &&
+            (tick - world.actors[targetIndex].lastHurtTick) >= 180;
+        if (stallBreak && advance > 2.0f) {
+            const float approachX = self.pos.x + static_cast<float>(axisX) * advance;
+            if (!BodyBlockedAt(world, approachX, self.pos.y, 2.0f) &&
+                !ActorBoxHitsSpikeAt(world, approachX, self.pos.y, 1.0f) &&
+                !ActorBoxHitsSpringAt(world, approachX, self.pos.y, 1.0f) &&
+                !ActorBoxHitsWormholeAt(world, approachX, self.pos.y, 1.0f) &&
+                HasSupportAtX(world, approachX, self.pos.y - sf::ACTOR_HALF_H, 12.0f)) {
+                sf::Actor testSelf = self;
+                testSelf.pos.x = approachX;
+                testSelf.vel.x = 0.0f;
+                testSelf.onGround = 1;
+                float tNear = 0.0f;
+                float tFar = 0.0f;
+                float tLand = 0.0f;
+                if (SpikeOrHazardAheadQuick(world, testSelf, axisX, tNear, tFar) &&
+                    FindHopLanding(world, testSelf, axisX, tNear, tFar, tLand) &&
+                    PreflightJump(world, testSelf, tLand, feet)) {
+                    canStepCloser = true;
+                }
+            }
+        }
+        if (canStepCloser) {
+            return out;
+        }
         out.buttons = static_cast<uint8_t>(buttons & ~kHorizMask);
         return out;
     }
