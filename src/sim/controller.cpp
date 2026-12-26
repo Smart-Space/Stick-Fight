@@ -13,6 +13,17 @@ namespace {
 // 功能键参数：各键独立生效，不依赖是否按住方向键。
 constexpr float kFastFallAccel = 1200.0f;
 
+// 滑冰地形：降低地面摩擦与地面加速度，让角色保持惯性滑行。
+constexpr float kIceGroundFrictionScale = 0.06f;
+constexpr float kIceGroundAccelScale = 0.30f;
+// 蜂蜜粘连地形：限制移动/起跳速度并持续拖拽速度，接触面越滑越黏。
+constexpr float kHoneyMoveSpeedScale = 0.42f;
+constexpr float kHoneyGroundAccelScale = 0.65f;
+constexpr float kHoneyGroundFrictionScale = 2.0f;
+constexpr float kHoneyDrag = 520.0f;
+constexpr float kHoneyVerticalDrag = 460.0f;
+constexpr float kHoneyJumpScale = 0.72f;
+
 // 检测接触实体格子、其他角色的身体（跳跃蓄力起始条件）。
 // 武器/弹药目前尚未进入模拟状态（战斗逻辑待实现），等有了再在此接入接触判定；
 // 飞行中的武器和弹药特效不计入。
@@ -124,13 +135,32 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
 
     // Horizontal acceleration / friction（高速冲击期间由技能速度接管，不做普通加减速）。
     bool grounded = a.onGround != 0;
+    const uint8_t terrainContact =
+        QueryTerrainContact(world, a.pos, Vec2{ACTOR_HALF_W, ACTOR_HALF_H});
+    const bool onIce = (terrainContact & ACTOR_TERRAIN_ICE) != 0;
+    const bool inHoney = (terrainContact & ACTOR_TERRAIN_HONEY) != 0;
     if (!rushing) {
         if (axis != 0) {
-            const float target = static_cast<float>(axis) * t.moveSpeed;
-            const float accel = grounded ? t.groundAccel : t.airAccel;
+            float target = static_cast<float>(axis) * t.moveSpeed;
+            float accel = grounded ? t.groundAccel : t.airAccel;
+            if (inHoney) {
+                target *= kHoneyMoveSpeedScale;
+                accel *= kHoneyGroundAccelScale;
+            } else if (onIce && grounded) {
+                accel *= kIceGroundAccelScale;
+            }
             a.vel.x = MoveToward(a.vel.x, target, accel * mdt);
         } else if (grounded) {
-            a.vel.x = MoveToward(a.vel.x, 0.0f, t.groundFriction * mdt);
+            float friction = t.groundFriction;
+            if (onIce) {
+                friction *= kIceGroundFrictionScale;
+            } else if (inHoney) {
+                friction *= kHoneyGroundFrictionScale;
+            }
+            a.vel.x = MoveToward(a.vel.x, 0.0f, friction * mdt);
+        }
+        if (inHoney) {
+            a.vel.x = MoveToward(a.vel.x, 0.0f, kHoneyDrag * mdt);
         }
     }
 
@@ -162,7 +192,7 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
             a.jumpBufferTicks = 0;
         }
         if (a.jumpCharge >= JUMP_CHARGE_TICKS) {
-            a.vel.y = t.jumpVel;
+            a.vel.y = t.jumpVel * (inHoney ? kHoneyJumpScale : 1.0f);
             a.onGround = 0;
             a.coyoteTicks = 0;
             a.jumpBufferTicks = 0;
@@ -183,6 +213,10 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
         }
         if (a.vel.y < -t.maxFallSpeed) {
             a.vel.y = -t.maxFallSpeed;
+        }
+        if (inHoney) {
+            // 蜂蜜沿任意朝向表面都提供粘滞阻尼：贴墙下滑/跳跃都会被拖慢。
+            a.vel.y = MoveToward(a.vel.y, 0.0f, kHoneyVerticalDrag * mdt);
         }
     }
 

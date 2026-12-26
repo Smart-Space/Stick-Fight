@@ -2127,6 +2127,44 @@
        "value": "ccw"
       }
      ]
+    },
+    {
+     "id": 17,
+     "name": "ice",
+     "type": "",
+     "point": false,
+     "x": 64,
+     "y": 630.0,
+     "width": 32.0,
+     "height": 10.0,
+     "rotation": 0,
+     "visible": true,
+     "properties": [
+      {
+       "name": "orientation",
+       "type": "string",
+       "value": "up"
+      }
+     ]
+    },
+    {
+     "id": 19,
+     "name": "honey",
+     "type": "",
+     "point": false,
+     "x": 224,
+     "y": 630.0,
+     "width": 32.0,
+     "height": 10.0,
+     "rotation": 0,
+     "visible": true,
+     "properties": [
+      {
+       "name": "orientation",
+       "type": "string",
+       "value": "up"
+      }
+     ]
     }
    ],
    "opacity": 1,
@@ -2137,7 +2175,7 @@
   }
  ],
  "nextlayerid": 4,
- "nextobjectid": 16,
+ "nextobjectid": 20,
  "orientation": "orthogonal",
  "properties": [],
  "renderorder": "right-down",

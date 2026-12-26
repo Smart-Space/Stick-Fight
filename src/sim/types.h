@@ -220,6 +220,14 @@ enum MapEntityType : uint8_t {
     MAP_ENTITY_ACCEL_LANE = 4,
     MAP_ENTITY_WORMHOLE = 5,
     MAP_ENTITY_ROTATING_BOARD = 6,
+    MAP_ENTITY_ICE = 7,
+    MAP_ENTITY_HONEY = 8,
+};
+
+// 角色/布娃娃节点接触到的地面效果地形位掩码（map.cpp QueryTerrainContact）。
+enum ActorTerrainFlag : uint8_t {
+    ACTOR_TERRAIN_ICE = 1u << 0,
+    ACTOR_TERRAIN_HONEY = 1u << 1,
 };
 
 struct MapEntity {

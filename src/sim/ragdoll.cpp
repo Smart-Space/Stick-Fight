@@ -252,7 +252,7 @@ bool SolveRagdollPositions(const World& world, RagdollState& r, int iterations,
     return anyGrounded;
 }
 
-void ApplyTileContactVelocity(RagdollNode& node, Vec2 normal) {
+void ApplyTileContactVelocity(const World& world, RagdollNode& node, Vec2 normal) {
     const float nLen = Length(normal);
     if (nLen <= 1e-4f) {
         return;
@@ -262,7 +262,15 @@ void ApplyTileContactVelocity(RagdollNode& node, Vec2 normal) {
     if (vn < 0.0f) {
         node.vel -= normal * vn;
     }
-    const float friction = Clamp(kGroundFrictionPerSecond * DT, 0.0f, 1.0f);
+    const uint8_t terrain =
+        QueryTerrainContact(world, node.pos, Vec2{node.radius, node.radius});
+    float frictionPerSecond = kGroundFrictionPerSecond;
+    if ((terrain & ACTOR_TERRAIN_ICE) != 0) {
+        frictionPerSecond *= 0.08f;
+    } else if ((terrain & ACTOR_TERRAIN_HONEY) != 0) {
+        frictionPerSecond *= 4.5f;
+    }
+    const float friction = Clamp(frictionPerSecond * DT, 0.0f, 1.0f);
     const float normalPart = Dot(node.vel, normal);
     const Vec2 tangent = node.vel - normal * normalPart;
     node.vel -= tangent * friction;
@@ -479,7 +487,7 @@ void StepRagdoll(World& world, int actorIndex) {
         RagdollNode& n = r.nodes[i];
         n.vel = ClampSpeed((n.pos - n.prevPos) / DT, kMaxRagdollNodeSpeed);
         if (contact[i]) {
-            ApplyTileContactVelocity(n, normals[i]);
+            ApplyTileContactVelocity(world, n, normals[i]);
         }
     }
 
@@ -500,7 +508,7 @@ void ResolveRagdollTiles(World& world, Actor& actor) {
     const bool grounded = SolveRagdollPositions(world, r, kPostContactIterations, contact, normals);
     for (int i = 0; i < RAGDOLL_NODE_COUNT; ++i) {
         if (contact[i]) {
-            ApplyTileContactVelocity(r.nodes[i], normals[i]);
+            ApplyTileContactVelocity(world, r.nodes[i], normals[i]);
         }
     }
     r.grounded = grounded ? 1 : 0;

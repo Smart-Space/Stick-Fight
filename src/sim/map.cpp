@@ -286,7 +286,8 @@ int ParseWormholePair(const Json& object) {
 
 bool IsSpecialTerrainEntity(uint8_t type) {
     return type == MAP_ENTITY_SPRING || type == MAP_ENTITY_SPIKE ||
-           type == MAP_ENTITY_ACCEL_LANE || type == MAP_ENTITY_WORMHOLE;
+           type == MAP_ENTITY_ACCEL_LANE || type == MAP_ENTITY_WORMHOLE ||
+           type == MAP_ENTITY_ICE || type == MAP_ENTITY_HONEY;
 }
 
 bool IsOneWayLayerKey(const std::string& key) {
@@ -671,6 +672,44 @@ void ParseObjectLayer(const Json& layer, TileMap& map) {
             continue;
         }
 
+        if (nameKey == "ice" || nameKey == "ices" || nameKey == "icepatch" ||
+            nameKey == "icefloor" || nameKey == "icesurface" || nameKey == "slippery" ||
+            nameKey == "slick" || nameKey == "slide" || nameKey == "slidesurface") {
+            MapEntity& entity = AllocateEntity(map, MAP_ENTITY_ICE);
+            Vec2 facing{};
+            const bool hasFacing = TryParseFourWayFacing(PropertyString(object, "orientation", ""), facing);
+            const bool vertical = hasFacing ? (facing.x != 0.0f) : IsVerticalObject(object);
+            const float defaultW = vertical ? kSpecialTerrainThickness : static_cast<float>(TILE_SIZE);
+            const float defaultH = vertical ? static_cast<float>(TILE_SIZE) : kSpecialTerrainThickness;
+            ObjectToSimRect(object, mapPixelH, defaultW, defaultH, entity.min, entity.max);
+            const Vec2 fallbackDir = hasFacing ? facing : (vertical ? Vec2{-1.0f, 0.0f} : Vec2{0.0f, 1.0f});
+            entity.attachBaseDir = ParseDirection(object, fallbackDir);
+            entity.baseMin = entity.min;
+            entity.baseMax = entity.max;
+            entity.prevMin = entity.min;
+            entity.prevMax = entity.max;
+            continue;
+        }
+
+        if (nameKey == "honey" || nameKey == "honeys" || nameKey == "sticky" ||
+            nameKey == "stickyhoney" || nameKey == "honeyterrain" || nameKey == "glue" ||
+            nameKey == "gluesurface" || nameKey == "stickysurface") {
+            MapEntity& entity = AllocateEntity(map, MAP_ENTITY_HONEY);
+            Vec2 facing{};
+            const bool hasFacing = TryParseFourWayFacing(PropertyString(object, "orientation", ""), facing);
+            const bool vertical = hasFacing ? (facing.x != 0.0f) : IsVerticalObject(object);
+            const float defaultW = vertical ? kSpecialTerrainThickness : static_cast<float>(TILE_SIZE);
+            const float defaultH = vertical ? static_cast<float>(TILE_SIZE) : kSpecialTerrainThickness;
+            ObjectToSimRect(object, mapPixelH, defaultW, defaultH, entity.min, entity.max);
+            const Vec2 fallbackDir = hasFacing ? facing : (vertical ? Vec2{-1.0f, 0.0f} : Vec2{0.0f, 1.0f});
+            entity.attachBaseDir = ParseDirection(object, fallbackDir);
+            entity.baseMin = entity.min;
+            entity.baseMax = entity.max;
+            entity.prevMin = entity.min;
+            entity.prevMax = entity.max;
+            continue;
+        }
+
         if (nameKey == "accel" || nameKey == "accellane" || nameKey == "acceleration" ||
             nameKey == "accelerationlane" || nameKey == "speedboost" ||
             nameKey == "speedboostlane" || nameKey == "boost" || nameKey == "boostlane" ||
@@ -1040,6 +1079,27 @@ bool ActorEntersWormhole(const Actor& actor, const MapEntity& entity) {
 }
 
 } // namespace
+
+uint8_t QueryTerrainContact(const World& world, Vec2 center, Vec2 halfExtents) {
+    uint8_t flags = 0;
+    const int entityCount = ClampInt(world.map.entityCount, 0, MAX_MAP_ENTITIES);
+    for (int i = 0; i < entityCount; ++i) {
+        const MapEntity& entity = world.map.entities[i];
+        if (entity.active == 0) {
+            continue;
+        }
+        if (entity.type == MAP_ENTITY_ICE) {
+            if (MapEntityOverlapsBox(entity, center, halfExtents)) {
+                flags |= ACTOR_TERRAIN_ICE;
+            }
+        } else if (entity.type == MAP_ENTITY_HONEY) {
+            if (MapEntityOverlapsBox(entity, center, halfExtents)) {
+                flags |= ACTOR_TERRAIN_HONEY;
+            }
+        }
+    }
+    return flags;
+}
 
 void RebuildTileCaches(TileMap& map) {
     for (int tx = 0; tx < MAP_MAX_W; ++tx) {
