@@ -93,6 +93,8 @@ static_assert(std::is_trivially_copyable_v<StickPose>, "StickPose must stay triv
 // Static stance is symmetric: thighs slant outward, shins vertical; arms hang from the torso shoulder point.
 struct StickSkeleton {
     Vec2 hip{};
+    Vec2 hipL{}; // 左腿根部（活人 = hip；布娃娃断腿后为随断腿飞出的根部节点）
+    Vec2 hipR{}; // 右腿根部（活人 = hip；布娃娃断腿后为随断腿飞出的根部节点）
     Vec2 neck{};
     Vec2 head{};
     Vec2 shoulder{};

@@ -879,6 +879,81 @@ void SolveWeaponHandAim(const Actor& actor, const StickSkeleton& skeleton, Vec2&
     }
 }
 
+float PointSegmentDistance(Vec2 p, Vec2 a, Vec2 b) {
+    const Vec2 ab = b - a;
+    const float lenSq = LengthSq(ab);
+    const float k = (lenSq > 1e-8f) ? Clamp(Dot(p - a, ab) / lenSq, 0.0f, 1.0f) : 0.0f;
+    return Length(p - (a + ab * k));
+}
+
+uint8_t SeverMaskFromBodyNode(const BodyNode& node) {
+    if (node.part == BODY_ARM) {
+        return (node.side == 0) ? RAGDOLL_SEVER_ARM_L : RAGDOLL_SEVER_ARM_R;
+    }
+    if (node.part == BODY_LEG) {
+        return (node.side == 0) ? RAGDOLL_SEVER_LEG_L : RAGDOLL_SEVER_LEG_R;
+    }
+    return RAGDOLL_SEVER_NONE;
+}
+
+// 小技能致命击杀时按接触点判定命中部位：命中手臂/腿则断开对应整条肢体，
+// 命中头/躯干则保持完整布娃娃（断头只属于大招）。
+uint8_t SeverMaskForContactPoint(const World& world, const Actor& target, Vec2 point) {
+    StickBody body{};
+    BuildStickBody(world, target, {0.0f, 0.0f}, body);
+    // 绝大多数技能传入的是命中身体节点的表面接触点：取离节点圆周最近的节点。
+    // 容差很小，避免把位于肢体节点圆心的接触点（如打刀冲击）误判给相邻的粗躯干节点。
+    int best = -1;
+    float bestBoundaryDist = 0.25f;
+    for (int i = 0; i < body.count; ++i) {
+        const BodyNode& node = body.nodes[i];
+        const float boundaryDist = std::fabs(Length(node.center - point) - node.radius);
+        if (boundaryDist < bestBoundaryDist) {
+            best = i;
+            bestBoundaryDist = boundaryDist;
+        }
+    }
+    if (best >= 0) {
+        return SeverMaskFromBodyNode(body.nodes[best]);
+    }
+    // 接触点未落在节点表面（例如命中节点圆心、区域中心或远离身体边缘的边缘技能）：
+    // 回退到按骨架线段（躯干/头/手臂/腿）的最近距离判定部位。
+    StickSkeleton skel{};
+    if (target.dead != 0) {
+        SolveRagdollSkeleton(target.ragdoll, 1.0f, skel);
+    } else {
+        SolveStickSkeleton(world.tune, target.pose, skel);
+    }
+    const Tuning& t = world.tune;
+    const float limbR = std::max(1.2f, t.legLen * 0.085f);
+    const float torsoR = std::max(1.5f, t.torsoLen * 0.17f);
+    const float headR = std::max(1.5f, t.headRadius);
+    auto CapsuleDist = [](Vec2 p, Vec2 a, Vec2 b, float radius) {
+        return std::max(0.0f, PointSegmentDistance(p, a, b) - radius);
+    };
+    const float headDist = std::max(0.0f, Length(point - skel.head) - headR);
+    const float torsoDist = CapsuleDist(point, skel.hip, skel.neck, torsoR);
+    const float armLDist = std::min(CapsuleDist(point, skel.shoulderL, skel.elbowL, limbR),
+                                    CapsuleDist(point, skel.elbowL, skel.handL, limbR));
+    const float armRDist = std::min(CapsuleDist(point, skel.shoulderR, skel.elbowR, limbR),
+                                    CapsuleDist(point, skel.elbowR, skel.handR, limbR));
+    const float legLDist = std::min(CapsuleDist(point, skel.hipL, skel.kneeL, limbR),
+                                    CapsuleDist(point, skel.kneeL, skel.footL, limbR));
+    const float legRDist = std::min(CapsuleDist(point, skel.hipR, skel.kneeR, limbR),
+                                    CapsuleDist(point, skel.kneeR, skel.footR, limbR));
+    const uint8_t masks[6] = {RAGDOLL_SEVER_NONE,      RAGDOLL_SEVER_NONE,
+                             RAGDOLL_SEVER_ARM_L,     RAGDOLL_SEVER_ARM_R,
+                             RAGDOLL_SEVER_LEG_L,     RAGDOLL_SEVER_LEG_R};
+    const float dists[6] = {headDist, torsoDist, armLDist, armRDist, legLDist, legRDist};
+    int bestPart = 0;
+    for (int i = 1; i < 6; ++i) {
+        if (dists[i] < dists[bestPart]) {
+            bestPart = i;
+        }
+    }
+    return masks[bestPart];
+}
+
 void ApplySkillDamage(World& world, int attackerIndex, int targetIndex, int damage, Vec2 point,
                       Vec2 normal, uint8_t weaponKind, bool spawnHitEffect, bool isUltimate) {
     if (!IsValidActorIndex(attackerIndex) || !IsValidActorIndex(targetIndex) ||
@@ -918,7 +993,10 @@ void ApplySkillDamage(World& world, int attackerIndex, int targetIndex, int dama
             fallDir = {static_cast<float>(attacker.facing >= 0 ? 1 : -1), 0.0f};
         }
         // 大招致命击杀：断头，头部与身体全部进入物理模拟（头部独立被击飞）。
-        InitRagdoll(world, targetIndex, fallDir, isUltimate);
+        // 小技能致命击杀：按接触点部位断手/断脚，断肢同样独立做刚体物理。
+        const uint8_t severMask =
+            isUltimate ? RAGDOLL_SEVER_NONE : SeverMaskForContactPoint(world, target, point);
+        InitRagdoll(world, targetIndex, fallDir, isUltimate, severMask);
     }
 }
 

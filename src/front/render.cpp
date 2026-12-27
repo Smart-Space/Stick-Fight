@@ -77,9 +77,9 @@ void DrawHighlightAura(const World& world, const Actor& actor, float alpha, cons
         DrawFilledCircle(s0, width * 0.5f, glow);
         DrawFilledCircle(s1, width * 0.5f, glow);
     };
-    Bone(skel.hip, skel.kneeL, bodyW);
+    Bone(skel.hipL, skel.kneeL, bodyW);
     Bone(skel.kneeL, skel.footL, bodyW);
-    Bone(skel.hip, skel.kneeR, bodyW);
+    Bone(skel.hipR, skel.kneeR, bodyW);
     Bone(skel.kneeR, skel.footR, bodyW);
     Bone(skel.hip, skel.neck, bodyW);
     Bone(skel.shoulderL, skel.elbowL, armW);
@@ -820,11 +820,21 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
             if (actor.dead != 0) {
                 sf::StickSkeleton skel{};
                 sf::SolveRagdollSkeleton(actor.ragdoll, a, skel);
-                // 被大招击杀断头时血条锚在躯干上，不跟着飞出去的头移动。
-                float top = std::max({skel.neck.y, skel.hip.y, skel.elbowL.y, skel.handL.y,
-                                      skel.elbowR.y, skel.handR.y, skel.kneeL.y, skel.footL.y,
-                                      skel.kneeR.y, skel.footR.y}) +
-                           8.0f;
+                // 断头/断肢时血条锚在躯干上，不跟着飞出去的头或手脚移动。
+                const uint8_t severed = actor.ragdoll.severedMask;
+                float top = std::max(skel.neck.y, skel.hip.y) + 8.0f;
+                if ((severed & sf::RAGDOLL_SEVER_ARM_L) == 0) {
+                    top = std::max({top, skel.elbowL.y, skel.handL.y});
+                }
+                if ((severed & sf::RAGDOLL_SEVER_ARM_R) == 0) {
+                    top = std::max({top, skel.elbowR.y, skel.handR.y});
+                }
+                if ((severed & sf::RAGDOLL_SEVER_LEG_L) == 0) {
+                    top = std::max({top, skel.kneeL.y, skel.footL.y});
+                }
+                if ((severed & sf::RAGDOLL_SEVER_LEG_R) == 0) {
+                    top = std::max({top, skel.kneeR.y, skel.footR.y});
+                }
                 float centerX = skel.hip.x;
                 if (actor.ragdoll.headDetached == 0) {
                     top = std::max(top, skel.head.y + world.tune.headRadius + 8.0f);

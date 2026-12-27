@@ -612,6 +612,8 @@ void ApplyTorsoImpulse(StickPose& pose, const Tuning& tune, Vec2 impulse, Vec2 c
 void SolveStickSkeleton(const Tuning& tune, const StickPose& pose, StickSkeleton& out) {
     const Vec2 hip = pose.hip;
     out.hip = hip;
+    out.hipL = hip;
+    out.hipR = hip;
 
     // 全身翻滚/倾翻：先在身体局部坐标系解算，再绕髋部按 bodyAngle 顺时针旋转。
     const float rotC = std::cos(pose.bodyAngle);
