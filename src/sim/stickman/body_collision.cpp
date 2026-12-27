@@ -258,8 +258,11 @@ void BuildRagdollStickBody(const World& world, const Actor& actor, StickBody& ou
     auto P = [&](int id) -> Vec2 { return r.nodes[id].pos; };
     const Vec2 head = P(RAGDOLL_HEAD);
     const Vec2 neck = P(RAGDOLL_NECK);
-    const Vec2 shoulder = P(RAGDOLL_SHOULDER);
     const Vec2 hip = P(RAGDOLL_HIP);
+    const Vec2 shoulderL = P(RAGDOLL_ARM_ROOT_L);
+    const Vec2 shoulderR = P(RAGDOLL_ARM_ROOT_R);
+    const Vec2 hipL = P(RAGDOLL_LEG_ROOT_L);
+    const Vec2 hipR = P(RAGDOLL_LEG_ROOT_R);
     const Vec2 elbowL = P(RAGDOLL_ELBOW_L);
     const Vec2 handL = P(RAGDOLL_HAND_L);
     const Vec2 elbowR = P(RAGDOLL_ELBOW_R);
@@ -275,20 +278,20 @@ void BuildRagdollStickBody(const World& world, const Actor& actor, StickBody& ou
         AddNode(out, Lerp(hip, neck, k), torsoR, BODY_TORSO, LIMB_NONE, 0, k);
     }
 
-    AddNode(out, Lerp(shoulder, elbowL, 0.55f), limbR, BODY_ARM, LIMB_ARM_UPPER, 0, 0.55f);
+    AddNode(out, Lerp(shoulderL, elbowL, 0.55f), limbR, BODY_ARM, LIMB_ARM_UPPER, 0, 0.55f);
     AddNode(out, elbowL, limbR, BODY_ARM, LIMB_ARM_UPPER, 0, 1.0f);
     AddNode(out, Lerp(elbowL, handL, 0.55f), limbR, BODY_ARM, LIMB_ARM_FORE, 0, 0.55f);
     AddNode(out, handL, limbR, BODY_ARM, LIMB_ARM_FORE, 0, 1.0f);
-    AddNode(out, Lerp(shoulder, elbowR, 0.55f), limbR, BODY_ARM, LIMB_ARM_UPPER, 1, 0.55f);
+    AddNode(out, Lerp(shoulderR, elbowR, 0.55f), limbR, BODY_ARM, LIMB_ARM_UPPER, 1, 0.55f);
     AddNode(out, elbowR, limbR, BODY_ARM, LIMB_ARM_UPPER, 1, 1.0f);
     AddNode(out, Lerp(elbowR, handR, 0.55f), limbR, BODY_ARM, LIMB_ARM_FORE, 1, 0.55f);
     AddNode(out, handR, limbR, BODY_ARM, LIMB_ARM_FORE, 1, 1.0f);
 
-    AddNode(out, Lerp(hip, kneeL, 0.55f), limbR, BODY_LEG, LIMB_LEG_THIGH, 0, 0.55f);
+    AddNode(out, Lerp(hipL, kneeL, 0.55f), limbR, BODY_LEG, LIMB_LEG_THIGH, 0, 0.55f);
     AddNode(out, kneeL, limbR, BODY_LEG, LIMB_LEG_THIGH, 0, 1.0f);
     AddNode(out, Lerp(kneeL, footL, 0.55f), limbR, BODY_LEG, LIMB_LEG_SHIN, 0, 0.55f);
     AddNode(out, footL, limbR, BODY_LEG, LIMB_LEG_SHIN, 0, 1.0f);
-    AddNode(out, Lerp(hip, kneeR, 0.55f), limbR, BODY_LEG, LIMB_LEG_THIGH, 1, 0.55f);
+    AddNode(out, Lerp(hipR, kneeR, 0.55f), limbR, BODY_LEG, LIMB_LEG_THIGH, 1, 0.55f);
     AddNode(out, kneeR, limbR, BODY_LEG, LIMB_LEG_THIGH, 1, 1.0f);
     AddNode(out, Lerp(kneeR, footR, 0.55f), limbR, BODY_LEG, LIMB_LEG_SHIN, 1, 0.55f);
     AddNode(out, footR, limbR, BODY_LEG, LIMB_LEG_SHIN, 1, 1.0f);

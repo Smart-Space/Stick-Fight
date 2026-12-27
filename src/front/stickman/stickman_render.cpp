@@ -172,9 +172,10 @@ void DrawStickmanWithLook(const World& world, const Actor& actor, float alpha, c
 
     auto DrawBodyBones = [&](float bodyThickness, float armThickness, Color color) {
         // Legs: outward thighs + vertical-ish shins from symmetric IK.
-        DrawBone(cam, skel.hip, skel.kneeL, bodyThickness, color);
+        // 布娃娃断腿后 hipL/hipR 指向随断腿飞出的根部节点，画成与躯干分离的整条腿。
+        DrawBone(cam, skel.hipL, skel.kneeL, bodyThickness, color);
         DrawBone(cam, skel.kneeL, skel.footL, bodyThickness, color);
-        DrawBone(cam, skel.hip, skel.kneeR, bodyThickness, color);
+        DrawBone(cam, skel.hipR, skel.kneeR, bodyThickness, color);
         DrawBone(cam, skel.kneeR, skel.footR, bodyThickness, color);
 
         // Torso.

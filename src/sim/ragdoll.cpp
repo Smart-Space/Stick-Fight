@@ -20,6 +20,8 @@ constexpr float kMaxRagdollNodeSpeed = 950.0f;
 constexpr float kDeathToppleSpin = 1.8f; // rad/s，仅给死亡瘫倒一个明确倒向
 constexpr float kDecapHeadKickSpeed = 500.0f; // 大招断头时头部沿击杀方向的额外击飞速度（世界单位/秒）
 constexpr float kDecapHeadPopSpeed = 200.0f;  // 大招断头时头部额外向上弹起速度（世界单位/秒）
+constexpr float kSeverLimbKickSpeed = 420.0f; // 小技能断手/断脚时断肢沿击杀方向的额外击飞速度（世界单位/秒）
+constexpr float kSeverLimbPopSpeed = 150.0f;  // 小技能断手/断脚时断肢额外向上弹起速度（世界单位/秒）
 
 bool IsTileSolidForRagdoll(const World& world, int tx, int ty) {
     if (tx < 0 || tx >= world.map.width || ty < 0) {
@@ -339,7 +341,7 @@ PartNodeWeights GatherPartNodes(const Actor& actor, uint8_t part, uint8_t limb, 
 
 } // namespace
 
-void InitRagdoll(World& world, int actorIndex, Vec2 fallDir, bool decapitate) {
+void InitRagdoll(World& world, int actorIndex, Vec2 fallDir, bool decapitate, uint8_t severMask) {
     if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
         return;
     }
@@ -382,6 +384,16 @@ void InitRagdoll(World& world, int actorIndex, Vec2 fallDir, bool decapitate) {
     SetNode(RAGDOLL_FOOT_L, skel.footL, limbR, BODY_LEG, LIMB_LEG_SHIN, 0, 1.0f);
     SetNode(RAGDOLL_KNEE_R, skel.kneeR, limbR, BODY_LEG, LIMB_LEG_THIGH, 1, 1.0f);
     SetNode(RAGDOLL_FOOT_R, skel.footR, limbR, BODY_LEG, LIMB_LEG_SHIN, 1, 1.0f);
+    // 四肢根部：未断开时与躯干肩/髋重合，只通过关节约束跟随躯干；断开后随整条肢体飞行。
+    SetNode(RAGDOLL_ARM_ROOT_L, skel.shoulderL, limbR, BODY_ARM, LIMB_ARM_UPPER, 0, 0.0f);
+    SetNode(RAGDOLL_ARM_ROOT_R, skel.shoulderR, limbR, BODY_ARM, LIMB_ARM_UPPER, 1, 0.0f);
+    SetNode(RAGDOLL_LEG_ROOT_L, skel.hip, limbR, BODY_LEG, LIMB_LEG_THIGH, 0, 0.0f);
+    SetNode(RAGDOLL_LEG_ROOT_R, skel.hip, limbR, BODY_LEG, LIMB_LEG_THIGH, 1, 0.0f);
+
+    const bool severArmL = (severMask & RAGDOLL_SEVER_ARM_L) != 0;
+    const bool severArmR = (severMask & RAGDOLL_SEVER_ARM_R) != 0;
+    const bool severLegL = (severMask & RAGDOLL_SEVER_LEG_L) != 0;
+    const bool severLegR = (severMask & RAGDOLL_SEVER_LEG_R) != 0;
 
     // 躯干：三点（head/neck/hip）与 shoulder 锚点保持原有直线/刚性。
     // 被大招击杀时头部脱离约束，颈/躯干仍由 neck-hip/shoulder 约束保持直立形状。
@@ -392,14 +404,26 @@ void InitRagdoll(World& world, int actorIndex, Vec2 fallDir, bool decapitate) {
     AddConstraint(r, RAGDOLL_NECK, RAGDOLL_HIP);
     AddConstraint(r, RAGDOLL_NECK, RAGDOLL_SHOULDER);
     AddConstraint(r, RAGDOLL_SHOULDER, RAGDOLL_HIP);
-    // 四肢：两段固定长度，肘/膝可随物理自由弯曲。
-    AddConstraint(r, RAGDOLL_SHOULDER, RAGDOLL_ELBOW_L);
+    // 四肢：根部关节可被小技能击杀断开；断开的整条手臂/腿仍由两段固定长度保持形状。
+    if (!severArmL) {
+        AddConstraint(r, RAGDOLL_SHOULDER, RAGDOLL_ARM_ROOT_L);
+    }
+    AddConstraint(r, RAGDOLL_ARM_ROOT_L, RAGDOLL_ELBOW_L);
     AddConstraint(r, RAGDOLL_ELBOW_L, RAGDOLL_HAND_L);
-    AddConstraint(r, RAGDOLL_SHOULDER, RAGDOLL_ELBOW_R);
+    if (!severArmR) {
+        AddConstraint(r, RAGDOLL_SHOULDER, RAGDOLL_ARM_ROOT_R);
+    }
+    AddConstraint(r, RAGDOLL_ARM_ROOT_R, RAGDOLL_ELBOW_R);
     AddConstraint(r, RAGDOLL_ELBOW_R, RAGDOLL_HAND_R);
-    AddConstraint(r, RAGDOLL_HIP, RAGDOLL_KNEE_L);
+    if (!severLegL) {
+        AddConstraint(r, RAGDOLL_HIP, RAGDOLL_LEG_ROOT_L);
+    }
+    AddConstraint(r, RAGDOLL_LEG_ROOT_L, RAGDOLL_KNEE_L);
     AddConstraint(r, RAGDOLL_KNEE_L, RAGDOLL_FOOT_L);
-    AddConstraint(r, RAGDOLL_HIP, RAGDOLL_KNEE_R);
+    if (!severLegR) {
+        AddConstraint(r, RAGDOLL_HIP, RAGDOLL_LEG_ROOT_R);
+    }
+    AddConstraint(r, RAGDOLL_LEG_ROOT_R, RAGDOLL_KNEE_R);
     AddConstraint(r, RAGDOLL_KNEE_R, RAGDOLL_FOOT_R);
 
     // 继承根速度与整体角速度，并给一个绕髋部的倒向旋转（不额外平移 COM）。
@@ -427,11 +451,30 @@ void InitRagdoll(World& world, int actorIndex, Vec2 fallDir, bool decapitate) {
         head.vel = ClampSpeed(head.vel + dir * kDecapHeadKickSpeed + Vec2{0.0f, kDecapHeadPopSpeed},
                               kMaxRagdollNodeSpeed);
     }
+    // 小技能断手/断脚：整条肢体（根部 + 两段）获得相同额外击飞速度，保持形状并沿击杀方向飞出。
+    auto KickSeveredLimb = [&](bool severed, int root, int mid, int end) {
+        if (!severed) {
+            return;
+        }
+        const Vec2 kick = dir * kSeverLimbKickSpeed + Vec2{0.0f, kSeverLimbPopSpeed};
+        const int ids[3] = {root, mid, end};
+        for (int k = 0; k < 3; ++k) {
+            RagdollNode& n = r.nodes[ids[k]];
+            n.vel = ClampSpeed(n.vel + kick, kMaxRagdollNodeSpeed);
+        }
+    };
+    KickSeveredLimb(severArmL, RAGDOLL_ARM_ROOT_L, RAGDOLL_ELBOW_L, RAGDOLL_HAND_L);
+    KickSeveredLimb(severArmR, RAGDOLL_ARM_ROOT_R, RAGDOLL_ELBOW_R, RAGDOLL_HAND_R);
+    KickSeveredLimb(severLegL, RAGDOLL_LEG_ROOT_L, RAGDOLL_KNEE_L, RAGDOLL_FOOT_L);
+    KickSeveredLimb(severLegR, RAGDOLL_LEG_ROOT_R, RAGDOLL_KNEE_R, RAGDOLL_FOOT_R);
 
     r.constraintCount = std::min(r.constraintCount, MAX_RAGDOLL_CONSTRAINTS);
     r.active = 1;
     r.grounded = 0;
     r.headDetached = decapitate ? 1 : 0;
+    r.severedMask = static_cast<uint8_t>(
+        severMask & (RAGDOLL_SEVER_ARM_L | RAGDOLL_SEVER_ARM_R |
+                     RAGDOLL_SEVER_LEG_L | RAGDOLL_SEVER_LEG_R));
 
     actor.ragdoll = r;
     actor.dead = 1;
@@ -581,10 +624,12 @@ void SolveRagdollSkeleton(const RagdollState& ragdoll, float alpha, StickSkeleto
     };
 
     out.hip = P(RAGDOLL_HIP);
+    out.hipL = P(RAGDOLL_LEG_ROOT_L);
+    out.hipR = P(RAGDOLL_LEG_ROOT_R);
     out.neck = P(RAGDOLL_NECK);
     out.shoulder = P(RAGDOLL_SHOULDER);
-    out.shoulderL = out.shoulder;
-    out.shoulderR = out.shoulder;
+    out.shoulderL = P(RAGDOLL_ARM_ROOT_L);
+    out.shoulderR = P(RAGDOLL_ARM_ROOT_R);
     out.head = P(RAGDOLL_HEAD);
     out.elbowL = P(RAGDOLL_ELBOW_L);
     out.handL = P(RAGDOLL_HAND_L);
