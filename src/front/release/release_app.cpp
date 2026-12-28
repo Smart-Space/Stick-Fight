@@ -70,6 +70,7 @@ struct ReleaseSettings {
     int skillBinding = KEY_M;
     int ultBinding = KEY_SPACE;
     bool mouseControl = false;
+    bool fullscreen = false;
 };
 
 // Configurable title-screen metadata: config/default/app_info.json.
@@ -447,6 +448,9 @@ bool LoadReleaseSettings(const std::string& path, ReleaseSettings& out) {
         if (j.contains("mouseControl") && j["mouseControl"].is_boolean()) {
             out.mouseControl = j["mouseControl"].get<bool>();
         }
+        if (j.contains("fullscreen") && j["fullscreen"].is_boolean()) {
+            out.fullscreen = j["fullscreen"].get<bool>();
+        }
         return true;
     } catch (...) {
         return false;
@@ -472,6 +476,7 @@ bool SaveReleaseSettings(const std::string& path, const ReleaseSettings& setting
         j["skillBinding"] = settings.skillBinding;
         j["ultBinding"] = settings.ultBinding;
         j["mouseControl"] = settings.mouseControl;
+        j["fullscreen"] = settings.fullscreen;
         std::ofstream file(p, std::ios::trunc);
         if (!file) {
             return false;
@@ -842,6 +847,21 @@ void DrawButton(Rectangle logical, const char* label, bool hover, bool primary, 
              text);
 }
 
+void DrawDangerButton(Rectangle logical, const char* label, bool hover, float s,
+                      float fontSize = 16.0f) {
+    const Rectangle r = Px(logical, s);
+    const Color fill = hover ? Color{210, 62, 78, 255} : Color{253, 247, 248, 242};
+    const Color border = hover ? Color{164, 42, 56, 255} : Color{226, 178, 184, 255};
+    const Color text = hover ? kButtonText : Color{162, 50, 62, 255};
+    DrawRectangleRounded(r, 0.22f, 12, fill);
+    DrawRectangleRoundedLinesEx(r, 0.22f, 12, std::max(1.0f, 1.5f * s), border);
+    const int fs = std::max(1, static_cast<int>(std::lround(fontSize * s)));
+    const int tw = MeasureText(label, fs);
+    DrawText(label, static_cast<int>(std::lround(r.x + r.width * 0.5f - static_cast<float>(tw) * 0.5f)),
+             static_cast<int>(std::lround(r.y + r.height * 0.5f - static_cast<float>(fs) * 0.52f)), fs,
+             text);
+}
+
 Rectangle SegmentButtonRect(Rectangle control, int index, int count) {
     constexpr float kGap = 4.0f;
     const float width = (control.width - kGap * static_cast<float>(count - 1)) /
@@ -891,7 +911,13 @@ struct ReleaseMenuLayout {
     Rectangle botWeaponPopup{};
     Rectangle createLan{};
     Rectangle joinLan{};
-    Rectangle keyBindingsDivider{};
+    Rectangle settingsButton{};
+    Rectangle quitButton{};
+    Rectangle settingsPanel{};
+    float displayModeLabelY = 0.0f;
+    float controlsLabelY = 0.0f;
+    Rectangle windowedButton{};
+    Rectangle fullscreenButton{};
     Rectangle keyBindingsButton{};
 };
 
@@ -951,9 +977,35 @@ ReleaseMenuLayout ComputeMenuLayout(float lw, float lh, int weaponCount, bool bo
                                 : L.botWeaponButton.y + L.botWeaponButton.height + 14.0f;
     L.createLan = {rightX, lanLabelY + 24.0f, rightW, 46.0f};
     L.joinLan = {rightX, L.createLan.y + 56.0f, rightW, 46.0f};
-    L.keyBindingsDivider = {L.rightCard.x + 14.0f, L.joinLan.y + L.joinLan.height + 18.0f,
-                            sideW - 28.0f, 2.0f};
-    L.keyBindingsButton = {rightX, L.keyBindingsDivider.y + 12.0f, rightW, 44.0f};
+
+    // Bottom-center utility buttons: Settings (display mode/controls) and Quit.
+    constexpr float bottomH = 44.0f;
+    constexpr float bottomGap = 12.0f;
+    constexpr float settingsW = 160.0f;
+    constexpr float quitW = 112.0f;
+    const float cardBottom = L.leftCard.y + L.leftCard.height;
+    const float barW = settingsW + bottomGap + quitW;
+    const float barX = lw * 0.5f - barW * 0.5f;
+    const float barY = cardBottom - bottomH;
+    L.settingsButton = {barX, barY, settingsW, bottomH};
+    L.quitButton = {barX + settingsW + bottomGap, barY, quitW, bottomH};
+
+    constexpr float panelW = 304.0f;
+    constexpr float panelH = 136.0f;
+    const float panelX = lw * 0.5f - panelW * 0.5f;
+    const float panelY = barY - 10.0f - panelH;
+    L.settingsPanel = {panelX, panelY, panelW, panelH};
+    constexpr float panelPad = 16.0f;
+    constexpr float optionGap = 8.0f;
+    constexpr float optionH = 32.0f;
+    const float optionW = (panelW - 2.0f * panelPad - optionGap) * 0.5f;
+    L.displayModeLabelY = panelY + 28.0f;
+    const float optionY = panelY + 41.0f;
+    L.windowedButton = {panelX + panelPad, optionY, optionW, optionH};
+    L.fullscreenButton = {panelX + panelPad + optionW + optionGap, optionY, optionW, optionH};
+    L.controlsLabelY = optionY + optionH + 9.0f;
+    L.keyBindingsButton = {panelX + panelPad, L.controlsLabelY + 13.0f,
+                           panelW - 2.0f * panelPad, optionH};
     return L;
 }
 
@@ -1686,6 +1738,19 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         }
     };
 
+    auto ApplyFullscreen = [&](bool enable) {
+        const bool currentlyFullscreen = IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);
+        if (enable != currentlyFullscreen) {
+            ToggleBorderlessWindowed();
+        }
+        const bool actualFullscreen = IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);
+        if (settings.fullscreen != actualFullscreen) {
+            settings.fullscreen = actualFullscreen;
+            SaveSettings();
+        }
+    };
+    ApplyFullscreen(settings.fullscreen);
+
     ReleaseMapPool mapPool;
     mapPool.Discover(root);
     const uint32_t timeSeed =
@@ -1753,6 +1818,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     int localActorIndex = 0;
 
     bool nameEdit = false;
+    bool settingsPanelOpen = false;
+    bool quitRequested = false;
     release_ui::CustomizeUiState menuCustomize{};
     release_ui::CustomizeUiState botWeaponCustomize{};
     release_ui::CustomizeUiState pauseCustomize{};
@@ -2160,6 +2227,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         roundOverTicks = 0;
         acc = 0.0;
         nameEdit = false;
+        settingsPanelOpen = false;
         clientHasSnapshot = false;
         clientRoundSerial = 0;
         clientMeta = lan::MatchMeta{};
@@ -2554,7 +2622,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     SetTargetFPS(240);
     SetExitKey(KEY_NULL); // Release 用 ESC 打开暂停弹窗，避免 raylib 默认退出窗口
 
-    while (!WindowShouldClose()) {
+    while (!quitRequested && !WindowShouldClose()) {
         SetImeSuppressed(phase != ReleasePhase::Menu);
         const double now = GetTime();
         double frameDt = now - prevTime;
@@ -2650,11 +2718,21 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             ComputeMenuLayout(lw, lh, weaponCount, settings.botWeaponRandom);
         const ReleaseTitleLayout titleLayout = ComputeReleaseTitleLayout(lw, lh, s, appInfo);
         bool repoHovered = false;
+        bool pointerHover = false;
 
         if (phase == ReleasePhase::Menu) {
             const bool dialogOpen = menuModal != MenuModal::None;
             repoHovered = !dialogOpen && titleLayout.repoClickable &&
                           PointInRect(mouse, titleLayout.repoHit);
+            pointerHover =
+                repoHovered ||
+                (!dialogOpen &&
+                 (PointInRect(mouse, menuLayout.settingsButton) ||
+                  PointInRect(mouse, menuLayout.quitButton) ||
+                  (settingsPanelOpen &&
+                   (PointInRect(mouse, menuLayout.windowedButton) ||
+                    PointInRect(mouse, menuLayout.fullscreenButton) ||
+                    PointInRect(mouse, menuLayout.keyBindingsButton)))));
             if (menuModal == MenuModal::Controls) {
                 const ControlsDialogLayout D = ComputeControlsDialogLayout(lw, lh);
                 if (bindingCapture >= 0) {
@@ -2769,7 +2847,9 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 }
             } else {
                 if (IsKeyPressed(KEY_ESCAPE)) {
-                    if (menuCustomize.weaponPopupOpen || botWeaponCustomize.weaponPopupOpen) {
+                    if (settingsPanelOpen) {
+                        settingsPanelOpen = false;
+                    } else if (menuCustomize.weaponPopupOpen || botWeaponCustomize.weaponPopupOpen) {
                         CloseMenuWeaponPopups();
                     } else if (nameEdit) {
                         nameEdit = false;
@@ -2813,7 +2893,26 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                         SaveSettings();
                     }
                     CloseMenuWeaponPopups();
+                    settingsPanelOpen = false;
                     OpenExternalUrl(appInfo.repository);
+                } else if (settingsPanelOpen) {
+                    if (leftClick) {
+                        if (PointInRect(mouse, menuLayout.windowedButton)) {
+                            ApplyFullscreen(false);
+                        } else if (PointInRect(mouse, menuLayout.fullscreenButton)) {
+                            ApplyFullscreen(true);
+                        } else {
+                            settingsPanelOpen = false;
+                            if (PointInRect(mouse, menuLayout.keyBindingsButton)) {
+                                bindingCapture = -1;
+                                while (GetKeyPressed() != 0) {
+                                }
+                                menuModal = MenuModal::Controls;
+                            } else if (PointInRect(mouse, menuLayout.quitButton)) {
+                                quitRequested = true;
+                            }
+                        }
+                    }
                 } else if (menuCustomize.weaponPopupOpen || botWeaponCustomize.weaponPopupOpen) {
                     const bool botWeaponPopup = botWeaponCustomize.weaponPopupOpen;
                     release_ui::CustomizeUiState& popupState =
@@ -2922,12 +3021,12 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                             CloseMenuWeaponPopups();
                             handled = true;
                         }
-                        if (!handled && PointInRect(mouse, menuLayout.keyBindingsButton)) {
-                            bindingCapture = -1;
-                            while (GetKeyPressed() != 0) {
-                            }
-                            menuModal = MenuModal::Controls;
-                            CloseMenuWeaponPopups();
+                        if (!handled && PointInRect(mouse, menuLayout.settingsButton)) {
+                            settingsPanelOpen = true;
+                            handled = true;
+                        }
+                        if (!handled && PointInRect(mouse, menuLayout.quitButton)) {
+                            quitRequested = true;
                             handled = true;
                         }
                     }
@@ -3224,7 +3323,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             }
         }
 
-        SetMouseCursor(repoHovered ? MOUSE_CURSOR_POINTING_HAND : MOUSE_CURSOR_DEFAULT);
+        SetMouseCursor(pointerHover ? MOUSE_CURSOR_POINTING_HAND : MOUSE_CURSOR_DEFAULT);
         BeginDrawing();
         ClearBackground(Color{228, 239, 250, 255});
 
@@ -3369,9 +3468,13 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                        PointInRect(mouse, menuLayout.createLan), true, false, s, 16.0f);
             DrawButton(menuLayout.joinLan, "JOIN LAN", PointInRect(mouse, menuLayout.joinLan),
                        false, false, s, 16.0f);
-            DrawRectangleRec(Px(menuLayout.keyBindingsDivider, s), Color{122, 164, 220, 235});
-            DrawButton(menuLayout.keyBindingsButton, "KEY BINDINGS",
-                       PointInRect(mouse, menuLayout.keyBindingsButton), false, false, s, 16.0f);
+
+            const bool fullscreenNow = IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);
+            DrawButton(menuLayout.settingsButton, "SETTINGS",
+                       PointInRect(mouse, menuLayout.settingsButton), settingsPanelOpen, false, s,
+                       15.0f);
+            DrawDangerButton(menuLayout.quitButton, "QUIT",
+                             PointInRect(mouse, menuLayout.quitButton), s, 15.0f);
 
             if (menuCustomize.weaponPopupOpen && weaponCount > 0 && !dialogOpen) {
                 release_ui::DrawWeaponPopup(menuCustomize, menuLayout.weaponPopup, weapons,
@@ -3382,14 +3485,33 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 release_ui::DrawWeaponPopup(botWeaponCustomize, menuLayout.botWeaponPopup, weapons,
                                             selectedBotWeapon, kEnemyRed, mouse, s);
             }
+            if (settingsPanelOpen && !dialogOpen) {
+                const Rectangle& P = menuLayout.settingsPanel;
+                DrawGlassPanel(P, s, Color{249, 252, 255, 248}, Color{136, 180, 236, 255}, 0.08f,
+                               2.0f);
+                DrawTextLeft("SETTINGS", P.x + 16.0f, P.y + 9.0f, 14.0f, kUiTextPrimary, s);
+                DrawTextLeft("DISPLAY MODE", P.x + 16.0f, menuLayout.displayModeLabelY, 11.0f,
+                             kUiTextSecondary, s);
+                DrawButton(menuLayout.windowedButton, "WINDOWED",
+                           PointInRect(mouse, menuLayout.windowedButton), !fullscreenNow, false, s,
+                           14.0f);
+                DrawButton(menuLayout.fullscreenButton, "FULLSCREEN",
+                           PointInRect(mouse, menuLayout.fullscreenButton), fullscreenNow, false, s,
+                           14.0f);
+                DrawTextLeft("CONTROLS", P.x + 16.0f, menuLayout.controlsLabelY, 11.0f,
+                             kUiTextSecondary, s);
+                DrawButton(menuLayout.keyBindingsButton, "KEY BINDINGS",
+                           PointInRect(mouse, menuLayout.keyBindingsButton), false, false, s, 14.0f);
+            }
 
             if (toastTimer > 0.0f && !toastText.empty()) {
                 const int fs = std::max(1, static_cast<int>(std::lround(15.0f * s)));
                 const float twPx = static_cast<float>(MeasureText(toastText.c_str(), fs)) / s;
                 const float boxW = twPx + 42.0f;
-                DrawGlassPanel({centerX - boxW * 0.5f, lh - 66.0f, boxW, 40.0f}, s,
+                const float toastY = menuLayout.settingsButton.y - 54.0f;
+                DrawGlassPanel({centerX - boxW * 0.5f, toastY, boxW, 40.0f}, s,
                                Color{22, 36, 58, 220}, Color{124, 170, 228, 230}, 0.24f, 1.5f);
-                DrawTextCentered(toastText.c_str(), centerX, lh - 55.0f, 15.0f, kHudText, s);
+                DrawTextCentered(toastText.c_str(), centerX, toastY + 11.0f, 15.0f, kHudText, s);
             }
 
             if (dialogOpen) {
