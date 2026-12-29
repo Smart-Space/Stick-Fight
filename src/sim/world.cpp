@@ -62,17 +62,31 @@ MatchInfo ResolveMatchInfo(uint32_t seed, const MatchSetup* setup) {
             info.spawnSlotsUsed[slots[i]] = 1;
         }
     } else {
-        // 人机模式：玩家占出生点 1，Bot 占后续出生点；freeForAll 时每个 Bot 各自独立阵营。
+        // 人机模式：默认玩家占出生点 1、Bot 占后续出生点；Release 请求随机时
+        // 只在原可用出生点集合（spawn1..spawn(1+botCount)）内打乱分配。
+        // freeForAll 时每个 Bot 各自独立阵营。
         const int bots = std::clamp(static_cast<int>(req.botCount), 1, MAX_ACTORS - 1);
+        const int total = 1 + bots;
         info.botCount = static_cast<uint8_t>(bots);
-        info.playerCount = static_cast<uint8_t>(1 + bots);
-        info.actorCount = static_cast<uint8_t>(1 + bots);
+        info.playerCount = static_cast<uint8_t>(total);
+        info.actorCount = static_cast<uint8_t>(total);
+
+        int slots[MAX_ACTORS] = {0, 1, 2, 3};
+        if (req.shuffleBotSpawns != 0) {
+            for (int i = total - 1; i > 0; --i) {
+                const int j = static_cast<int>(Next() % static_cast<uint32_t>(i + 1));
+                std::swap(slots[i], slots[j]);
+            }
+        }
+
         for (int i = 0; i < MAX_ACTORS; ++i) {
-            const bool used = (i <= bots);
+            const bool used = (i < total);
             info.actorActive[i] = used ? 1 : 0;
             info.actorTeam[i] = (i == 0) ? 0 : (req.freeForAll != 0 ? static_cast<uint8_t>(i) : 1);
-            info.actorSpawn[i] = used ? static_cast<uint8_t>(i) : 0;
-            info.spawnSlotsUsed[i] = used ? 1 : 0;
+            info.actorSpawn[i] = used ? static_cast<uint8_t>(slots[i]) : 0;
+        }
+        for (int i = 0; i < total; ++i) {
+            info.spawnSlotsUsed[slots[i]] = 1;
         }
     }
     return info;

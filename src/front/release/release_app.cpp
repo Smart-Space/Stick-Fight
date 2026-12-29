@@ -1917,7 +1917,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     std::string pinnedMapPath;     // CLI `map <name>`：整场固定在该地图
     std::string currentMapPath;
     std::string currentMapLabel = MapDisplayLabelFromName(nullptr);
-    uint32_t shuffleCounter = 0;
+    uint32_t shuffleState = timeSeed != 0u ? timeSeed : 0x9E3779B9u;
     int aliveCount = 0;
     bool prevDead[MAX_ACTORS] = {};
     int roundWinner = -1;
@@ -1980,8 +1980,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     };
 
     auto NextShuffleSeed = [&]() -> uint32_t {
-        ++shuffleCounter;
-        uint32_t h = 1337u ^ (shuffleCounter * 0x9E3779B1u);
+        uint32_t h = NextRandom(shuffleState);
         if (h == 0u) {
             h = 0x9E3779B9u;
         }
@@ -2135,6 +2134,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         // 同时模拟层不按阵营过滤伤害，误伤其他 Bot 仍然会生效。
         setup.freeForAll = 0;
         setup.shuffleSeed = NextShuffleSeed();
+        setup.shuffleBotSpawns = 1;
         WorldInit(world, 1337u, tune,
                   currentMapPath.empty() ? nullptr : currentMapPath.c_str(), &setup);
 

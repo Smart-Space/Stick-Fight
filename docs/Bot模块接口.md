@@ -104,7 +104,9 @@ uint8_t SfBotThink(SfBotHandle, const sf::World* world, const SfBotParams* param
 ## 对局与出生点规则（D11）
 
 - **人机 1v3**：Actor 0 固定为蓝色用户（当前用预览武器，后续接入用户配置）；
-  Actor 1~3 为红色敌人 Bot，每局从武器表随机分配武器；玩家出生点 1，敌人占 2/3/4。
+  Actor 1~3 为红色敌人 Bot，每局从武器表随机分配武器；默认玩家出生点 1，敌人占 2/3/4。
+  Release 人机模式（`MatchSetup::shuffleBotSpawns = 1`）保持可用出生点为
+  `spawn1..spawn(1+botCount)`，在参与者之间随机打乱出生点顺序；Debug 面板默认仍为固定顺序。
 - **正常多人**：
   - 2 人：使用出生点 2、4，随机顺序分配给两名玩家；
   - 3 人：使用出生点 1、4，加随机出生点 2 或 3，随机顺序分配；

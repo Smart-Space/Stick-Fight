@@ -51,6 +51,7 @@ struct MatchSetup {
     uint8_t botCount = 3;    // 仅人机模式使用：1..3 个 Bot（Release 菜单可选）
     uint8_t freeForAll = 0;  // 人机模式是否各自独立阵营（Release 大乱斗）
     uint32_t shuffleSeed = 0; // 0 表示使用 WorldInit 的 seed
+    uint8_t shuffleBotSpawns = 0; // Release 人机模式随机分配已用出生点顺序
 };
 static_assert(std::is_trivially_copyable_v<MatchSetup>, "MatchSetup must stay trivially copyable");
 
