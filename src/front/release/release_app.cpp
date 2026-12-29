@@ -18,6 +18,7 @@
 #include "front/input.h"
 #include "front/release/customize_ui.h"
 #include "front/release/lan_net.h"
+#include "front/release/localization.h"
 #include "front/render.h"
 #include "front/shapes.h"
 #include "front/stickman/stickman_render.h"
@@ -54,7 +55,20 @@ constexpr float kLanViewMargin = 160.0f;
 constexpr int kLanIntroHighlightTicks = 2 * TICK_RATE;
 
 constexpr int kColorCount = release_ui::kColorCount;
+using release_ui::CurrentLanguage;
+using release_ui::DrawLocalizedText;
+using release_ui::InitLocalization;
+using release_ui::Language;
+using release_ui::LanguageFromIndex;
+using release_ui::LanguageIndex;
+using release_ui::LanguageNativeName;
+using release_ui::MeasureLocalizedText;
+using release_ui::ParseLanguageCode;
 using release_ui::PlayerColor;
+using release_ui::SetLanguage;
+using release_ui::ShutdownLocalization;
+using release_ui::Tr;
+using release_ui::TrFormat;
 
 struct ReleaseSettings {
     std::string name = "Player";
@@ -69,6 +83,7 @@ struct ReleaseSettings {
     int ultBinding = KEY_SPACE;
     bool mouseControl = false;
     bool fullscreen = false;
+    Language language = Language::English;
 };
 
 // Configurable title-screen metadata: config/default/app_info.json.
@@ -123,9 +138,9 @@ std::string MapStemFromPath(const std::string& path) {
 
 std::string MapDisplayLabelFromName(const char* mapName) {
     if (mapName == nullptr || mapName[0] == '\0') {
-        return "MAP: UNKNOWN";
+        return Tr("map.unknown");
     }
-    return std::string("MAP: ") + mapName;
+    return TrFormat("map.label", mapName);
 }
 
 std::string MapDisplayLabel(const std::string& path) {
@@ -155,66 +170,66 @@ std::string BindingDisplayName(int binding) {
     if (binding < 0) {
         switch (MouseButtonFromBinding(binding)) {
         case MOUSE_BUTTON_LEFT:
-            return "MOUSE LEFT";
+            return Tr("binding.mouse_left");
         case MOUSE_BUTTON_RIGHT:
-            return "MOUSE RIGHT";
+            return Tr("binding.mouse_right");
         case MOUSE_BUTTON_MIDDLE:
-            return "MOUSE MIDDLE";
+            return Tr("binding.mouse_middle");
         case MOUSE_BUTTON_SIDE:
-            return "MOUSE SIDE";
+            return Tr("binding.mouse_side");
         case MOUSE_BUTTON_EXTRA:
-            return "MOUSE EXTRA";
+            return Tr("binding.mouse_extra");
         case MOUSE_BUTTON_FORWARD:
-            return "MOUSE FORWARD";
+            return Tr("binding.mouse_forward");
         case MOUSE_BUTTON_BACK:
-            return "MOUSE BACK";
+            return Tr("binding.mouse_back");
         default:
-            return "MOUSE";
+            return Tr("binding.mouse");
         }
     }
     switch (binding) {
     case KEY_SPACE:
-        return "SPACE";
+        return Tr("binding.space");
     case KEY_ENTER:
-        return "ENTER";
+        return Tr("binding.enter");
     case KEY_KP_ENTER:
-        return "KP ENTER";
+        return Tr("binding.kp_enter");
     case KEY_TAB:
-        return "TAB";
+        return Tr("binding.tab");
     case KEY_BACKSPACE:
-        return "BACKSPACE";
+        return Tr("binding.backspace");
     case KEY_LEFT_SHIFT:
-        return "LEFT SHIFT";
+        return Tr("binding.left_shift");
     case KEY_RIGHT_SHIFT:
-        return "RIGHT SHIFT";
+        return Tr("binding.right_shift");
     case KEY_LEFT_CONTROL:
-        return "LEFT CTRL";
+        return Tr("binding.left_ctrl");
     case KEY_RIGHT_CONTROL:
-        return "RIGHT CTRL";
+        return Tr("binding.right_ctrl");
     case KEY_LEFT_ALT:
-        return "LEFT ALT";
+        return Tr("binding.left_alt");
     case KEY_RIGHT_ALT:
-        return "RIGHT ALT";
+        return Tr("binding.right_alt");
     case KEY_UP:
-        return "UP";
+        return Tr("binding.up");
     case KEY_DOWN:
-        return "DOWN";
+        return Tr("binding.down");
     case KEY_LEFT:
-        return "LEFT";
+        return Tr("binding.left");
     case KEY_RIGHT:
-        return "RIGHT";
+        return Tr("binding.right");
     case KEY_INSERT:
-        return "INSERT";
+        return Tr("binding.insert");
     case KEY_DELETE:
-        return "DELETE";
+        return Tr("binding.delete");
     case KEY_HOME:
-        return "HOME";
+        return Tr("binding.home");
     case KEY_END:
-        return "END";
+        return Tr("binding.end");
     case KEY_PAGE_UP:
-        return "PAGE UP";
+        return Tr("binding.page_up");
     case KEY_PAGE_DOWN:
-        return "PAGE DOWN";
+        return Tr("binding.page_down");
     case KEY_MINUS:
         return "-";
     case KEY_EQUAL:
@@ -250,22 +265,22 @@ std::string BindingDisplayName(int binding) {
         return "F" + std::to_string(binding - KEY_F1 + 1);
     }
     if (binding >= KEY_KP_0 && binding <= KEY_KP_9) {
-        return "KP " + std::to_string(binding - KEY_KP_0);
+        return TrFormat("binding.kp_n", binding - KEY_KP_0);
     }
-    return "KEY " + std::to_string(binding);
+    return TrFormat("binding.key", binding);
 }
 
 std::string ShortBindingLabel(int binding) {
     if (binding < 0) {
         switch (MouseButtonFromBinding(binding)) {
         case MOUSE_BUTTON_LEFT:
-            return "LMB";
+            return Tr("binding.lmb");
         case MOUSE_BUTTON_RIGHT:
-            return "RMB";
+            return Tr("binding.rmb");
         case MOUSE_BUTTON_MIDDLE:
-            return "MMB";
+            return Tr("binding.mmb");
         default:
-            return "MOUSE";
+            return Tr("binding.mouse");
         }
     }
     return BindingDisplayName(binding);
@@ -449,6 +464,12 @@ bool LoadReleaseSettings(const std::string& path, ReleaseSettings& out) {
         if (j.contains("fullscreen") && j["fullscreen"].is_boolean()) {
             out.fullscreen = j["fullscreen"].get<bool>();
         }
+        if (j.contains("language") && j["language"].is_string()) {
+            Language parsed = out.language;
+            if (ParseLanguageCode(j["language"].get<std::string>(), parsed)) {
+                out.language = parsed;
+            }
+        }
         return true;
     } catch (...) {
         return false;
@@ -475,6 +496,7 @@ bool SaveReleaseSettings(const std::string& path, const ReleaseSettings& setting
         j["ultBinding"] = settings.ultBinding;
         j["mouseControl"] = settings.mouseControl;
         j["fullscreen"] = settings.fullscreen;
+        j["language"] = release_ui::LanguageCode(settings.language);
         std::ofstream file(p, std::ios::trunc);
         if (!file) {
             return false;
@@ -792,22 +814,22 @@ bool PointInRect(Vector2 p, Rectangle r) {
 
 void DrawTextLeft(const char* text, float x, float y, float fontSize, Color color, float s) {
     const int fs = std::max(1, static_cast<int>(std::lround(fontSize * s)));
-    DrawText(text, static_cast<int>(std::lround(x * s)), static_cast<int>(std::lround(y * s)), fs,
-             color);
+    DrawLocalizedText(text, static_cast<int>(std::lround(x * s)),
+                      static_cast<int>(std::lround(y * s)), fs, color);
 }
 
 void DrawTextRight(const char* text, float rightX, float y, float fontSize, Color color, float s) {
     const int fs = std::max(1, static_cast<int>(std::lround(fontSize * s)));
-    const int textWidth = MeasureText(text, fs);
-    DrawText(text, static_cast<int>(std::lround(rightX * s)) - textWidth,
-             static_cast<int>(std::lround(y * s)), fs, color);
+    const int textWidth = MeasureLocalizedText(text, fs);
+    DrawLocalizedText(text, static_cast<int>(std::lround(rightX * s)) - textWidth,
+                      static_cast<int>(std::lround(y * s)), fs, color);
 }
 
 void DrawTextCentered(const char* text, float cx, float y, float fontSize, Color color, float s) {
     const int fs = std::max(1, static_cast<int>(std::lround(fontSize * s)));
-    const int w = MeasureText(text, fs);
-    DrawText(text, static_cast<int>(std::lround(cx * s)) - w / 2,
-             static_cast<int>(std::lround(y * s)), fs, color);
+    const int w = MeasureLocalizedText(text, fs);
+    DrawLocalizedText(text, static_cast<int>(std::lround(cx * s)) - w / 2,
+                      static_cast<int>(std::lround(y * s)), fs, color);
 }
 
 void DrawGlassPanel(Rectangle logical, float s, Color fill, Color border, float roundness,
@@ -839,10 +861,11 @@ void DrawButton(Rectangle logical, const char* label, bool hover, bool primary, 
     DrawRectangleRounded(r, 0.22f, 12, fill);
     DrawRectangleRoundedLinesEx(r, 0.22f, 12, std::max(1.0f, 1.5f * s), border);
     const int fs = std::max(1, static_cast<int>(std::lround(fontSize * s)));
-    const int tw = MeasureText(label, fs);
-    DrawText(label, static_cast<int>(std::lround(r.x + r.width * 0.5f - static_cast<float>(tw) * 0.5f)),
-             static_cast<int>(std::lround(r.y + r.height * 0.5f - static_cast<float>(fs) * 0.52f)), fs,
-             text);
+    const int tw = MeasureLocalizedText(label, fs);
+    DrawLocalizedText(
+        label, static_cast<int>(std::lround(r.x + r.width * 0.5f - static_cast<float>(tw) * 0.5f)),
+        static_cast<int>(std::lround(r.y + r.height * 0.5f - static_cast<float>(fs) * 0.52f)), fs,
+        text);
 }
 
 void DrawDangerButton(Rectangle logical, const char* label, bool hover, float s,
@@ -854,10 +877,11 @@ void DrawDangerButton(Rectangle logical, const char* label, bool hover, float s,
     DrawRectangleRounded(r, 0.22f, 12, fill);
     DrawRectangleRoundedLinesEx(r, 0.22f, 12, std::max(1.0f, 1.5f * s), border);
     const int fs = std::max(1, static_cast<int>(std::lround(fontSize * s)));
-    const int tw = MeasureText(label, fs);
-    DrawText(label, static_cast<int>(std::lround(r.x + r.width * 0.5f - static_cast<float>(tw) * 0.5f)),
-             static_cast<int>(std::lround(r.y + r.height * 0.5f - static_cast<float>(fs) * 0.52f)), fs,
-             text);
+    const int tw = MeasureLocalizedText(label, fs);
+    DrawLocalizedText(
+        label, static_cast<int>(std::lround(r.x + r.width * 0.5f - static_cast<float>(tw) * 0.5f)),
+        static_cast<int>(std::lround(r.y + r.height * 0.5f - static_cast<float>(fs) * 0.52f)), fs,
+        text);
 }
 
 Rectangle SegmentButtonRect(Rectangle control, int index, int count) {
@@ -884,6 +908,10 @@ void DrawSegmentButton(Rectangle control, const char* const* labels, int count, 
         DrawButton(rect, labels[i], PointInRect(mouse, rect), i == selected, false, s, fontSize);
     }
 }
+
+constexpr float kLanguageItemH = 28.0f;
+constexpr float kLanguagePopupPad = 4.0f;
+constexpr float kLanguageItemGap = 4.0f;
 
 struct ReleaseMenuLayout {
     float lw = 1280.0f;
@@ -914,9 +942,12 @@ struct ReleaseMenuLayout {
     Rectangle settingsPanel{};
     float displayModeLabelY = 0.0f;
     float controlsLabelY = 0.0f;
+    float languageLabelY = 0.0f;
     Rectangle windowedButton{};
     Rectangle fullscreenButton{};
     Rectangle keyBindingsButton{};
+    Rectangle languageButton{};
+    Rectangle languagePopup{};
 };
 
 ReleaseMenuLayout ComputeMenuLayout(float lw, float lh, int weaponCount, bool botWeaponRandom) {
@@ -991,7 +1022,7 @@ ReleaseMenuLayout ComputeMenuLayout(float lw, float lh, int weaponCount, bool bo
     L.settingsButton = {barX, barY, settingsW, bottomH};
     L.quitButton = {barX + settingsW + bottomGap, barY, quitW, bottomH};
 
-    constexpr float panelW = 304.0f;
+    constexpr float panelW = 464.0f;
     constexpr float panelH = 136.0f;
     const float panelX = lw * 0.5f - panelW * 0.5f;
     const float panelY = barY - 10.0f - panelH;
@@ -999,15 +1030,96 @@ ReleaseMenuLayout ComputeMenuLayout(float lw, float lh, int weaponCount, bool bo
     constexpr float panelPad = 16.0f;
     constexpr float optionGap = 8.0f;
     constexpr float optionH = 32.0f;
-    const float optionW = (panelW - 2.0f * panelPad - optionGap) * 0.5f;
+    constexpr float colGap = 16.0f;
+    constexpr float leftColW = 272.0f;
+    const float rightColX = panelX + panelPad + leftColW + colGap;
+    const float rightColW = panelW - 2.0f * panelPad - leftColW - colGap;
+    const float optionW = (leftColW - optionGap) * 0.5f;
     L.displayModeLabelY = panelY + 28.0f;
     const float optionY = panelY + 41.0f;
     L.windowedButton = {panelX + panelPad, optionY, optionW, optionH};
     L.fullscreenButton = {panelX + panelPad + optionW + optionGap, optionY, optionW, optionH};
+    L.languageLabelY = L.displayModeLabelY;
+    L.languageButton = {rightColX, optionY, rightColW, optionH};
     L.controlsLabelY = optionY + optionH + 9.0f;
-    L.keyBindingsButton = {panelX + panelPad, L.controlsLabelY + 13.0f,
-                           panelW - 2.0f * panelPad, optionH};
+    L.keyBindingsButton = {panelX + panelPad, L.controlsLabelY + 13.0f, leftColW, optionH};
+    const float popupY = optionY + optionH + 4.0f;
+    const float popupH = 2.0f * kLanguagePopupPad +
+                         static_cast<float>(release_ui::kLanguageCount) * kLanguageItemH +
+                         static_cast<float>(release_ui::kLanguageCount - 1) * kLanguageItemGap;
+    L.languagePopup = {rightColX, popupY, rightColW, popupH};
     return L;
+}
+
+Rectangle LanguageOptionRect(Rectangle popup, int index) {
+    return {popup.x + kLanguagePopupPad,
+            popup.y + kLanguagePopupPad +
+                static_cast<float>(index) * (kLanguageItemH + kLanguageItemGap),
+            popup.width - 2.0f * kLanguagePopupPad, kLanguageItemH};
+}
+
+int HitLanguageOption(Rectangle popup, Vector2 mouse) {
+    for (int i = 0; i < release_ui::kLanguageCount; ++i) {
+        if (PointInRect(mouse, LanguageOptionRect(popup, i))) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void DrawLanguageSelector(Rectangle button, Language language, bool hover, bool open, float s) {
+    const Rectangle r = Px(button, s);
+    const Color fill = (hover || open) ? Color{224, 238, 255, 248} : Color{248, 252, 255, 226};
+    const Color border = (hover || open) ? Color{110, 158, 228, 255} : Color{160, 196, 234, 255};
+    DrawRectangleRounded(r, 0.22f, 12, fill);
+    DrawRectangleRoundedLinesEx(r, 0.22f, 12, std::max(1.0f, 1.5f * s), border);
+    const int fs = std::max(1, static_cast<int>(std::lround(14.0f * s)));
+    DrawLocalizedText(
+        LanguageNativeName(language), static_cast<int>(std::lround((button.x + 12.0f) * s)),
+        static_cast<int>(std::lround((button.y + button.height * 0.5f) * s -
+                                     static_cast<float>(fs) * 0.52f)),
+        fs, kUiTextPrimary);
+    const char* arrow = open ? "^" : "v";
+    const int afs = std::max(1, static_cast<int>(std::lround(15.0f * s)));
+    DrawLocalizedText(
+        arrow, static_cast<int>(std::lround((button.x + button.width - 22.0f) * s)),
+        static_cast<int>(std::lround((button.y + button.height * 0.5f) * s -
+                                     static_cast<float>(afs) * 0.52f)),
+        afs, Color{84, 104, 134, 255});
+}
+
+void DrawLanguagePopup(Rectangle popup, Language selected, Vector2 mouse, float s) {
+    const Rectangle popPx = Px(popup, s);
+    DrawRectangleRounded({popPx.x + 3.0f * s, popPx.y + 4.0f * s, popPx.width, popPx.height}, 0.16f,
+                         12, Color{20, 40, 74, 55});
+    DrawGlassPanel(popup, s, Color{251, 254, 255, 252}, Color{96, 148, 220, 255}, 0.16f, 2.0f);
+    const int fs = std::max(1, static_cast<int>(std::lround(14.0f * s)));
+    for (int i = 0; i < release_ui::kLanguageCount; ++i) {
+        const Rectangle cell = LanguageOptionRect(popup, i);
+        const bool isSelected = (i == LanguageIndex(selected));
+        const bool hover = PointInRect(mouse, cell);
+        Color fill = Color{240, 247, 255, 238};
+        if (isSelected) {
+            fill = Color{210, 231, 255, 255};
+        } else if (hover) {
+            fill = Color{222, 238, 255, 250};
+        }
+        const Rectangle cellPx = Px(cell, s);
+        DrawRectangleRounded(cellPx, 0.22f, 10, fill);
+        if (isSelected) {
+            DrawRectangleRoundedLinesEx(cellPx, 0.22f, 10, std::max(1.0f, 2.0f * s), kAccentBlue);
+        } else if (hover) {
+            DrawRectangleRoundedLinesEx(cellPx, 0.22f, 10, std::max(1.0f, 1.0f * s),
+                                        Color{142, 182, 236, 255});
+        }
+        const char* label = LanguageNativeName(LanguageFromIndex(i));
+        const int tw = MeasureLocalizedText(label, fs);
+        DrawLocalizedText(label,
+                          static_cast<int>(std::lround((cell.x + cell.width * 0.5f) * s)) - tw / 2,
+                          static_cast<int>(std::lround((cell.y + cell.height * 0.5f) * s -
+                                                       static_cast<float>(fs) * 0.52f)),
+                          fs, kUiTextPrimary);
+    }
 }
 
 struct ReleaseTitleLayout {
@@ -1025,13 +1137,13 @@ ReleaseTitleLayout ComputeReleaseTitleLayout(float lw, float lh, float s,
     const float iconLogical = std::min(184.0f, std::min(lw, lh) * 0.22f);
     const float iconTop = lh * 0.235f;
     const float titleY = iconTop + iconLogical + 20.0f;
-    L.versionAuthor = "VERSION " + info.version + "   |   AUTHOR " + info.author;
-    L.repoLabel = "REPOSITORY  ";
+    L.versionAuthor = TrFormat("title.version_author", info.version.c_str(), info.author.c_str());
+    L.repoLabel = std::string(Tr("title.repository")) + "  ";
     L.repoClickable = IsOpenableUrl(info.repository);
-    L.repoUrl = info.repository.empty() ? "(not set)" : info.repository;
+    L.repoUrl = info.repository.empty() ? Tr("title.repository_not_set") : info.repository;
     const int fs = std::max(1, static_cast<int>(std::lround(12.0f * s)));
-    const int labelW = MeasureText(L.repoLabel.c_str(), fs);
-    const int urlW = MeasureText(L.repoUrl.c_str(), fs);
+    const int labelW = MeasureLocalizedText(L.repoLabel.c_str(), fs);
+    const int urlW = MeasureLocalizedText(L.repoUrl.c_str(), fs);
     const float totalWLogical = static_cast<float>(labelW + urlW) / s;
     const float x = centerX - totalWLogical * 0.5f;
     const float y = titleY + 151.0f;
@@ -1122,19 +1234,16 @@ void DrawMatchStats(const ReleaseSessionStats& stats, const ReleaseSettings& set
         const Vector2 bustCenter{(ex + 19.0f) * s, (ey + panelH * 0.5f) * s};
         DrawStickmanBust(bustCenter, 16.0f * s, color);
 
-        char nameBuf[32] = {};
-        std::snprintf(nameBuf, sizeof(nameBuf), "%s", label);
-        DrawTextLeft(nameBuf, ex + 39.0f, ey + 5.0f, 11.0f, color, s);
-        char line[64];
-        std::snprintf(line, sizeof(line), "KILLS %d", kills);
-        DrawTextLeft(line, ex + 39.0f, ey + 20.0f, 12.0f, kHudText, s);
-        std::snprintf(line, sizeof(line), "WINS %d", wins);
-        DrawTextLeft(line, ex + 39.0f, ey + 36.0f, 12.0f, kGold, s);
+        DrawTextLeft(label, ex + 39.0f, ey + 5.0f, 11.0f, color, s);
+        const std::string killsLine = TrFormat("stats.kills", kills);
+        DrawTextLeft(killsLine.c_str(), ex + 39.0f, ey + 20.0f, 12.0f, kHudText, s);
+        const std::string winsLine = TrFormat("stats.wins", wins);
+        DrawTextLeft(winsLine.c_str(), ex + 39.0f, ey + 36.0f, 12.0f, kGold, s);
     };
 
     DrawEntry(0, settings.name.c_str(), PlayerColor(settings.colorIndex), stats.playerKills,
               stats.playerWins);
-    DrawEntry(1, "BOTS", kEnemyRed, stats.botKills, stats.botWins);
+    DrawEntry(1, Tr("stats.bots"), kEnemyRed, stats.botKills, stats.botWins);
 }
 
 void DrawCountdownOverlay(int countdownTicks, int screenH, float lw, float lh, float s) {
@@ -1157,10 +1266,10 @@ void DrawCountdownOverlay(int countdownTicks, int screenH, float lw, float lh, f
     const float textY = lh * 0.45f - fontSize * 0.52f;
     DrawTextCentered(text, lw * 0.5f + 2.0f, textY + 4.0f, fontSize, Color{6, 14, 28, 165}, s);
     DrawTextCentered(text, lw * 0.5f, textY, fontSize, Color{255, 255, 255, 255}, s);
-    DrawTextCentered("GET READY", lw * 0.5f, lh * 0.45f + 92.0f + 2.0f, 17.0f,
+    const char* readyText = Tr("hud.get_ready");
+    DrawTextCentered(readyText, lw * 0.5f, lh * 0.45f + 92.0f + 2.0f, 17.0f,
                      Color{255, 255, 255, 170}, s);
-    DrawTextCentered("GET READY", lw * 0.5f, lh * 0.45f + 92.0f, 17.0f,
-                     Color{44, 72, 112, 238}, s);
+    DrawTextCentered(readyText, lw * 0.5f, lh * 0.45f + 92.0f, 17.0f, Color{44, 72, 112, 238}, s);
     (void)screenH;
 }
 
@@ -1170,11 +1279,10 @@ void DrawRoundOverBanner(int roundOverTicks, float lw, float lh, float s) {
         return;
     }
     const int seconds = (roundOverTicks + TICK_RATE - 1) / TICK_RATE;
-    char text[64];
-    std::snprintf(text, sizeof(text), "NEXT ROUND IN %d", seconds);
+    const std::string text = TrFormat("hud.next_round_in", seconds);
     const float w = 224.0f;
     DrawGlassPanel({lw * 0.5f - w * 0.5f, 24.0f, w, 42.0f}, s, kHudPanel, kHudBorder, 0.24f, 1.5f);
-    DrawTextCentered(text, lw * 0.5f, 35.0f, 17.0f, kHudText, s);
+    DrawTextCentered(text.c_str(), lw * 0.5f, 35.0f, 17.0f, kHudText, s);
 }
 
 struct ReleasePauseLayout {
@@ -1225,24 +1333,24 @@ void DrawPauseModal(const ReleasePauseLayout& P, const release_ui::CustomizeUiSt
     DrawRectangle(0, 0, screenW, screenH, Color{8, 16, 30, 156});
     DrawGlassPanel(P.card, s, Color{246, 251, 255, 250}, Color{126, 174, 234, 255}, 0.08f, 2.0f);
     const float cx = P.card.x + P.card.width * 0.5f;
-    DrawTextCentered("PAUSED", cx, P.card.y + 14.0f, 30.0f, kUiTextPrimary, s);
+    DrawTextCentered(Tr("pause.title"), cx, P.card.y + 14.0f, 30.0f, kUiTextPrimary, s);
 
     DrawPreview(previewWorld, previewLook, P.preview, s);
 
-    DrawTextLeft("COLOR", P.rightX, P.colorLabelY, 13.0f, kUiTextSecondary, s);
+    DrawTextLeft(Tr("pause.color"), P.rightX, P.colorLabelY, 13.0f, kUiTextSecondary, s);
     release_ui::DrawColorSwatches(P.swatches, settings.colorIndex, mouse, s);
 
-    DrawTextLeft("WEAPON", P.rightX, P.weaponLabelY, 13.0f, kUiTextSecondary, s);
+    DrawTextLeft(Tr("pause.weapon"), P.rightX, P.weaponLabelY, 13.0f, kUiTextSecondary, s);
     const Color actorColor = PlayerColor(settings.colorIndex);
     release_ui::DrawWeaponSelector(P.weaponButton, weapons, selectedWeapon, actorColor,
                                    PointInRect(mouse, P.weaponButton),
                                    customizeUi.weaponPopupOpen, s);
-    DrawTextCentered(hintText != nullptr ? hintText
-                                         : "Changes apply immediately and save automatically",
+    DrawTextCentered(hintText != nullptr ? hintText : Tr("common.changes_auto"),
                      P.rightX + P.rightW * 0.5f, P.hintY, 10.5f, kUiTextSecondary, s);
 
-    DrawButton(P.continueBtn, "CONTINUE", PointInRect(mouse, P.continueBtn), true, false, s, 17.0f);
-    DrawButton(P.exitBtn, exitLabel != nullptr ? exitLabel : "EXIT",
+    DrawButton(P.continueBtn, Tr("pause.continue"), PointInRect(mouse, P.continueBtn), true, false,
+               s, 17.0f);
+    DrawButton(P.exitBtn, exitLabel != nullptr ? exitLabel : Tr("pause.exit"),
                PointInRect(mouse, P.exitBtn), false, false, s, 17.0f);
 
     if (customizeUi.weaponPopupOpen && !weapons.weapons.empty()) {
@@ -1300,7 +1408,7 @@ void DrawLanInputBox(Rectangle box, const std::string& text, bool focused, const
     }
     if (focused && std::fmod(static_cast<float>(GetTime()), 1.0f) < 0.5f) {
         const int fs = std::max(1, static_cast<int>(std::lround(18.0f * s)));
-        const int tw = MeasureText(text.c_str(), fs);
+        const int tw = MeasureLocalizedText(text.c_str(), fs);
         const float caretX = (box.x + 12.0f) * s + static_cast<float>(tw) + 2.0f * s;
         DrawRectangleRec({caretX, (box.y + 8.0f) * s, 2.0f * s, (box.height - 16.0f) * s},
                          kUiTextPrimary);
@@ -1313,24 +1421,28 @@ void DrawLanDialog(const LanDialogLayout& D, bool join, const std::string& portT
     DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), Color{8, 16, 30, 150});
     DrawGlassPanel(D.card, s, Color{246, 251, 255, 252}, Color{126, 174, 234, 255}, 0.07f, 2.0f);
     const float cx = D.card.x + D.card.width * 0.5f;
-    DrawTextCentered(join ? "JOIN LAN ROOM" : "CREATE LAN ROOM", cx, D.titleY, 26.0f,
-                     kUiTextPrimary, s);
-    DrawTextLeft("PORT", D.portBox.x, D.portLabelY, 13.0f, kUiTextSecondary, s);
+    DrawTextCentered(join ? Tr("lan.dialog.join_title") : Tr("lan.dialog.create_title"), cx,
+                     D.titleY, 26.0f, kUiTextPrimary, s);
+    DrawTextLeft(Tr("lan.port"), D.portBox.x, D.portLabelY, 13.0f, kUiTextSecondary, s);
     DrawLanInputBox(D.portBox, portText, focus == 0, "27015", s);
     if (join) {
-        DrawTextLeft("HOST IP (OPTIONAL, BLANK = LAN DISCOVERY)", D.ipBox.x, D.ipLabelY, 12.5f,
-                     kUiTextSecondary, s);
-        DrawLanInputBox(D.ipBox, ipText, focus == 1, "auto", s);
+        DrawTextLeft(Tr("lan.host_ip_optional"), D.ipBox.x, D.ipLabelY, 12.5f, kUiTextSecondary,
+                     s);
+        DrawLanInputBox(D.ipBox, ipText, focus == 1, Tr("lan.auto_placeholder"), s);
     }
     if (!status.empty()) {
         const int fs = std::max(1, static_cast<int>(std::lround(13.0f * s)));
-        const int tw = MeasureText(status.c_str(), fs);
-        DrawText(status.c_str(), static_cast<int>(std::lround(cx * s)) - tw / 2,
-                 static_cast<int>(std::lround(D.statusY * s)), fs, Color{198, 58, 66, 255});
+        const int tw = MeasureLocalizedText(status.c_str(), fs);
+        DrawLocalizedText(status.c_str(), static_cast<int>(std::lround(cx * s)) - tw / 2,
+                          static_cast<int>(std::lround(D.statusY * s)), fs,
+                          Color{198, 58, 66, 255});
     }
-    DrawButton(D.confirmBtn, connecting ? "CONNECTING..." : (join ? "JOIN" : "CREATE"),
+    DrawButton(D.confirmBtn,
+               connecting ? Tr("lan.connecting")
+                          : (join ? Tr("lan.confirm_join") : Tr("lan.confirm_create")),
                PointInRect(mouse, D.confirmBtn) && !connecting, true, connecting, s, 17.0f);
-    DrawButton(D.cancelBtn, "CANCEL", PointInRect(mouse, D.cancelBtn), false, false, s, 17.0f);
+    DrawButton(D.cancelBtn, Tr("lan.cancel"), PointInRect(mouse, D.cancelBtn), false, false, s,
+               17.0f);
 }
 
 struct ControlsDialogLayout {
@@ -1389,11 +1501,11 @@ void DrawBindingButton(Rectangle logical, const char* label, bool hover, bool ac
     DrawRectangleRounded(r, 0.22f, 12, fill);
     DrawRectangleRoundedLinesEx(r, 0.22f, 12, std::max(1.0f, 1.5f * s), border);
     const int fs = std::max(1, static_cast<int>(std::lround(15.0f * s)));
-    const int tw = MeasureText(label, fs);
-    DrawText(label,
-             static_cast<int>(std::lround(r.x + r.width * 0.5f - static_cast<float>(tw) * 0.5f)),
-             static_cast<int>(std::lround(r.y + r.height * 0.5f - static_cast<float>(fs) * 0.52f)),
-             fs, text);
+    const int tw = MeasureLocalizedText(label, fs);
+    DrawLocalizedText(
+        label, static_cast<int>(std::lround(r.x + r.width * 0.5f - static_cast<float>(tw) * 0.5f)),
+        static_cast<int>(std::lround(r.y + r.height * 0.5f - static_cast<float>(fs) * 0.52f)), fs,
+        text);
 }
 
 void DrawControlsDialog(const ControlsDialogLayout& D, const ReleaseSettings& settings,
@@ -1401,37 +1513,36 @@ void DrawControlsDialog(const ControlsDialogLayout& D, const ReleaseSettings& se
     DrawRectangle(0, 0, screenW, screenH, Color{8, 16, 30, 150});
     DrawGlassPanel(D.card, s, Color{246, 251, 255, 252}, Color{126, 174, 234, 255}, 0.07f, 2.0f);
     const float cx = D.card.x + D.card.width * 0.5f;
-    DrawTextCentered("KEY BINDINGS", cx, D.titleY, 26.0f, kUiTextPrimary, s);
-    DrawTextCentered("Click a binding, then press a key or mouse button", cx, D.subtitleY, 12.0f,
-                     kUiTextSecondary, s);
+    DrawTextCentered(Tr("controls.title"), cx, D.titleY, 26.0f, kUiTextPrimary, s);
+    DrawTextCentered(Tr("controls.subtitle"), cx, D.subtitleY, 12.0f, kUiTextSecondary, s);
 
-    const char* labels[3] = {"CHARGE JUMP", "SMALL SKILL", "ULTIMATE"};
+    const char* labels[3] = {Tr("controls.charge_jump"), Tr("controls.small_skill"),
+                             Tr("controls.ultimate")};
     const int bindings[3] = {settings.jumpBinding, settings.skillBinding, settings.ultBinding};
     for (int i = 0; i < 3; ++i) {
         DrawTextLeft(labels[i], D.card.x + 36.0f, D.rowLabelY[i], 15.0f, kUiTextPrimary, s);
         const bool capturing = (captureSlot == i);
         const std::string label =
-            capturing ? std::string("PRESS KEY / MOUSE...") : BindingDisplayName(bindings[i]);
+            capturing ? std::string(Tr("controls.press_key_mouse")) : BindingDisplayName(bindings[i]);
         DrawBindingButton(D.bindingButtons[i], label.c_str(),
                           captureSlot < 0 && PointInRect(mouse, D.bindingButtons[i]), capturing,
                           s);
     }
 
-    DrawTextLeft("MOUSE CONTROL", D.card.x + 36.0f, D.mouseLabelY, 15.0f, kUiTextPrimary, s);
-    DrawBindingButton(D.mouseToggle, settings.mouseControl ? "ON" : "OFF",
+    DrawTextLeft(Tr("controls.mouse_control"), D.card.x + 36.0f, D.mouseLabelY, 15.0f,
+                 kUiTextPrimary, s);
+    DrawBindingButton(D.mouseToggle, settings.mouseControl ? Tr("controls.on") : Tr("controls.off"),
                       captureSlot < 0 && PointInRect(mouse, D.mouseToggle),
                       settings.mouseControl, s);
 
-    const char* hint = captureSlot >= 0
-                           ? "Press any key or mouse button... Esc cancels"
-                           : "Changes apply immediately and save automatically";
+    const char* hint = captureSlot >= 0 ? Tr("controls.hint_capture") : Tr("common.changes_auto");
     DrawTextCentered(hint, cx, D.statusY, 12.0f,
                      captureSlot >= 0 ? kAccentBlue : kUiTextSecondary, s);
 
-    DrawButton(D.resetBtn, "RESET DEFAULTS",
+    DrawButton(D.resetBtn, Tr("controls.reset_defaults"),
                captureSlot < 0 && PointInRect(mouse, D.resetBtn), false, false, s, 14.0f);
-    DrawButton(D.doneBtn, "DONE", captureSlot < 0 && PointInRect(mouse, D.doneBtn), true, false,
-               s, 16.0f);
+    DrawButton(D.doneBtn, Tr("controls.done"), captureSlot < 0 && PointInRect(mouse, D.doneBtn),
+               true, false, s, 16.0f);
 }
 
 struct LanRoomLayout {
@@ -1495,15 +1606,18 @@ void DrawLanRoomScene(const LanRoomLayout& L, const lan::Roster& roster, bool is
                       uint16_t port, const std::vector<std::string>& hostIps,
                       const WeaponDB& weapons, uint8_t localSlot, Vector2 mouse, float s, float lw) {
     DrawGlassPanel(L.card, s, kPanelFill, kPanelBorder, 0.05f, 2.0f);
-    DrawTextCentered("LAN ROOM", lw * 0.5f, L.titleY, 44.0f, Color{24, 58, 112, 255}, s);
-    std::string info = "PORT " + std::to_string(static_cast<unsigned>(port));
+    DrawTextCentered(Tr("lan.room.title"), lw * 0.5f, L.titleY, 44.0f, Color{24, 58, 112, 255}, s);
+    std::string info = TrFormat("lan.room.port", std::to_string(static_cast<unsigned>(port)).c_str());
     if (isHost) {
         if (!hostIps.empty()) {
-            info += "   |   HOST IP " + hostIps.front();
+            info += "   |   ";
+            info += TrFormat("lan.room.host_ip", hostIps.front().c_str());
         }
-        info += "   |   WAITING FOR PLAYERS";
+        info += "   |   ";
+        info += Tr("lan.room.waiting_players");
     } else {
-        info += "   |   WAITING FOR HOST TO START";
+        info += "   |   ";
+        info += Tr("lan.room.waiting_host");
     }
     DrawTextCentered(info.c_str(), lw * 0.5f, L.infoY, 14.0f, kUiTextSecondary, s);
 
@@ -1514,15 +1628,14 @@ void DrawLanRoomScene(const LanRoomLayout& L, const lan::Roster& roster, bool is
                        e.connected != 0 ? Color{246, 251, 255, 238} : Color{228, 238, 251, 140},
                        e.connected != 0 ? Color{150, 190, 234, 255} : Color{186, 208, 234, 205},
                        0.07f, e.connected != 0 ? 1.8f : 1.2f);
-        const char* label = slot == 0 ? "HOST"
-                            : slot == 1 ? "SLOT 2"
-                            : slot == 2 ? "SLOT 3"
-                                        : "SLOT 4";
-        DrawTextLeft(label, r.x + 12.0f, r.y + 10.0f, 12.0f, kUiTextSecondary, s);
+        const std::string label =
+            slot == 0 ? std::string(Tr("lan.room.slot_host"))
+                      : TrFormat("lan.room.slot_n", slot + 1);
+        DrawTextLeft(label.c_str(), r.x + 12.0f, r.y + 10.0f, 12.0f, kUiTextSecondary, s);
         if (e.connected == 0) {
-            DrawTextCentered("EMPTY", r.x + r.width * 0.5f, r.y + r.height * 0.40f, 20.0f,
-                             Color{140, 160, 186, 235}, s);
-            DrawTextCentered("Waiting for player...", r.x + r.width * 0.5f,
+            DrawTextCentered(Tr("lan.room.empty"), r.x + r.width * 0.5f, r.y + r.height * 0.40f,
+                             20.0f, Color{140, 160, 186, 235}, s);
+            DrawTextCentered(Tr("lan.room.waiting_player"), r.x + r.width * 0.5f,
                              r.y + r.height * 0.40f + 30.0f, 11.5f, Color{160, 178, 200, 230}, s);
             continue;
         }
@@ -1532,7 +1645,8 @@ void DrawLanRoomScene(const LanRoomLayout& L, const lan::Roster& roster, bool is
         DrawStickmanBust({(r.x + r.width * 0.5f) * s, (r.y + 108.0f) * s}, 42.0f * s, color);
         DrawTextCentered(e.name, r.x + r.width * 0.5f, r.y + 160.0f, 18.0f, kUiTextPrimary, s);
         if (slot == static_cast<int>(localSlot)) {
-            DrawTextCentered("YOU", r.x + r.width * 0.5f, r.y + 185.0f, 11.0f, kAccentBlue, s);
+            DrawTextCentered(Tr("common.you"), r.x + r.width * 0.5f, r.y + 185.0f, 11.0f,
+                             kAccentBlue, s);
         }
         const Rectangle iconBox{r.x + 16.0f, r.y + 204.0f, r.width - 32.0f, 64.0f};
         DrawGlassPanel(iconBox, s, Color{238, 247, 255, 220}, Color{186, 212, 240, 255}, 0.16f,
@@ -1555,19 +1669,19 @@ void DrawLanRoomScene(const LanRoomLayout& L, const lan::Roster& roster, bool is
             }
         }
         const bool canStart = count >= 2;
-        DrawButton(L.startBtn, "START MATCH", PointInRect(mouse, L.startBtn) && canStart, true,
-                   !canStart, s, 17.0f);
-        DrawButton(L.leaveBtn, "CLOSE ROOM", PointInRect(mouse, L.leaveBtn), false, false, s,
-                   17.0f);
+        DrawButton(L.startBtn, Tr("lan.room.start_match"), PointInRect(mouse, L.startBtn) && canStart,
+                   true, !canStart, s, 17.0f);
+        DrawButton(L.leaveBtn, Tr("lan.room.close_room"), PointInRect(mouse, L.leaveBtn), false,
+                   false, s, 17.0f);
         if (!canStart) {
-            DrawTextCentered("At least 2 players are required to start", lw * 0.5f,
-                             L.leaveBtn.y - 22.0f, 12.5f, kUiTextSecondary, s);
+            DrawTextCentered(Tr("lan.room.need_players"), lw * 0.5f, L.leaveBtn.y - 22.0f, 12.5f,
+                             kUiTextSecondary, s);
         }
     } else {
-        DrawButton(L.leaveBtn, "LEAVE ROOM", PointInRect(mouse, L.leaveBtn), false, false, s,
-                   17.0f);
-        DrawTextCentered("Waiting for host to start the match", lw * 0.5f, L.leaveBtn.y - 26.0f,
-                         13.0f, kUiTextSecondary, s);
+        DrawButton(L.leaveBtn, Tr("lan.room.leave_room"), PointInRect(mouse, L.leaveBtn), false,
+                   false, s, 17.0f);
+        DrawTextCentered(Tr("lan.room.waiting_host_start"), lw * 0.5f, L.leaveBtn.y - 26.0f, 13.0f,
+                         kUiTextSecondary, s);
     }
 }
 
@@ -1606,11 +1720,10 @@ void DrawLanStats(const lan::Roster& roster, const int32_t* kills, const int32_t
         const Color color = PlayerColor(e.colorIndex);
         DrawStickmanBust({(ex + 18.0f) * s, (panelY + panelH * 0.5f) * s}, 15.0f * s, color);
         DrawTextLeft(e.name, ex + 36.0f, panelY + 5.0f, 11.0f, color, s);
-        char line[64];
-        std::snprintf(line, sizeof(line), "KILLS %d", static_cast<int>(kills[slot]));
-        DrawTextLeft(line, ex + 36.0f, panelY + 20.0f, 12.0f, kHudText, s);
-        std::snprintf(line, sizeof(line), "WINS %d", static_cast<int>(wins[slot]));
-        DrawTextLeft(line, ex + 36.0f, panelY + 36.0f, 12.0f, kGold, s);
+        const std::string killsLine = TrFormat("stats.kills", static_cast<int>(kills[slot]));
+        DrawTextLeft(killsLine.c_str(), ex + 36.0f, panelY + 20.0f, 12.0f, kHudText, s);
+        const std::string winsLine = TrFormat("stats.wins", static_cast<int>(wins[slot]));
+        DrawTextLeft(winsLine.c_str(), ex + 36.0f, panelY + 36.0f, 12.0f, kGold, s);
         ++idx;
     }
 }
@@ -1660,9 +1773,11 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                   BotHost& botHost, const std::vector<std::string>& args) {
     using namespace release_detail;
 
+    InitLocalization(root);
     const std::string settingsPath = root + "config/user/settings.json";
     ReleaseSettings settings{};
     LoadReleaseSettings(settingsPath, settings);
+    SetLanguage(settings.language);
     settings.colorIndex = std::clamp(settings.colorIndex, 0, kColorCount - 1);
     settings.name = SanitizeName(settings.name);
     settings.botCount = std::clamp(settings.botCount, 1, 3);
@@ -1801,7 +1916,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     bool mapTestMode = false;      // CLI `map <name>`：Bot 静止、相机固定显示全图
     std::string pinnedMapPath;     // CLI `map <name>`：整场固定在该地图
     std::string currentMapPath;
-    std::string currentMapLabel = "MAP: UNKNOWN";
+    std::string currentMapLabel = MapDisplayLabelFromName(nullptr);
     uint32_t shuffleCounter = 0;
     int aliveCount = 0;
     bool prevDead[MAX_ACTORS] = {};
@@ -1817,6 +1932,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
 
     bool nameEdit = false;
     bool settingsPanelOpen = false;
+    bool languagePopupOpen = false;
     bool quitRequested = false;
     release_ui::CustomizeUiState menuCustomize{};
     release_ui::CustomizeUiState botWeaponCustomize{};
@@ -2274,12 +2390,12 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     auto ConfirmLanDialog = [&]() {
         uint16_t port = 0;
         if (!ParsePortString(dialogPort, port)) {
-            dialogStatus = "Enter a port number from 1 to 65535.";
+            dialogStatus = Tr("lan.msg.enter_port");
             return;
         }
         if (menuModal == MenuModal::CreateLan) {
             if (!lan.StartHost(port)) {
-                dialogStatus = "Failed to open UDP port (already in use?).";
+                dialogStatus = Tr("lan.msg.open_udp_failed");
                 return;
             }
             sessionMode = SessionMode::LanHost;
@@ -2310,9 +2426,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             const bool ok = lan.StartClient(
                 port, dialogHost.empty() ? nullptr : dialogHost.c_str(), MakeLanProfile(settings));
             if (!ok) {
-                dialogStatus = dialogHost.empty()
-                                   ? "Failed to start network socket."
-                                   : "Invalid host IP address (use IPv4 like 192.168.1.20).";
+                dialogStatus =
+                    dialogHost.empty() ? Tr("lan.msg.socket_failed") : Tr("lan.msg.invalid_host_ip");
                 return;
             }
             lanPort = port;
@@ -2466,7 +2581,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                     ClearHitEffects();
                     ResetInputState();
                     lan.HostSendRoster(lanRoster);
-                    toastText = "Not enough players; returned to LAN room.";
+                    toastText = Tr("lan.msg.not_enough_players");
                     toastTimer = 2.8f;
                 } else if (phase == ReleasePhase::Countdown) {
                     StartLanRound();
@@ -2539,15 +2654,15 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                     lanConnecting = false;
                     lan.Stop();
                     if (ce.reason == lan::REJECT_FULL) {
-                        dialogStatus = "That room is full (4/4 players).";
+                        dialogStatus = Tr("lan.msg.room_full");
                     } else if (ce.reason == lan::REJECT_IN_MATCH) {
-                        dialogStatus = "That room is already in a match.";
+                        dialogStatus = Tr("lan.msg.room_in_match");
                     } else if (ce.reason == lan::REJECT_VERSION) {
-                        dialogStatus = "Game version mismatch.";
+                        dialogStatus = Tr("lan.msg.version_mismatch");
                     } else if (ce.reason == lan::REJECT_BAD_ADDRESS) {
-                        dialogStatus = "Invalid host address.";
+                        dialogStatus = Tr("lan.msg.invalid_host_address");
                     } else {
-                        dialogStatus = "No host found on that port.";
+                        dialogStatus = Tr("lan.msg.no_host_found");
                     }
                 }
                 break;
@@ -2566,7 +2681,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                     clientHasSnapshot = false;
                     clientRoundSerial = 0;
                     clientSnapshotTime = now;
-                    currentMapLabel = "MAP: UNKNOWN";
+                    currentMapLabel = MapDisplayLabelFromName(nullptr);
                     world = World{};
                     processedHitSerial = 0;
                     ClearHitEffects();
@@ -2586,16 +2701,16 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 break;
             case lan::ClientEventType::EndSession:
                 if (sessionMode == SessionMode::LanClient) {
-                    LeaveLanToMenu("Host closed the LAN room.");
+                    LeaveLanToMenu(Tr("lan.msg.host_closed"));
                 }
                 break;
             case lan::ClientEventType::Disconnected:
                 if (sessionMode == SessionMode::LanClient) {
-                    LeaveLanToMenu("Connection to host lost.");
+                    LeaveLanToMenu(Tr("lan.msg.connection_lost"));
                 } else if (lanConnecting) {
                     lanConnecting = false;
                     lan.Stop();
-                    dialogStatus = "Connection timed out.";
+                    dialogStatus = Tr("lan.msg.connection_timeout");
                 }
                 break;
             }
@@ -2619,7 +2734,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 StartSession(3);
                 TraceLog(LOG_INFO, "StickFight: CLI map test mode on %s", resolved.c_str());
             } else {
-                toastText = "Map not found: " + cliMapName;
+                toastText = TrFormat("lan.msg.map_not_found", cliMapName.c_str());
                 toastTimer = 3.5f;
                 TraceLog(LOG_WARNING, "StickFight: CLI map not found: %s", cliMapName.c_str());
             }
@@ -2731,15 +2846,20 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             const bool dialogOpen = menuModal != MenuModal::None;
             repoHovered = !dialogOpen && titleLayout.repoClickable &&
                           PointInRect(mouse, titleLayout.repoHit);
+            const bool settingsControlHover =
+                settingsPanelOpen &&
+                ((languagePopupOpen &&
+                  HitLanguageOption(menuLayout.languagePopup, mouse) >= 0) ||
+                 (!languagePopupOpen &&
+                  (PointInRect(mouse, menuLayout.windowedButton) ||
+                   PointInRect(mouse, menuLayout.fullscreenButton) ||
+                   PointInRect(mouse, menuLayout.keyBindingsButton) ||
+                   PointInRect(mouse, menuLayout.languageButton))));
             pointerHover =
                 repoHovered ||
                 (!dialogOpen &&
                  (PointInRect(mouse, menuLayout.settingsButton) ||
-                  PointInRect(mouse, menuLayout.quitButton) ||
-                  (settingsPanelOpen &&
-                   (PointInRect(mouse, menuLayout.windowedButton) ||
-                    PointInRect(mouse, menuLayout.fullscreenButton) ||
-                    PointInRect(mouse, menuLayout.keyBindingsButton)))));
+                  PointInRect(mouse, menuLayout.quitButton) || settingsControlHover));
             if (menuModal == MenuModal::Controls) {
                 const ControlsDialogLayout D = ComputeControlsDialogLayout(lw, lh);
                 if (bindingCapture >= 0) {
@@ -2855,7 +2975,11 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             } else {
                 if (IsKeyPressed(KEY_ESCAPE)) {
                     if (settingsPanelOpen) {
-                        settingsPanelOpen = false;
+                        if (languagePopupOpen) {
+                            languagePopupOpen = false;
+                        } else {
+                            settingsPanelOpen = false;
+                        }
                     } else if (menuCustomize.weaponPopupOpen || botWeaponCustomize.weaponPopupOpen) {
                         CloseMenuWeaponPopups();
                     } else if (nameEdit) {
@@ -2901,15 +3025,32 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                     }
                     CloseMenuWeaponPopups();
                     settingsPanelOpen = false;
+                    languagePopupOpen = false;
                     OpenExternalUrl(appInfo.repository);
                 } else if (settingsPanelOpen) {
                     if (leftClick) {
-                        if (PointInRect(mouse, menuLayout.windowedButton)) {
+                        if (languagePopupOpen) {
+                            const int languageHit = HitLanguageOption(menuLayout.languagePopup, mouse);
+                            if (languageHit >= 0) {
+                                const Language next = LanguageFromIndex(languageHit);
+                                if (settings.language != next) {
+                                    settings.language = next;
+                                    SetLanguage(next);
+                                    SaveSettings();
+                                }
+                            } else if (!PointInRect(mouse, menuLayout.settingsPanel)) {
+                                settingsPanelOpen = false;
+                            }
+                            languagePopupOpen = false;
+                        } else if (PointInRect(mouse, menuLayout.windowedButton)) {
                             ApplyFullscreen(false);
                         } else if (PointInRect(mouse, menuLayout.fullscreenButton)) {
                             ApplyFullscreen(true);
+                        } else if (PointInRect(mouse, menuLayout.languageButton)) {
+                            languagePopupOpen = true;
                         } else {
                             settingsPanelOpen = false;
+                            languagePopupOpen = false;
                             if (PointInRect(mouse, menuLayout.keyBindingsButton)) {
                                 bindingCapture = -1;
                                 while (GetKeyPressed() != 0) {
@@ -3030,6 +3171,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                         }
                         if (!handled && PointInRect(mouse, menuLayout.settingsButton)) {
                             settingsPanelOpen = true;
+                            languagePopupOpen = false;
                             handled = true;
                         }
                         if (!handled && PointInRect(mouse, menuLayout.quitButton)) {
@@ -3056,13 +3198,13 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             }
         } else if (phase == ReleasePhase::LanRoom) {
             if (IsKeyPressed(KEY_ESCAPE)) {
-                LeaveLanToMenu(sessionMode == SessionMode::LanHost ? "LAN room closed."
-                                                                   : "Left LAN room.");
+                LeaveLanToMenu(sessionMode == SessionMode::LanHost ? Tr("lan.msg.room_closed")
+                                                                   : Tr("lan.msg.left_room"));
             } else if (sessionMode == SessionMode::LanHost) {
                 const LanRoomLayout L = ComputeLanRoomLayout(lw, lh, true);
                 if (leftClick) {
                     if (PointInRect(mouse, L.leaveBtn)) {
-                        LeaveLanToMenu("LAN room closed.");
+                        LeaveLanToMenu(Tr("lan.msg.room_closed"));
                     } else if (PointInRect(mouse, L.startBtn) && CountConnectedLan() >= 2) {
                         StartLanMatch();
                     }
@@ -3070,7 +3212,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             } else if (sessionMode == SessionMode::LanClient) {
                 const LanRoomLayout L = ComputeLanRoomLayout(lw, lh, false);
                 if (leftClick && PointInRect(mouse, L.leaveBtn)) {
-                    LeaveLanToMenu("Left LAN room.");
+                    LeaveLanToMenu(Tr("lan.msg.left_room"));
                 }
             }
         } else if (sessionMode == SessionMode::LanClient) {
@@ -3121,7 +3263,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                         release_ui::CloseWeaponPopup(pauseCustomize);
                         ResetInputState();
                     } else if (PointInRect(mouse, pl.exitBtn)) {
-                        LeaveLanToMenu("Left LAN match.");
+                        LeaveLanToMenu(Tr("lan.msg.left_match"));
                     }
                 }
             }
@@ -3204,7 +3346,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                         ResetInputState();
                     } else if (PointInRect(mouse, pl.exitBtn)) {
                         if (sessionMode == SessionMode::LanHost) {
-                            LeaveLanToMenu("LAN match ended.");
+                            LeaveLanToMenu(Tr("lan.msg.match_ended"));
                         } else {
                             ReturnToMenu();
                         }
@@ -3354,24 +3496,25 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             DrawTextCentered("StickFight", centerX + 3.0f, titleY + 4.0f, 74.0f,
                              Color{255, 255, 255, 190}, s);
             DrawTextCentered("StickFight", centerX, titleY, 74.0f, Color{24, 58, 112, 255}, s);
-            DrawTextCentered("LAST STICKMAN STANDING", centerX, titleY + 98.0f, 18.0f,
+            DrawTextCentered(Tr("title.subtitle"), centerX, titleY + 98.0f, 18.0f,
                              Color{68, 98, 142, 235}, s);
             {
                 DrawTextCentered(titleLayout.versionAuthor.c_str(), centerX, titleY + 130.0f, 13.0f,
                                  Color{84, 104, 134, 232}, s);
                 const int repoFs = std::max(1, static_cast<int>(std::lround(12.0f * s)));
-                const int labelW = MeasureText(titleLayout.repoLabel.c_str(), repoFs);
-                const int urlW = MeasureText(titleLayout.repoUrl.c_str(), repoFs);
+                const int labelW = MeasureLocalizedText(titleLayout.repoLabel.c_str(), repoFs);
+                const int urlW = MeasureLocalizedText(titleLayout.repoUrl.c_str(), repoFs);
                 const int startX =
                     static_cast<int>(std::lround(centerX * s)) - (labelW + urlW) / 2;
                 const int repoY = static_cast<int>(std::lround((titleY + 151.0f) * s));
-                DrawText(titleLayout.repoLabel.c_str(), startX, repoY, repoFs,
-                         Color{112, 134, 166, 225});
+                DrawLocalizedText(titleLayout.repoLabel.c_str(), startX, repoY, repoFs,
+                                  Color{112, 134, 166, 225});
                 const Color urlColor =
                     titleLayout.repoClickable
                         ? (repoHovered ? Color{26, 88, 196, 255} : Color{44, 108, 206, 240})
                         : Color{112, 134, 166, 225};
-                DrawText(titleLayout.repoUrl.c_str(), startX + labelW, repoY, repoFs, urlColor);
+                DrawLocalizedText(titleLayout.repoUrl.c_str(), startX + labelW, repoY, repoFs,
+                                  urlColor);
                 if (titleLayout.repoClickable) {
                     const float underlineH = std::max(1.0f, std::round(1.5f * s));
                     DrawRectangleRec({static_cast<float>(startX + labelW),
@@ -3383,8 +3526,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
 
             // Left panel: customization.
             DrawGlassPanel(menuLayout.leftCard, s, kPanelFill, kPanelBorder, 0.06f, 2.0f);
-            DrawTextLeft("NAME", menuLayout.leftCard.x + 18.0f, menuLayout.leftCard.y + 16.0f,
-                         14.0f, kUiTextSecondary, s);
+            DrawTextLeft(Tr("menu.name"), menuLayout.leftCard.x + 18.0f,
+                         menuLayout.leftCard.y + 16.0f, 14.0f, kUiTextSecondary, s);
             DrawGlassPanel(menuLayout.nameBox, s,
                            nameEdit ? Color{238, 247, 255, 250} : Color{255, 255, 255, 225},
                            nameEdit ? kAccentBlue : Color{180, 206, 234, 255}, 0.20f,
@@ -3392,14 +3535,14 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             const int nameFs = std::max(1, static_cast<int>(std::lround(20.0f * s)));
             const float nameTextY = menuLayout.nameBox.y + (menuLayout.nameBox.height - 20.0f) * 0.5f;
             if (settings.name.empty()) {
-                DrawTextLeft("Enter name", menuLayout.nameBox.x + 12.0f, nameTextY, 20.0f,
-                             Color{150, 166, 188, 255}, s);
+                DrawTextLeft(Tr("menu.name_placeholder"), menuLayout.nameBox.x + 12.0f, nameTextY,
+                             20.0f, Color{150, 166, 188, 255}, s);
             } else {
                 DrawTextLeft(settings.name.c_str(), menuLayout.nameBox.x + 12.0f, nameTextY, 20.0f,
                              kUiTextPrimary, s);
             }
             if (nameEdit && std::fmod(static_cast<float>(GetTime()), 1.0f) < 0.5f) {
-                const int tw = MeasureText(settings.name.c_str(), nameFs);
+                const int tw = MeasureLocalizedText(settings.name.c_str(), nameFs);
                 const float caretX = (menuLayout.nameBox.x + 12.0f) * s + static_cast<float>(tw) + 2.0f * s;
                 DrawRectangleRec({caretX, (menuLayout.nameBox.y + 8.0f) * s, 2.0f * s,
                                   (menuLayout.nameBox.height - 16.0f) * s},
@@ -3412,12 +3555,12 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             previewLook.headgear = StickHeadgear::None;
             DrawPreview(previewWorld, previewLook, menuLayout.preview, s);
 
-            DrawTextLeft("COLOR", menuLayout.leftCard.x + 18.0f, menuLayout.colorLabelY, 14.0f,
-                         kUiTextSecondary, s);
+            DrawTextLeft(Tr("menu.color"), menuLayout.leftCard.x + 18.0f, menuLayout.colorLabelY,
+                         14.0f, kUiTextSecondary, s);
             release_ui::DrawColorSwatches(menuLayout.colors, settings.colorIndex, mouse, s);
 
-            DrawTextLeft("WEAPON", menuLayout.leftCard.x + 18.0f, menuLayout.weaponLabelY, 14.0f,
-                         kUiTextSecondary, s);
+            DrawTextLeft(Tr("menu.weapon"), menuLayout.leftCard.x + 18.0f, menuLayout.weaponLabelY,
+                         14.0f, kUiTextSecondary, s);
             release_ui::DrawWeaponSelector(
                 menuLayout.weaponButton, weapons, selectedWeapon, PlayerColor(settings.colorIndex),
                 PointInRect(mouse, menuLayout.weaponButton) || menuCustomize.weaponPopupOpen,
@@ -3425,32 +3568,35 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
 
             // Right panel: mode selection.
             DrawGlassPanel(menuLayout.rightCard, s, kPanelFill, kPanelBorder, 0.06f, 2.0f);
-            DrawTextLeft("MODE", menuLayout.rightCard.x + 18.0f, menuLayout.rightCard.y + 20.0f,
-                         20.0f, kUiTextPrimary, s);
-            DrawTextLeft("BOT COUNT", menuLayout.rightCard.x + 18.0f,
+            DrawTextLeft(Tr("menu.mode"), menuLayout.rightCard.x + 18.0f,
+                         menuLayout.rightCard.y + 20.0f, 20.0f, kUiTextPrimary, s);
+            DrawTextLeft(Tr("menu.bot_count"), menuLayout.rightCard.x + 18.0f,
                          menuLayout.botCountLabelY, 13.0f, kUiTextSecondary, s);
             {
-                const char* countLabels[3] = {"1 BOT", "2 BOTS", "3 BOTS"};
+                const char* countLabels[3] = {Tr("menu.bot_count_1"), Tr("menu.bot_count_2"),
+                                              Tr("menu.bot_count_3")};
                 DrawSegmentButton(menuLayout.botCountSegment, countLabels, 3,
                                   std::clamp(settings.botCount, 1, 3) - 1, mouse, s, 15.0f);
             }
-            DrawTextLeft("BOT DIFFICULTY", menuLayout.rightCard.x + 18.0f,
+            DrawTextLeft(Tr("menu.bot_difficulty"), menuLayout.rightCard.x + 18.0f,
                          menuLayout.botDifficultyLabelY, 13.0f, kUiTextSecondary, s);
             {
-                const char* difficultyLabels[3] = {"DEFAULT", "ADVANCE", "MASTER"};
+                const char* difficultyLabels[3] = {Tr("menu.difficulty_default"),
+                                                   Tr("menu.difficulty_advance"),
+                                                   Tr("menu.difficulty_master")};
                 DrawSegmentButton(menuLayout.botDifficultySegment, difficultyLabels, 3,
                                   std::clamp(settings.botDifficulty, 0, 2), mouse, s, 13.0f);
             }
-            DrawButton(menuLayout.startBotButton, "START BOT MATCH",
+            DrawButton(menuLayout.startBotButton, Tr("menu.start_bot_match"),
                        PointInRect(mouse, menuLayout.startBotButton), true, false, s, 17.0f);
-            DrawTextLeft("BOT WEAPON", menuLayout.rightCard.x + 18.0f,
+            DrawTextLeft(Tr("menu.bot_weapon"), menuLayout.rightCard.x + 18.0f,
                          menuLayout.botWeaponLabelY, 13.0f, kUiTextSecondary, s);
             DrawButton(menuLayout.botWeaponModeButton,
-                       settings.botWeaponRandom ? "RANDOM" : "SPECIFIED",
+                       settings.botWeaponRandom ? Tr("menu.random") : Tr("menu.specified"),
                        PointInRect(mouse, menuLayout.botWeaponModeButton),
                        !settings.botWeaponRandom, false, s, 16.0f);
             if (!settings.botWeaponRandom) {
-                DrawTextLeft("SPECIFIED WEAPON", menuLayout.rightCard.x + 18.0f,
+                DrawTextLeft(Tr("menu.specified_weapon"), menuLayout.rightCard.x + 18.0f,
                              menuLayout.botWeaponLabelYFixed, 13.0f, kUiTextSecondary, s);
                 release_ui::DrawWeaponSelector(
                     menuLayout.botWeaponButton, weapons, selectedBotWeapon, kEnemyRed,
@@ -3458,18 +3604,18 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                         botWeaponCustomize.weaponPopupOpen,
                     botWeaponCustomize.weaponPopupOpen, s);
             }
-            DrawTextLeft("LAN MULTIPLAYER", menuLayout.rightCard.x + 18.0f,
+            DrawTextLeft(Tr("menu.lan_multiplayer"), menuLayout.rightCard.x + 18.0f,
                          menuLayout.createLan.y - 28.0f, 13.0f, kUiTextSecondary, s);
-            DrawButton(menuLayout.createLan, "CREATE LAN",
+            DrawButton(menuLayout.createLan, Tr("menu.create_lan"),
                        PointInRect(mouse, menuLayout.createLan), true, false, s, 16.0f);
-            DrawButton(menuLayout.joinLan, "JOIN LAN", PointInRect(mouse, menuLayout.joinLan),
+            DrawButton(menuLayout.joinLan, Tr("menu.join_lan"), PointInRect(mouse, menuLayout.joinLan),
                        false, false, s, 16.0f);
 
             const bool fullscreenNow = IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);
-            DrawButton(menuLayout.settingsButton, "SETTINGS",
+            DrawButton(menuLayout.settingsButton, Tr("menu.settings"),
                        PointInRect(mouse, menuLayout.settingsButton), settingsPanelOpen, false, s,
                        15.0f);
-            DrawDangerButton(menuLayout.quitButton, "QUIT",
+            DrawDangerButton(menuLayout.quitButton, Tr("menu.quit"),
                              PointInRect(mouse, menuLayout.quitButton), s, 15.0f);
 
             if (menuCustomize.weaponPopupOpen && weaponCount > 0 && !dialogOpen) {
@@ -3485,24 +3631,36 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 const Rectangle& P = menuLayout.settingsPanel;
                 DrawGlassPanel(P, s, Color{249, 252, 255, 248}, Color{136, 180, 236, 255}, 0.08f,
                                2.0f);
-                DrawTextLeft("SETTINGS", P.x + 16.0f, P.y + 9.0f, 14.0f, kUiTextPrimary, s);
-                DrawTextLeft("DISPLAY MODE", P.x + 16.0f, menuLayout.displayModeLabelY, 11.0f,
+                DrawTextLeft(Tr("settings.title"), P.x + 16.0f, P.y + 9.0f, 14.0f, kUiTextPrimary,
+                             s);
+                DrawTextLeft(Tr("settings.display_mode"), P.x + 16.0f, menuLayout.displayModeLabelY,
+                             11.0f, kUiTextSecondary, s);
+                DrawButton(menuLayout.windowedButton, Tr("settings.windowed"),
+                           PointInRect(mouse, menuLayout.windowedButton) && !languagePopupOpen,
+                           !fullscreenNow, false, s, 14.0f);
+                DrawButton(menuLayout.fullscreenButton, Tr("settings.fullscreen"),
+                           PointInRect(mouse, menuLayout.fullscreenButton) && !languagePopupOpen,
+                           fullscreenNow, false, s, 14.0f);
+                DrawTextLeft(Tr("settings.language"), menuLayout.languageButton.x,
+                             menuLayout.languageLabelY, 11.0f, kUiTextSecondary, s);
+                DrawLanguageSelector(menuLayout.languageButton, settings.language,
+                                     PointInRect(mouse, menuLayout.languageButton) &&
+                                         !languagePopupOpen,
+                                     languagePopupOpen, s);
+                DrawTextLeft(Tr("settings.controls"), P.x + 16.0f, menuLayout.controlsLabelY, 11.0f,
                              kUiTextSecondary, s);
-                DrawButton(menuLayout.windowedButton, "WINDOWED",
-                           PointInRect(mouse, menuLayout.windowedButton), !fullscreenNow, false, s,
-                           14.0f);
-                DrawButton(menuLayout.fullscreenButton, "FULLSCREEN",
-                           PointInRect(mouse, menuLayout.fullscreenButton), fullscreenNow, false, s,
-                           14.0f);
-                DrawTextLeft("CONTROLS", P.x + 16.0f, menuLayout.controlsLabelY, 11.0f,
-                             kUiTextSecondary, s);
-                DrawButton(menuLayout.keyBindingsButton, "KEY BINDINGS",
-                           PointInRect(mouse, menuLayout.keyBindingsButton), false, false, s, 14.0f);
+                DrawButton(menuLayout.keyBindingsButton, Tr("settings.key_bindings"),
+                           PointInRect(mouse, menuLayout.keyBindingsButton) && !languagePopupOpen,
+                           false, false, s, 14.0f);
+                if (languagePopupOpen) {
+                    DrawLanguagePopup(menuLayout.languagePopup, settings.language, mouse, s);
+                }
             }
 
             if (toastTimer > 0.0f && !toastText.empty()) {
                 const int fs = std::max(1, static_cast<int>(std::lround(15.0f * s)));
-                const float twPx = static_cast<float>(MeasureText(toastText.c_str(), fs)) / s;
+                const float twPx =
+                    static_cast<float>(MeasureLocalizedText(toastText.c_str(), fs)) / s;
                 const float boxW = twPx + 42.0f;
                 const float toastY = menuLayout.settingsButton.y - 54.0f;
                 DrawGlassPanel({centerX - boxW * 0.5f, toastY, boxW, 40.0f}, s,
@@ -3530,7 +3688,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                              mouse, s, lw);
             if (toastTimer > 0.0f && !toastText.empty()) {
                 const int fs = std::max(1, static_cast<int>(std::lround(15.0f * s)));
-                const float twPx = static_cast<float>(MeasureText(toastText.c_str(), fs)) / s;
+                const float twPx =
+                    static_cast<float>(MeasureLocalizedText(toastText.c_str(), fs)) / s;
                 const float boxW = twPx + 42.0f;
                 const float cx = lw * 0.5f;
                 DrawGlassPanel({cx - boxW * 0.5f, lh - 66.0f, boxW, 40.0f}, s,
@@ -3715,16 +3874,16 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
 
             std::string controlHint;
             if (settings.mouseControl) {
-                controlHint = "Mouse aim/move  ";
+                controlHint = Tr("hint.mouse_aim");
             } else {
-                controlHint = "A/D move  ";
+                controlHint = Tr("hint.move");
             }
-            controlHint += ShortBindingLabel(settings.jumpBinding) + " charge jump  ";
+            controlHint += ShortBindingLabel(settings.jumpBinding) + Tr("hint.charge_jump");
             if (!settings.mouseControl) {
-                controlHint += "S drop  ";
+                controlHint += Tr("hint.drop");
             }
-            controlHint += ShortBindingLabel(settings.skillBinding) + " skill  " +
-                           ShortBindingLabel(settings.ultBinding) + " ult  Esc pause";
+            controlHint += ShortBindingLabel(settings.skillBinding) + Tr("hint.skill") +
+                           ShortBindingLabel(settings.ultBinding) + Tr("hint.ult");
             DrawTextLeft(controlHint.c_str(), 22.0f, 18.0f, 14.0f, Color{54, 78, 112, 235}, s);
             DrawTextRight(currentMapLabel.c_str(), lw - 22.0f, 18.0f, 14.0f,
                           Color{54, 78, 112, 235}, s);
@@ -3737,21 +3896,20 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
 
             bool showPausePanel = false;
             const char* pauseHint = nullptr;
-            const char* exitLabel = "EXIT";
+            const char* exitLabel = nullptr;
             if (sessionMode == SessionMode::LanClient) {
                 const bool visible = (lanHostPaused && !clientPauseDismissed) || clientLocalPanelOpen;
                 if (visible) {
                     showPausePanel = true;
-                    exitLabel = "EXIT LAN";
-                    pauseHint = lanHostPaused
-                              ? "Host paused the match; changes apply immediately"
-                              : "Only the host can pause; changes apply immediately";
+                    exitLabel = Tr("pause.exit_lan");
+                    pauseHint = lanHostPaused ? Tr("pause.hint_host_paused")
+                                              : Tr("pause.hint_client");
                 }
             } else if (paused) {
                 showPausePanel = true;
                 if (sessionMode == SessionMode::LanHost) {
-                    exitLabel = "EXIT LAN";
-                    pauseHint = "Changes apply to all players and save automatically";
+                    exitLabel = Tr("pause.exit_lan");
+                    pauseHint = Tr("pause.hint_lan_host");
                 }
             }
             if (showPausePanel) {
@@ -3782,6 +3940,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     if (bgTexture.id != 0) {
         UnloadRenderTexture(bgTexture);
     }
+    ShutdownLocalization();
     return 0;
 }
 

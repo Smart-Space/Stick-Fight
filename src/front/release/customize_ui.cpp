@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "front/release/localization.h"
 #include "front/weapon/weapon_render.h"
 
 namespace sf::front::release_ui {
@@ -44,8 +45,8 @@ bool PointInRect(Vector2 p, Rectangle r) {
 
 void DrawTextLeft(const char* text, float x, float y, float fontSize, Color color, float s) {
     const int fs = std::max(1, static_cast<int>(std::lround(fontSize * s)));
-    DrawText(text, static_cast<int>(std::lround(x * s)), static_cast<int>(std::lround(y * s)), fs,
-             color);
+    DrawLocalizedText(text, static_cast<int>(std::lround(x * s)),
+                      static_cast<int>(std::lround(y * s)), fs, color);
 }
 
 void DrawPanel(Rectangle logical, float s, Color fill, Color border, float roundness,
@@ -212,9 +213,11 @@ void DrawWeaponSelector(Rectangle button, const WeaponDB& weapons, int selected,
 
     const char* arrow = open ? "^" : "v";
     const int afs = std::max(1, static_cast<int>(std::lround(17.0f * s)));
-    DrawText(arrow, static_cast<int>(std::lround((button.x + button.width - 26.0f) * s)),
-             static_cast<int>(std::lround((button.y + button.height * 0.5f) * s - static_cast<float>(afs) * 0.52f)),
-             afs, kTextSecondary);
+    DrawLocalizedText(
+        arrow, static_cast<int>(std::lround((button.x + button.width - 26.0f) * s)),
+        static_cast<int>(std::lround((button.y + button.height * 0.5f) * s -
+                                     static_cast<float>(afs) * 0.52f)),
+        afs, kTextSecondary);
 }
 
 Rectangle ComputeWeaponPopup(Rectangle weaponButton, int weaponCount) {
@@ -311,7 +314,7 @@ void DrawWeaponPopup(const CustomizeUiState& state, Rectangle popup, const Weapo
     DrawRectangleRounded({popPx.x + 4.0f * s, popPx.y + 5.0f * s, popPx.width, popPx.height}, 0.06f,
                          12, Color{20, 40, 74, 55});
     DrawPanel(popup, s, Color{251, 254, 255, 250}, Color{96, 148, 220, 255}, 0.06f, 2.0f);
-    DrawTextLeft("SELECT WEAPON", popup.x + kPopupPad, popup.y + 8.5f, 12.5f, kTextSecondary, s);
+    DrawTextLeft(Tr("weapon.select"), popup.x + kPopupPad, popup.y + 8.5f, 12.5f, kTextSecondary, s);
 
     const int count = static_cast<int>(weapons.weapons.size());
     const Rectangle vp = ComputeWeaponPopupViewport(popup);

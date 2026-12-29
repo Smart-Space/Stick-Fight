@@ -42,6 +42,7 @@
 #include "hit_effect/手枪/magnet.cpp"
 #include "render.cpp"
 #include "release/lan_net.cpp"
+#include "release/localization.cpp"
 #include "release/customize_ui.cpp"
 #include "release/release_app.cpp"
 #include "tuning_io.cpp"

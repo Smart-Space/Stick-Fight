@@ -5,6 +5,7 @@
 #include <raylib.h>
 
 #include "front/render.h"
+#include "front/release/localization.h"
 #include "front/shapes.h"
 #include "front/skill/skill_render.h"
 #include "front/stickman/stickman_render.h"
@@ -122,7 +123,8 @@ void DrawHighlightMarker(const World& world, const Actor& actor, float alpha, co
                         {headX + arrowHalfW, arrowBaseY}, arrow);
 
     const int fontSize = std::max(1, static_cast<int>(std::lround(13.0f * ui)));
-    const int textW = MeasureText("YOU", fontSize);
+    const char* youLabel = release_ui::Tr("common.you");
+    const int textW = release_ui::MeasureLocalizedText(youLabel, fontSize);
     const float padX = 7.0f * ui;
     const float padY = 4.0f * ui;
     const float pillW = static_cast<float>(textW) + padX * 2.0f;
@@ -135,9 +137,9 @@ void DrawHighlightMarker(const World& world, const Actor& actor, float alpha, co
                                static_cast<unsigned char>(sf::Clamp(strength * 225.0f, 0.0f, 255.0f))});
     DrawRectangleRoundedLinesEx({pillX, pillY, pillW, pillH}, 0.35f, 8,
                                 std::max(1.0f, 1.5f * ui), WithAlpha(color, strength));
-    DrawText("YOU", static_cast<int>(std::lround(pillX + padX)),
-             static_cast<int>(std::lround(pillY + padY)), fontSize,
-             WithAlpha(Color{255, 255, 255, 255}, strength));
+    release_ui::DrawLocalizedText(youLabel, static_cast<int>(std::lround(pillX + padX)),
+                                  static_cast<int>(std::lround(pillY + padY)), fontSize,
+                                  WithAlpha(Color{255, 255, 255, 255}, strength));
 }
 
 // 当前仅使用明亮配色
