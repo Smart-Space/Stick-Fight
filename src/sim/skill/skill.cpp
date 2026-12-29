@@ -264,10 +264,10 @@ bool CircleTouchesPistolTerrain(const World& world, Vec2 center, float radius, b
         return true;
     }
 
-    const int tx0 = std::max(0, static_cast<int>(std::floor((center.x - radius) / TILE_SIZE)));
-    const int tx1 = std::min(world.map.width - 1, static_cast<int>(std::floor((center.x + radius) / TILE_SIZE)));
-    const int ty0 = std::max(0, static_cast<int>(std::floor((center.y - radius) / TILE_SIZE)));
-    const int ty1 = std::min(world.map.height - 1, static_cast<int>(std::floor((center.y + radius) / TILE_SIZE)));
+    const int tx0 = std::max(0, TileFloor((center.x - radius)));
+    const int tx1 = std::min(world.map.width - 1, TileFloor((center.x + radius)));
+    const int ty0 = std::max(0, TileFloor((center.y - radius)));
+    const int ty1 = std::min(world.map.height - 1, TileFloor((center.y + radius)));
     for (int ty = ty0; ty <= ty1; ++ty) {
         for (int tx = tx0; tx <= tx1; ++tx) {
             // platformsSolid：单向平台按完整实体块参与碰撞（AK47 大招四面反弹）。
@@ -326,10 +326,10 @@ void SolveTerrainContactNormal(const World& world, Vec2 center, float radius,
 
     bool found = false;
     float bestDepth = 0.0f;
-    const int tx0 = std::max(0, static_cast<int>(std::floor((center.x - radius) / TILE_SIZE)));
-    const int tx1 = std::min(world.map.width - 1, static_cast<int>(std::floor((center.x + radius) / TILE_SIZE)));
-    const int ty0 = std::max(0, static_cast<int>(std::floor((center.y - radius) / TILE_SIZE)));
-    const int ty1 = std::min(world.map.height - 1, static_cast<int>(std::floor((center.y + radius) / TILE_SIZE)));
+    const int tx0 = std::max(0, TileFloor((center.x - radius)));
+    const int tx1 = std::min(world.map.width - 1, TileFloor((center.x + radius)));
+    const int ty0 = std::max(0, TileFloor((center.y - radius)));
+    const int ty1 = std::min(world.map.height - 1, TileFloor((center.y + radius)));
     for (int ty = ty0; ty <= ty1; ++ty) {
         for (int tx = tx0; tx <= tx1; ++tx) {
             const float minX = static_cast<float>(tx * TILE_SIZE);
@@ -390,10 +390,63 @@ void SolveTerrainContactNormal(const World& world, Vec2 center, float radius,
     }
 }
 
+// 扫掠路径宽相：整段线段扫过的 AABB 内没有地形格子/旋转板时，直接跳过逐 2px 采样。
+bool PistolSweepMayHitTerrain(const World& world, Vec2 start, Vec2 end, float radius,
+                              bool platformsSolid) {
+    const float worldWidth = static_cast<float>(world.map.width * TILE_SIZE);
+    const float minX = std::min(start.x, end.x) - radius;
+    const float maxX = std::max(start.x, end.x) + radius;
+    const float minY = std::min(start.y, end.y) - radius;
+    const float maxY = std::max(start.y, end.y) + radius;
+    if (minX < 0.0f || maxX > worldWidth || minY < 0.0f) {
+        return true;
+    }
+    const int tx0 = std::max(0, TileFloor(minX));
+    const int tx1 = std::min(world.map.width - 1, TileFloor(maxX));
+    const int ty0 = std::max(0, TileFloor(minY - static_cast<float>(TILE_SIZE)));
+    const int ty1 = std::min(world.map.height - 1,
+                             TileFloor(maxY + static_cast<float>(TILE_SIZE)));
+    if (tx0 <= tx1 && ty0 <= ty1) {
+        const int rowCount = ty1 - ty0 + 1;
+        const uint32_t rowMask =
+            (rowCount >= 32) ? 0xFFFFFFFFu : (((1u << rowCount) - 1u) << ty0);
+        for (int tx = tx0; tx <= tx1; ++tx) {
+            if ((world.map.solidRowsByColumn[tx] & rowMask) != 0u) {
+                return true;
+            }
+            if ((world.map.oneWayRowsByColumn[tx] & rowMask) != 0u) {
+                // platformsSolid 时单向平台是完整实体；否则仅在从上方越过时阻挡，
+                // 这里保守地认为存在潜在阻挡，留给逐点采样判定。
+                return true;
+            }
+        }
+    }
+    uint32_t boardMask = world.map.rotatingBoardMask;
+    while (boardMask != 0u) {
+        const int i = std::countr_zero(boardMask);
+        boardMask &= boardMask - 1u;
+        const MapEntity& board = world.map.entities[i];
+        if (board.active == 0) {
+            continue;
+        }
+        if (maxX < board.min.x || minX > board.max.x || maxY < board.min.y ||
+            minY > board.max.y) {
+            continue;
+        }
+        return true;
+    }
+    (void)platformsSolid;
+    return false;
+}
+
 bool FindPistolTerrainHit(const World& world, const SkillEntity& entity, Vec2 start, Vec2 end,
                           bool platformsSolid, PistolCollision& result) {
+    if (!PistolSweepMayHitTerrain(world, start, end, entity.radius, platformsSolid)) {
+        return false;
+    }
     const float distance = Length(end - start);
-    const int steps = std::max(1, static_cast<int>(std::ceil(distance / kPistolSweepStep)));
+    const int steps = std::max(1, CeilToInt(distance / kPistolSweepStep));
+    const Vec2 stepMotion = (end - start) / static_cast<float>(steps);
     for (int step = 1; step <= steps; ++step) {
         const float fraction = static_cast<float>(step) / static_cast<float>(steps);
         const Vec2 pos = start + (end - start) * fraction;
@@ -401,13 +454,15 @@ bool FindPistolTerrainHit(const World& world, const SkillEntity& entity, Vec2 st
         Vec2 boardNormal{};
         float boardDepth = 0.0f;
         int boardIndex = -1;
-        const Vec2 stepMotion = (end - start) / static_cast<float>(steps);
-        const bool boardHit = CircleRotatingBoardContact(world, pos, entity.radius, stepMotion, true, boardNormal,
-                                                         boardDepth, boardIndex);
+        bool boardHit = false;
+        if (world.map.rotatingBoardMask != 0u) {
+            boardHit = CircleRotatingBoardContact(world, pos, entity.radius, stepMotion, true,
+                                                  boardNormal, boardDepth, boardIndex);
+        }
         if (!hit && !platformsSolid) {
             // 普通子弹/射线：单向平台只在从上方越过时挡下（下方可穿过）。
-            const int tx0 = std::max(0, static_cast<int>(std::floor((pos.x - entity.radius) / TILE_SIZE)));
-            const int tx1 = std::min(world.map.width - 1, static_cast<int>(std::floor((pos.x + entity.radius) / TILE_SIZE)));
+            const int tx0 = std::max(0, TileFloor((pos.x - entity.radius)));
+            const int tx1 = std::min(world.map.width - 1, TileFloor((pos.x + entity.radius)));
             const float prevY = start.y + (end.y - start.y) *
                                             (static_cast<float>(step - 1) /
                                              static_cast<float>(steps));
@@ -450,6 +505,11 @@ bool FindPistolWeaponHit(const World& world, const SkillEntity& entity, Vec2 sta
     Vec2 heldPoints[MAX_ACTORS][kWeaponClashSamples];
     float heldRadii[MAX_ACTORS][kWeaponClashSamples];
     int heldCounts[MAX_ACTORS] = {};
+    const float sweepMinX = std::min(start.x, end.x) - entity.radius;
+    const float sweepMaxX = std::max(start.x, end.x) + entity.radius;
+    const float sweepMinY = std::min(start.y, end.y) - entity.radius;
+    const float sweepMaxY = std::max(start.y, end.y) + entity.radius;
+    bool anyHeld = false;
     for (int ownerIndex = 0; ownerIndex < MAX_ACTORS; ++ownerIndex) {
         if (ownerIndex == entity.ownerIndex) {
             continue;
@@ -461,6 +521,15 @@ bool FindPistolWeaponHit(const World& world, const SkillEntity& entity, Vec2 sta
         const WeaponPose& pose = owner.weaponPose;
         const WeaponTuning heldTuning = EffectiveWeaponTuning(owner);
         const WeaponStrikeProfile heldStrike = ResolveWeaponStrike(owner.weaponKind, heldTuning);
+        // 粗相剔除：本段扫掠胶囊离该武器握点超过保守臂长+武器半径时不可能接触。
+        const float weaponLen = std::max(4.0f, heldTuning.length);
+        const float radiusScale = std::max(0.0f, heldStrike.bodyRadiusScale);
+        const float reach = std::max(weaponLen, weaponLen * radiusScale) +
+                            std::max(0.0f, heldTuning.collisionRadius) + 2.0f;
+        if (pose.grip.x + reach < sweepMinX || pose.grip.x - reach > sweepMaxX ||
+            pose.grip.y + reach < sweepMinY || pose.grip.y - reach > sweepMaxY) {
+            continue;
+        }
         float heldStart = 0.25f;
         float heldEnd = 1.0f;
         WeaponPhysicalSampleRange(heldStrike, heldStart, heldEnd);
@@ -468,10 +537,14 @@ bool FindPistolWeaponHit(const World& world, const SkillEntity& entity, Vec2 sta
             SampleHeldWeaponBody(heldTuning, pose, heldStrike, heldStart, heldEnd,
                                  kWeaponClashSamples, heldPoints[ownerIndex],
                                  heldRadii[ownerIndex], nullptr);
+        anyHeld = anyHeld || heldCounts[ownerIndex] > 0;
+    }
+    if (!anyHeld) {
+        return false;
     }
 
     const float distance = Length(end - start);
-    const int steps = std::max(1, static_cast<int>(std::ceil(distance / kPistolSweepStep)));
+    const int steps = std::max(1, CeilToInt(distance / kPistolSweepStep));
     for (int step = 1; step <= steps; ++step) {
         const float fraction = static_cast<float>(step) / static_cast<float>(steps);
         const Vec2 projectilePos = start + (end - start) * fraction;
@@ -522,6 +595,10 @@ PistolCollision FindPistolProjectileCollision(const World& world, const SkillEnt
                                               bool platformsSolid,
                                               StickBodyCache* actorBodies = nullptr) {
     PistolCollision collision{};
+    const float sweepMinX = std::min(start.x, end.x) - entity.radius;
+    const float sweepMaxX = std::max(start.x, end.x) + entity.radius;
+    const float sweepMinY = std::min(start.y, end.y) - entity.radius;
+    const float sweepMaxY = std::max(start.y, end.y) + entity.radius;
     for (int actorIndex = 0; actorIndex < MAX_ACTORS; ++actorIndex) {
         if (actorIndex == entity.ownerIndex) {
             continue;
@@ -532,8 +609,13 @@ PistolCollision FindPistolProjectileCollision(const World& world, const SkillEnt
         }
         const StickBody* cachedBody = nullptr;
         if (actorBodies != nullptr) {
-            RefreshStickBodyCacheCurrentPose(world, target, actorBodies[actorIndex]);
-            cachedBody = &actorBodies[actorIndex].body;
+            StickBodyCache& cache = actorBodies[actorIndex];
+            RefreshStickBodyCacheCurrentPose(world, target, cache);
+            if (cache.maxX < sweepMinX || cache.minX > sweepMaxX || cache.maxY < sweepMinY ||
+                cache.minY > sweepMaxY) {
+                continue;
+            }
+            cachedBody = &cache.body;
         }
         float fraction = 1.0f;
         Vec2 point{};
@@ -860,6 +942,11 @@ SkillEntity* SpawnSkillEntity(World& world) {
         if (world.skillEntities[i].active == 0) {
             world.skillEntities[i] = SkillEntity{};
             world.skillEntities[i].active = 1;
+            if (i < 64) {
+                world.skillActiveLo |= (1ull << static_cast<unsigned>(i));
+            } else {
+                world.skillActiveHi |= (1ull << static_cast<unsigned>(i - 64));
+            }
             return &world.skillEntities[i];
         }
     }
@@ -1302,6 +1389,23 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
 }
 
 void StepSkillEntities(World& world) {
+    // 活跃技能实体位图重算：跳过空槽查询（SpawnSkillEntity 会即时置位；直接失活的旧位
+    // 保留到下一 tick，查询时仍检查 active 标志，保证本 tick 内安全）。
+    uint64_t activeLo = 0;
+    uint64_t activeHi = 0;
+    for (int i = 0; i < MAX_SKILL_ENTITIES; ++i) {
+        if (world.skillEntities[i].active == 0) {
+            continue;
+        }
+        if (i < 64) {
+            activeLo |= (1ull << static_cast<unsigned>(i));
+        } else {
+            activeHi |= (1ull << static_cast<unsigned>(i - 64));
+        }
+    }
+    world.skillActiveLo = activeLo;
+    world.skillActiveHi = activeHi;
+
     // 1) 打刀高速冲击：消费角色碰撞记录的目标并扣伤害；冲击时长按 tick 递减。
     for (int i = 0; i < MAX_ACTORS; ++i) {
         Actor& actor = world.actors[i];
@@ -1379,7 +1483,7 @@ void StepSkillEntities(World& world) {
         if (entity.kind == SKILL_ENTITY_POISON_DROP || entity.kind == SKILL_ENTITY_POISON_RAY ||
             entity.kind == SKILL_ENTITY_POISON_PUDDLE || entity.kind == SKILL_ENTITY_POISON_JAR ||
             entity.kind == SKILL_ENTITY_POISON_CLOUD) {
-            skill::UpdatePoisonJarSkillEntity(world, ei);
+            skill::UpdatePoisonJarSkillEntity(world, ei, actorBodies);
             continue;
         }
 

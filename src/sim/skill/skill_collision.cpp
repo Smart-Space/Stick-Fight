@@ -259,19 +259,29 @@ bool QuerySkillEntityHit(const World& world, int selfIndex, uint8_t selfOwner, V
     outHit = SkillEntityHit{};
     const Vec2 segment = end - start;
     const float segmentLenSq = LengthSq(segment);
+    const float segMinX = std::min(start.x, end.x) - radius;
+    const float segMaxX = std::max(start.x, end.x) + radius;
+    const float segMinY = std::min(start.y, end.y) - radius;
+    const float segMaxY = std::max(start.y, end.y) + radius;
     bool found = false;
 
-    for (int i = 0; i < MAX_SKILL_ENTITIES; ++i) {
-        if (i == selfIndex) {
-            continue;
-        }
-        const SkillEntity& other = world.skillEntities[i];
-        if (other.active == 0 || other.ownerIndex == selfOwner) {
-            continue;
-        }
-        if ((queryMask & other.collisionLayer) == 0) {
-            continue;
-        }
+    // 只遍历活跃技能实体位图，避免每次弹道查询扫描全部 96 个槽位。
+    for (int half = 0; half < 2; ++half) {
+        uint64_t bits = (half == 0) ? world.skillActiveLo : world.skillActiveHi;
+        while (bits != 0ull) {
+            const int bit = std::countr_zero(bits);
+            bits &= bits - 1ull;
+            const int i = half * 64 + bit;
+            if (i >= MAX_SKILL_ENTITIES || i == selfIndex) {
+                continue;
+            }
+            const SkillEntity& other = world.skillEntities[i];
+            if (other.active == 0 || other.ownerIndex == selfOwner) {
+                continue;
+            }
+            if ((queryMask & other.collisionLayer) == 0) {
+                continue;
+            }
 
         auto consider = [&](Vec2 sample, float sampleRadius) {
             const float r = std::max(0.5f, sampleRadius);
@@ -332,7 +342,7 @@ bool QuerySkillEntityHit(const World& world, int selfIndex, uint8_t selfOwner, V
                 const float segLen = Length(b - a);
                 const int samples = std::max(
                     kSkillCollisionOutlineMinSamples,
-                    static_cast<int>(std::ceil(segLen / kSkillCollisionOutlineSampleStep)) + 1);
+                    CeilToInt(segLen / kSkillCollisionOutlineSampleStep) + 1);
                 for (int si = 0; si < samples; ++si) {
                     const float u = static_cast<float>(si) / static_cast<float>(samples - 1);
                     consider(a + (b - a) * u, strokeRadius);
@@ -342,15 +352,22 @@ bool QuerySkillEntityHit(const World& world, int selfIndex, uint8_t selfOwner, V
         }
         const bool spinCapsule = shape == SCS_SPIN_CAPSULE;
         if (spinCapsule) {
+            const float halfLen = std::max(0.0f, other.length) * 0.5f;
+            const float bladeRadius = std::max(0.5f, other.bladeRadius);
+            const float extent = halfLen + bladeRadius;
+            if (other.pos.x + extent < segMinX || other.pos.x - extent > segMaxX ||
+                other.pos.y + extent < segMinY || other.pos.y - extent > segMaxY) {
+                continue;
+            }
             int samples = kSkillCollisionPistolSpinSamples;
             if (shapeMode == SSQ_PHYSICAL) {
                 samples = kSkillCollisionPhysicalSpinSamples;
             } else if (shapeMode == SSQ_EXTENDED) {
                 samples = kSkillCollisionLaserCapsuleSamples;
             }
-            const Vec2 bladeDir{std::cos(other.angle), std::sin(other.angle)};
-            const float halfLen = std::max(0.0f, other.length) * 0.5f;
-            const float bladeRadius = std::max(0.5f, other.bladeRadius);
+            float angleSin = 0.0f, angleCos = 1.0f;
+            CachedSinCos(other.angle, angleSin, angleCos);
+            const Vec2 bladeDir{angleCos, angleSin};
             for (int si = 0; si < samples; ++si) {
                 const float u = static_cast<float>(si) / static_cast<float>(samples - 1);
                 consider(other.pos + bladeDir * ((-1.0f + 2.0f * u) * halfLen), bladeRadius);
@@ -381,7 +398,7 @@ bool QuerySkillEntityHit(const World& world, int selfIndex, uint8_t selfOwner, V
                 const float segLen = Length(b - a);
                 const int samples = std::max(
                     kSkillCollisionLaserReflectMinSamples,
-                    static_cast<int>(std::ceil(segLen / kSkillCollisionLaserReflectSampleStep)) +
+                    CeilToInt(segLen / kSkillCollisionLaserReflectSampleStep) +
                         1);
                 for (int si = 0; si < samples; ++si) {
                     const float u = static_cast<float>(si) / static_cast<float>(samples - 1);
@@ -417,7 +434,12 @@ bool QuerySkillEntityHit(const World& world, int selfIndex, uint8_t selfOwner, V
 
         const float otherRadius =
             std::max(0.5f, other.radius > 0.0f ? other.radius : other.bladeRadius);
+        if (other.pos.x + otherRadius < segMinX || other.pos.x - otherRadius > segMaxX ||
+            other.pos.y + otherRadius < segMinY || other.pos.y - otherRadius > segMaxY) {
+            continue;
+        }
         consider(other.pos, otherRadius);
+        }
     }
     return found;
 }
@@ -497,12 +519,12 @@ bool TerrainPointContact(const World& world, Vec2 center, float radius, Vec2 mot
     }
 
     if ((mask & (TCOL_SOLID_TILE | TCOL_ONE_WAY_FULL)) != 0) {
-        const int tx0 = std::max(0, static_cast<int>(std::floor((center.x - radius) / TILE_SIZE)));
+        const int tx0 = std::max(0, TileFloor((center.x - radius)));
         const int tx1 = std::min(
-            world.map.width - 1, static_cast<int>(std::floor((center.x + radius) / TILE_SIZE)));
-        const int ty0 = std::max(0, static_cast<int>(std::floor((center.y - radius) / TILE_SIZE)));
+            world.map.width - 1, TileFloor((center.x + radius)));
+        const int ty0 = std::max(0, TileFloor((center.y - radius)));
         const int ty1 = std::min(
-            world.map.height - 1, static_cast<int>(std::floor((center.y + radius) / TILE_SIZE)));
+            world.map.height - 1, TileFloor((center.y + radius)));
         for (int ty = ty0; ty <= ty1; ++ty) {
             for (int tx = tx0; tx <= tx1; ++tx) {
                 const bool solid = (mask & TCOL_SOLID_TILE) != 0 && world.map.solid[ty][tx] != 0;
@@ -559,7 +581,7 @@ bool FindSweptTerrainHit(const World& world, Vec2 start, Vec2 end, float radius,
                          float stepSize, bool includeStart, float& outFraction, Vec2& outPoint,
                          Vec2& outNormal, float& outDepth) {
     const float distance = Length(end - start);
-    const int steps = std::max(1, static_cast<int>(std::ceil(distance / stepSize)));
+    const int steps = std::max(1, CeilToInt(distance / stepSize));
     const Vec2 stepMotion = (end - start) / static_cast<float>(steps);
     const int firstStep = includeStart ? 0 : 1;
     for (int step = firstStep; step <= steps; ++step) {

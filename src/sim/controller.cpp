@@ -52,9 +52,12 @@ bool TouchingSolidEntity(const World& w, int self) {
 // （横向/竖向通道常悬空放置）。一旦开始蓄力，离开区域后仍会继续累计。
 bool InAccelLane(const World& w, int self) {
     const Actor& a = w.actors[self];
-    for (int i = 0; i < w.map.entityCount; ++i) {
+    uint32_t mask = w.map.accelLaneMask;
+    while (mask != 0u) {
+        const int i = std::countr_zero(mask);
+        mask &= mask - 1u;
         const MapEntity& e = w.map.entities[i];
-        if (e.active == 0 || e.type != MAP_ENTITY_ACCEL_LANE) {
+        if (e.active == 0) {
             continue;
         }
         if (MapEntityOverlapsBox(e, a.pos, Vec2{ACTOR_HALF_W, ACTOR_HALF_H})) {
@@ -242,21 +245,24 @@ bool StepController(World& world, int actorIndex, InputCmd cmd) {
     a.onGround = 0;
     const float maxDisp = std::max(std::fabs(a.vel.x * mdt), std::fabs(a.vel.y * mdt));
     const int rawMoveSteps =
-        std::max(1, static_cast<int>(std::ceil(maxDisp / kMaxMoveStep)));
+        std::max(1, CeilToInt(maxDisp / kMaxMoveStep));
     const int moveSteps = std::min(rawMoveSteps, kMaxMoveSteps);
     const float subDt = mdt / static_cast<float>(moveSteps);
     bool groundedAny = false;
     float landImpact = 0.0f;
     bool needsTile = false;
+    // 同一 tick 内姿态未变，步进子步/xy 分步共用身体缓存，避免重复解算骨架与构建节点。
+    StickBodyCache moveBodyCache{};
+    moveBodyCache.valid = false;
     for (int step = 0; step < moveSteps; ++step) {
         a.pos.x += a.vel.x * subDt;
-        BodyTileResult res = ResolveActorBodyTiles(world, a);
+        BodyTileResult res = ResolveActorBodyTilesWithCache(world, a, moveBodyCache);
         groundedAny = groundedAny || res.grounded;
         landImpact = std::max(landImpact, res.landImpact);
         const float yDisp = a.vel.y * subDt;
         if (yDisp != 0.0f || !res.settled) {
             a.pos.y += yDisp;
-            res = ResolveActorBodyTiles(world, a);
+            res = ResolveActorBodyTilesWithCache(world, a, moveBodyCache);
             groundedAny = groundedAny || res.grounded;
             landImpact = std::max(landImpact, res.landImpact);
         }

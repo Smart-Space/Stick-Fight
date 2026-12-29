@@ -527,7 +527,7 @@ void ResolveBrushGraffitiTerrain(World& world, SkillEntity& entity) {
             const Vec2 b = vertices[(ei + 1) % sides];
             const float edgeLen = Length(b - a);
             const int samples = std::max(
-                2, static_cast<int>(std::ceil(edgeLen / kBrushGraffitiTerrainSampleStep)) + 1);
+                2, CeilToInt(edgeLen / kBrushGraffitiTerrainSampleStep) + 1);
             for (int si = 0; si < samples; ++si) {
                 const float u = static_cast<float>(si) / static_cast<float>(samples - 1);
                 const Vec2 sample = a + (b - a) * u;

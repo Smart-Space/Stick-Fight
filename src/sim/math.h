@@ -63,6 +63,35 @@ inline float Clamp(float v, float lo, float hi) {
     return v < lo ? lo : (v > hi ? hi : v);
 }
 
+// 快速 float -> floor int：/fp:precise 下 std::floor 会调用 CRT floorf；
+// 网格碰撞/布娃娃热路径坐标范围有限，用截断+负值修正得到完全相同的 floor 结果。
+inline int FloorToInt(float x) {
+    const int i = static_cast<int>(x);
+    return (static_cast<float>(i) > x) ? (i - 1) : i;
+}
+
+inline int CeilToInt(float x) {
+    const int i = static_cast<int>(x);
+    return (static_cast<float>(i) < x) ? (i + 1) : i;
+}
+
+// 小角度 sin/cos 多项式（|x| <= 0.3 时误差 < 1e-11），用于物理子步增量更新，
+// 避免每个子步重复调用标准库三角函数；静止时速度会衰减到次正规数，直接按 0 处理。
+inline void SmallAngleSinCos(float x, float& outSin, float& outCos) {
+    if (x > -1e-7f && x < 1e-7f) {
+        outSin = 0.0f;
+        outCos = 1.0f;
+        return;
+    }
+    const float x2 = x * x;
+    outSin = x * (1.0f + x2 * (-1.0f / 6.0f +
+                               x2 * (1.0f / 120.0f +
+                                     x2 * (-1.0f / 5040.0f + x2 * (1.0f / 362880.0f)))));
+    outCos = 1.0f + x2 * (-0.5f +
+                          x2 * (1.0f / 24.0f +
+                                x2 * (-1.0f / 720.0f + x2 * (1.0f / 40320.0f))));
+}
+
 inline int ClampInt(int v, int lo, int hi) {
     return v < lo ? lo : (v > hi ? hi : v);
 }
@@ -85,11 +114,11 @@ inline void CachedSinCos(float x, float& outSin, float& outCos) {
         float sinValue;
         float cosValue;
     };
-    static Entry cache[256] = {};
+    static Entry cache[512] = {};
     uint32_t bits = 0;
     std::memcpy(&bits, &x, sizeof(bits));
     const uint32_t mixed = bits ^ (bits >> 16) ^ (bits >> 8);
-    Entry& e = cache[mixed & 255u];
+    Entry& e = cache[mixed & 511u];
     const uint64_t tag = static_cast<uint64_t>(bits) | (1ULL << 32);
     if (e.tag == tag) {
         outSin = e.sinValue;

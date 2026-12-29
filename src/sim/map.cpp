@@ -1083,20 +1083,24 @@ bool ActorEntersWormhole(const Actor& actor, const MapEntity& entity) {
 
 uint8_t QueryTerrainContact(const World& world, Vec2 center, Vec2 halfExtents) {
     uint8_t flags = 0;
-    const int entityCount = ClampInt(world.map.entityCount, 0, MAX_MAP_ENTITIES);
-    for (int i = 0; i < entityCount; ++i) {
+    uint32_t mask = world.map.iceEntityMask;
+    while (mask != 0u) {
+        const int i = std::countr_zero(mask);
+        mask &= mask - 1u;
         const MapEntity& entity = world.map.entities[i];
-        if (entity.active == 0) {
-            continue;
+        if (entity.active != 0 && MapEntityOverlapsBox(entity, center, halfExtents)) {
+            flags |= ACTOR_TERRAIN_ICE;
+            break;
         }
-        if (entity.type == MAP_ENTITY_ICE) {
-            if (MapEntityOverlapsBox(entity, center, halfExtents)) {
-                flags |= ACTOR_TERRAIN_ICE;
-            }
-        } else if (entity.type == MAP_ENTITY_HONEY) {
-            if (MapEntityOverlapsBox(entity, center, halfExtents)) {
-                flags |= ACTOR_TERRAIN_HONEY;
-            }
+    }
+    mask = world.map.honeyEntityMask;
+    while (mask != 0u) {
+        const int i = std::countr_zero(mask);
+        mask &= mask - 1u;
+        const MapEntity& entity = world.map.entities[i];
+        if (entity.active != 0 && MapEntityOverlapsBox(entity, center, halfExtents)) {
+            flags |= ACTOR_TERRAIN_HONEY;
+            break;
         }
     }
     return flags;
@@ -1107,6 +1111,10 @@ void RebuildTileCaches(TileMap& map) {
         map.solidRowsByColumn[tx] = 0u;
         map.oneWayRowsByColumn[tx] = 0u;
     }
+    for (int ty = 0; ty < MAP_MAX_H; ++ty) {
+        map.solidColsByRow[ty] = 0ull;
+        map.oneWayColsByRow[ty] = 0ull;
+    }
     const int w = std::clamp(map.width, 0, MAP_MAX_W);
     const int h = std::clamp(map.height, 0, MAP_MAX_H);
     for (int ty = 0; ty < h; ++ty) {
@@ -1114,20 +1122,34 @@ void RebuildTileCaches(TileMap& map) {
         for (int tx = 0; tx < w; ++tx) {
             if (map.solid[ty][tx] != 0) {
                 map.solidRowsByColumn[tx] |= rowBit;
+                map.solidColsByRow[ty] |= 1ull << static_cast<unsigned>(tx);
             }
             if (map.oneWay[ty][tx] != 0) {
                 map.oneWayRowsByColumn[tx] |= rowBit;
+                map.oneWayColsByRow[ty] |= 1ull << static_cast<unsigned>(tx);
             }
         }
     }
     map.movingPlatformMask = 0u;
     map.rotatingBoardMask = 0u;
+    map.iceEntityMask = 0u;
+    map.honeyEntityMask = 0u;
+    map.accelLaneMask = 0u;
     const int entityCount = std::clamp(map.entityCount, 0, MAX_MAP_ENTITIES);
     for (int i = 0; i < entityCount; ++i) {
-        if (map.entities[i].type == MAP_ENTITY_MOVING_PLATFORM) {
-            map.movingPlatformMask |= 1u << static_cast<unsigned>(i);
-        } else if (map.entities[i].type == MAP_ENTITY_ROTATING_BOARD) {
-            map.rotatingBoardMask |= 1u << static_cast<unsigned>(i);
+        const uint32_t bit = 1u << static_cast<unsigned>(i);
+        const uint8_t type = map.entities[i].type;
+        if (type == MAP_ENTITY_MOVING_PLATFORM) {
+            map.movingPlatformMask |= bit;
+        } else if (type == MAP_ENTITY_ROTATING_BOARD) {
+            map.rotatingBoardMask |= bit;
+            map.rotatingBoardFrames[i] = MakeRotatingBoardCollisionFrame(map.entities[i], i);
+        } else if (type == MAP_ENTITY_ICE) {
+            map.iceEntityMask |= bit;
+        } else if (type == MAP_ENTITY_HONEY) {
+            map.honeyEntityMask |= bit;
+        } else if (type == MAP_ENTITY_ACCEL_LANE) {
+            map.accelLaneMask |= bit;
         }
     }
 }
@@ -1342,7 +1364,7 @@ bool CircleRotatingBoardContact(const World& world, Vec2 center, float radius, V
             center.y + broadRadius < entity.min.y || center.y - broadRadius > entity.max.y) {
             continue;
         }
-        const RotatingBoardCollisionFrame frame = MakeRotatingBoardCollisionFrame(entity, i);
+        const RotatingBoardCollisionFrame& frame = world.map.rotatingBoardFrames[i];
         Vec2 normal{};
         float depth = 0.0f;
         if (!CircleRotatingBoardContactFrame(frame, center, radius, motion, oneWay, normal,
@@ -1377,6 +1399,7 @@ void StepMapEntities(World& world) {
         entity.prevAngle = entity.angle;
         entity.angle += entity.angularSpeed * DT;
         UpdateRotatingBoardGeometry(entity);
+        world.map.rotatingBoardFrames[i] = MakeRotatingBoardCollisionFrame(entity, i);
         CarryActorsWithRotatingBoard(world, entity, entity.angle - entity.prevAngle);
     }
 

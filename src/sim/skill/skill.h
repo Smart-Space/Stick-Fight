@@ -9,6 +9,8 @@
 
 namespace sf {
 
+struct StickBodyCache;
+
 // D9 武器技能总入口（sim/skill/skill.cpp）。
 // 输入触发与技能运行状态在 StepSkillInput 中处理（位于控制器移动之前）；
 // 技能实体移动/命中与打刀冲击结算在 StepSkillEntities 中处理（位于姿态更新之后、
@@ -112,7 +114,9 @@ void UpdateHammerUlt(World& world, int entityIndex);
 void UpdateMeteorHammerThrown(World& world, int entityIndex);
 
 // 毒药罐技能实体推进（毒液滴/射线毒液/毒液滩/毒气罐/毒物气团，位于 sim/skill/手枪/poison_jar.cpp）。
-void UpdatePoisonJarSkillEntity(World& world, int entityIndex);
+// actorBodies 为 StepSkillEntities 内共享的角色身体缓存（可空）。
+void UpdatePoisonJarSkillEntity(World& world, int entityIndex,
+                                StickBodyCache* actorBodies = nullptr);
 // 残留毒素保底：毒滩/毒气团命中后逐 tick 结算的离场持续伤害。
 void UpdatePoisonLinger(World& world, int actorIndex);
 

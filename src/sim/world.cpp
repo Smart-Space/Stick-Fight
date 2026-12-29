@@ -150,17 +150,15 @@ void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS],
         a.prevPos = a.pos;
         tileNeedsResolve[i] = StepController(world, i, cmds[i]);
     }
-    for (int i = 0; i < MAX_ACTORS; ++i) {
-        if (world.actors[i].active != 0 && world.actors[i].dead != 0) {
-            tileNeedsResolve[i] = true;
-        }
-    }
-
-    // D7：死亡布娃娃先积分并约束到地形，再参与角色/武器碰撞。
+    // 死亡布娃娃先积分并约束到地形，再参与角色/武器碰撞。
+    // 记录本 tick 结算后的根位置：仅当后续角色/武器碰撞真正移动了布娃娃时
+    // 才需要在末尾再次收敛到地形约束，避免静止尸体每 tick 重复多次约束求解。
+    Vec2 ragdollAnchors[MAX_ACTORS] = {};
     for (int i = 0; i < MAX_ACTORS; ++i) {
         Actor& a = world.actors[i];
         if (a.active != 0 && a.dead != 0) {
             StepRagdoll(world, i);
+            ragdollAnchors[i] = a.pos;
         }
     }
 
@@ -181,10 +179,11 @@ void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS],
             ResolveActorBodyTilesCurrentPose(world, a);
         }
     }
-    // 武器/角色碰撞后再次让布娃娃收敛到地形约束内。
+    // 武器/角色碰撞后若布娃娃被整体/节点推动，再让其收敛到地形约束内。
     for (int i = 0; i < MAX_ACTORS; ++i) {
         Actor& a = world.actors[i];
-        if (a.active != 0 && a.dead != 0) {
+        if (a.active != 0 && a.dead != 0 &&
+            (a.pos.x != ragdollAnchors[i].x || a.pos.y != ragdollAnchors[i].y)) {
             ResolveRagdollTiles(world, a);
         }
     }

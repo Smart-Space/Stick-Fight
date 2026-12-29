@@ -298,13 +298,13 @@ void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p, bool ho
         CachedSinCos(restTargetB, restSinB, restCosB);
         const float compA = mA * segLen * (gEff * restCosA - shoulderAccel.x * restSinA);
         const float compB = m2 * segLen * (gEff * restCosB - shoulderAccel.x * restSinB);
+        float sinA = 0.0f, cosA = 1.0f, sinB = 0.0f, cosB = 1.0f;
+        CachedSinCos(a, sinA, cosA);
+        CachedSinCos(b, sinB, cosB);
 
         for (int step = 0; step < kSubSteps; ++step) {
-            float sinA = 0.0f, cosA = 0.0f, sinB = 0.0f, cosB = 0.0f;
-            float sinRel = 0.0f, cosRel = 0.0f;
-            CachedSinCos(a, sinA, cosA);
-            CachedSinCos(b, sinB, cosB);
-            CachedSinCos(a - b, sinRel, cosRel);
+            const float sinRel = sinA * cosB - cosA * sinB;
+            const float cosRel = cosA * cosB + sinA * sinB;
             const Vec2 tangA{-sinA, cosA};
             const Vec2 tangB{-sinB, cosB};
 
@@ -350,8 +350,21 @@ void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p, bool ho
             const float bAcc = (A * rhsB - B * rhsA) / det;
             va += aAcc * subDt;
             vb += bAcc * subDt;
-            a += va * subDt;
-            b += vb * subDt;
+            const float da = va * subDt;
+            const float db = vb * subDt;
+            a += da;
+            b += db;
+            float sinDa = 0.0f, cosDa = 1.0f, sinDb = 0.0f, cosDb = 1.0f;
+            SmallAngleSinCos(da, sinDa, cosDa);
+            SmallAngleSinCos(db, sinDb, cosDb);
+            const float nextSinA = sinA * cosDa + cosA * sinDa;
+            const float nextCosA = cosA * cosDa - sinA * sinDa;
+            const float nextSinB = sinB * cosDb + cosB * sinDb;
+            const float nextCosB = cosB * cosDb - sinB * sinDb;
+            sinA = nextSinA;
+            cosA = nextCosA;
+            sinB = nextSinB;
+            cosB = nextCosB;
         }
 
         p.armUpperAngle[s] = WrapAngle(a);

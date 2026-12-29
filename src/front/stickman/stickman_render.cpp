@@ -171,21 +171,40 @@ void DrawStickmanWithLook(const World& world, const Actor& actor, float alpha, c
     const float headScreenR = std::max(2.0f, t.headRadius * cam.zoom);
 
     auto DrawBodyBones = [&](float bodyThickness, float armThickness, Color color) {
+        // 线段与关节点分离绘制：每个关节点只画一次圆帽，避免相邻骨骼端点重复叠画。
+        auto Line = [&](Vec2 a, Vec2 b, float thickness) {
+            DrawLineEx(cam.ToScreen(a), cam.ToScreen(b), thickness, color);
+        };
+        auto Joint = [&](Vec2 p, float thickness) {
+            DrawFilledCircle(cam.ToScreen(p), thickness * 0.5f, color);
+        };
         // Legs: outward thighs + vertical-ish shins from symmetric IK.
         // 布娃娃断腿后 hipL/hipR 指向随断腿飞出的根部节点，画成与躯干分离的整条腿。
-        DrawBone(cam, skel.hipL, skel.kneeL, bodyThickness, color);
-        DrawBone(cam, skel.kneeL, skel.footL, bodyThickness, color);
-        DrawBone(cam, skel.hipR, skel.kneeR, bodyThickness, color);
-        DrawBone(cam, skel.kneeR, skel.footR, bodyThickness, color);
+        Line(skel.hipL, skel.kneeL, bodyThickness);
+        Line(skel.kneeL, skel.footL, bodyThickness);
+        Line(skel.hipR, skel.kneeR, bodyThickness);
+        Line(skel.kneeR, skel.footR, bodyThickness);
 
         // Torso.
-        DrawBone(cam, skel.hip, skel.neck, bodyThickness, color);
+        Line(skel.hip, skel.neck, bodyThickness);
 
         // Arms: double-pendulum upper arm + forearm segments attached to the torso shoulder.
-        DrawBone(cam, skel.shoulderL, skel.elbowL, armThickness, color);
-        DrawBone(cam, skel.elbowL, skel.handL, armThickness, color);
-        DrawBone(cam, skel.shoulderR, skel.elbowR, armThickness, color);
-        DrawBone(cam, skel.elbowR, skel.handR, armThickness, color);
+        Line(skel.shoulderL, skel.elbowL, armThickness);
+        Line(skel.elbowL, skel.handL, armThickness);
+        Line(skel.shoulderR, skel.elbowR, armThickness);
+        Line(skel.elbowR, skel.handR, armThickness);
+
+        Joint(skel.footL, bodyThickness);
+        Joint(skel.kneeL, bodyThickness);
+        Joint(skel.footR, bodyThickness);
+        Joint(skel.kneeR, bodyThickness);
+        Joint(skel.hip, bodyThickness);
+        Joint(skel.neck, bodyThickness);
+        Joint(skel.shoulder, armThickness);
+        Joint(skel.elbowL, armThickness);
+        Joint(skel.handL, armThickness);
+        Joint(skel.elbowR, armThickness);
+        Joint(skel.handR, armThickness);
     };
 
     // 浅蓝背景上的白色尸体对比度很低：只在死亡渐白时加一圈淡灰蓝描边，

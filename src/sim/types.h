@@ -84,6 +84,11 @@ constexpr int MAP_MIN_H = 1;
 constexpr int MAP_W = MAP_MAX_W;
 constexpr int MAP_H = MAP_MAX_H;
 constexpr int TILE_SIZE = 32;
+constexpr float kInvTileSize = 1.0f / static_cast<float>(TILE_SIZE);
+// 世界坐标 -> 所在格子下标（向下取整）。32 为 2 的幂，乘倒数与除 32 位结果相同。
+inline int TileFloor(float v) {
+    return FloorToInt(v * kInvTileSize);
+}
 
 // Actor root reference extent (world units, sim Y axis points up).
 // ACTOR_HALF_H is the distance from actor.pos down to the feet; body collisions
@@ -326,8 +331,9 @@ inline float MapEntityPrevVisualAngle(const MapEntity& entity) {
 // 轴对齐盒与旋转矩形（实体中心、旋转角、半尺寸）的分离轴重叠测试。
 inline bool OrientedRectOverlapsBox(Vec2 rectCenter, float rectAngle, Vec2 rectHalf,
                                     Vec2 boxCenter, Vec2 boxHalf) {
-    const float c = std::cos(rectAngle);
-    const float s = std::sin(rectAngle);
+    float s = 0.0f;
+    float c = 1.0f;
+    CachedSinCos(rectAngle, s, c);
     const Vec2 rectAxisX{c, s};
     const Vec2 rectAxisY{-s, c};
     const Vec2 delta = boxCenter - rectCenter;
@@ -345,6 +351,11 @@ inline bool OrientedRectOverlapsBox(Vec2 rectCenter, float rectAngle, Vec2 rectH
 }
 
 inline bool MapEntityContainsPoint(const MapEntity& entity, Vec2 point, float pad) {
+    // 先用维护好的紧致 AABB 做宽相剔除，旋转/附着实体远离查询点时不再做旋转三角函数。
+    if (point.x < entity.min.x - pad || point.x > entity.max.x + pad ||
+        point.y < entity.min.y - pad || point.y > entity.max.y + pad) {
+        return false;
+    }
     const Vec2 center = MapEntityVisualCenter(entity);
     const Vec2 half = MapEntityVisualHalfExtents(entity);
     const float angle = MapEntityVisualAngle(entity);
@@ -352,11 +363,20 @@ inline bool MapEntityContainsPoint(const MapEntity& entity, Vec2 point, float pa
         return std::fabs(point.x - center.x) < half.x + pad &&
                std::fabs(point.y - center.y) < half.y + pad;
     }
-    const Vec2 local = Rotate(point - center, -angle);
+    float s = 0.0f;
+    float c = 1.0f;
+    CachedSinCos(-angle, s, c);
+    const Vec2 rel = point - center;
+    const Vec2 local{rel.x * c - rel.y * s, rel.x * s + rel.y * c};
     return std::fabs(local.x) < half.x + pad && std::fabs(local.y) < half.y + pad;
 }
 
 inline bool MapEntityOverlapsBox(const MapEntity& entity, Vec2 boxCenter, Vec2 boxHalf) {
+    // 紧致 AABB 宽相：多数实体/查询点相距较远时直接返回。
+    if (boxCenter.x + boxHalf.x < entity.min.x || boxCenter.x - boxHalf.x > entity.max.x ||
+        boxCenter.y + boxHalf.y < entity.min.y || boxCenter.y - boxHalf.y > entity.max.y) {
+        return false;
+    }
     const Vec2 center = MapEntityVisualCenter(entity);
     const Vec2 half = MapEntityVisualHalfExtents(entity);
     const float angle = MapEntityVisualAngle(entity);
@@ -478,14 +498,23 @@ struct TileMap {
     int entityCount = 0;
 
     // 由 RebuildTileCaches 生成的只读派生索引（POD，随 World 快照复制）：
-    // 每列实体/单向平台所在行位图（MAP_MAX_H <= 32）与移动平台/旋转板实体位掩码，
+    // 每列/每行实体与单向平台位图（MAP_MAX_H/W <= 32）与移动平台/旋转板/特殊地形实体位掩码，
     // 让子弹/身体碰撞不再逐格或遍历全部实体扫描空行/无关实体。
     uint32_t solidRowsByColumn[MAP_MAX_W] = {};
     uint32_t oneWayRowsByColumn[MAP_MAX_W] = {};
+    uint64_t solidColsByRow[MAP_MAX_H] = {};
+    uint64_t oneWayColsByRow[MAP_MAX_H] = {};
     uint32_t movingPlatformMask = 0;
     uint32_t rotatingBoardMask = 0;
+    uint32_t iceEntityMask = 0;
+    uint32_t honeyEntityMask = 0;
+    uint32_t accelLaneMask = 0;
+    // 旋转板当前角度的碰撞帧缓存：每 tick 由 StepMapEntities 更新一次，
+    // 多个碰撞查询复用，避免在身体节点/Ragdoll 循环里重复 sin/cos。
+    RotatingBoardCollisionFrame rotatingBoardFrames[MAX_MAP_ENTITIES] = {};
 };
-static_assert(MAP_MAX_H <= 32, "TileMap row masks assume MAP_MAX_H <= 32");
+static_assert(MAP_MAX_H <= 32 && MAP_MAX_W <= 64,
+              "TileMap row/column masks assume MAP_MAX_H <= 32 and MAP_MAX_W <= 64");
 static_assert(std::is_trivially_copyable_v<TileMap>, "TileMap must stay trivially copyable");
 
 inline int GatherActiveEntityIndices(const TileMap& map, uint32_t mask, int* outIndices) {
@@ -508,11 +537,10 @@ inline int GatherRotatingBoardCollisionFrames(const TileMap& map,
     while (mask != 0u) {
         const int i = std::countr_zero(mask);
         mask &= mask - 1u;
-        const MapEntity& entity = map.entities[i];
-        if (entity.active == 0) {
+        if (map.entities[i].active == 0) {
             continue;
         }
-        outFrames[count++] = MakeRotatingBoardCollisionFrame(entity, i);
+        outFrames[count++] = map.rotatingBoardFrames[i];
     }
     return count;
 }
@@ -670,6 +698,10 @@ struct World {
 
     // D9 武器技能实体（POD 固定容量池）。
     SkillEntity skillEntities[MAX_SKILL_ENTITIES] = {};
+    // 技能实体活跃位图（派生索引，随 World 快照复制）：SpawnSkillEntity 置位，
+    // StepSkillEntities 开始时按 active 重算；查询时跳过空槽/已失活槽位。
+    uint64_t skillActiveLo = 0;
+    uint64_t skillActiveHi = 0;
 };
 static_assert(std::is_trivially_copyable_v<World>, "World must stay trivially copyable (no pointers/vectors)");
 

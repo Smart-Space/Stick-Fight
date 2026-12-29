@@ -871,14 +871,44 @@ void DrawPoisonPuddle(const World& world, const SkillEntity& entity, Vec2 pos, c
     const float seed = static_cast<float>(entity.spawnTick) * 0.37f +
                        static_cast<float>(entity.ownerIndex) * 1.71f;
     constexpr int kBlobSegments = 18; // 毒液滩边缘分段数
+    // 固定 18 等分单位圆：每帧不再对每个顶点重复 sin/cos；
+    // 摆动项用三倍角/五倍角恒等式从基础正余弦推出。
+    struct BlobUnit {
+        float cosA[kBlobSegments];
+        float sinA[kBlobSegments];
+        float cos3[kBlobSegments];
+        float sin3[kBlobSegments];
+        float cos5[kBlobSegments];
+        float sin5[kBlobSegments];
+        BlobUnit() {
+            for (int i = 0; i < kBlobSegments; ++i) {
+                const float angle =
+                    kTwoPi * static_cast<float>(i) / static_cast<float>(kBlobSegments);
+                const float c = std::cos(angle);
+                const float s = std::sin(angle);
+                const float c2 = c * c;
+                const float s2 = s * s;
+                cosA[i] = c;
+                sinA[i] = s;
+                cos3[i] = c * (4.0f * c2 - 3.0f);
+                sin3[i] = s * (3.0f - 4.0f * s2);
+                cos5[i] = c * (16.0f * c2 * c2 - 20.0f * c2 + 5.0f);
+                sin5[i] = s * (16.0f * s2 * s2 - 20.0f * s2 + 5.0f);
+            }
+        }
+    };
+    static const BlobUnit kBlobUnit;
+    float seedSin = 0.0f, seedCos = 1.0f, seed5Sin = 0.0f, seed5Cos = 1.0f;
+    CachedSinCos(seed, seedSin, seedCos);
+    CachedSinCos(seed * 0.7f, seed5Sin, seed5Cos);
 
     auto buildBlob = [&](Vec2* points, float scale) {
         for (int i = 0; i < kBlobSegments; ++i) {
-            const float angle = kTwoPi * static_cast<float>(i) / static_cast<float>(kBlobSegments);
-            const float wobble = 1.0f + 0.09f * std::sin(angle * 3.0f + seed) +
-                                 0.055f * std::sin(angle * 5.0f - seed * 0.7f);
-            points[i] = {pos.x + std::cos(angle) * radius * wobble * scale,
-                         pos.y + std::sin(angle) * radius * wobble * scale * 0.80f};
+            const float wobble =
+                1.0f + 0.09f * (kBlobUnit.sin3[i] * seedCos + kBlobUnit.cos3[i] * seedSin) +
+                0.055f * (kBlobUnit.sin5[i] * seed5Cos - kBlobUnit.cos5[i] * seed5Sin);
+            points[i] = {pos.x + kBlobUnit.cosA[i] * radius * wobble * scale,
+                         pos.y + kBlobUnit.sinA[i] * radius * wobble * scale * 0.80f};
         }
     };
 
@@ -1688,6 +1718,14 @@ void DrawMagnetField(const World& world, const SkillEntity& entity, const Camera
 void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
                        const WorldRenderStyle* style) {
     const float a = Clamp(alpha, 0.0f, 1.0f);
+    // 视图裁剪范围（世界坐标）：镜头拉近时跳过屏幕外技能实体，减少无谓的顶点/三角形生成。
+    const float safeZoom = std::max(0.01f, cam.zoom);
+    const float viewHalfW = static_cast<float>(cam.screenW) * 0.5f / safeZoom;
+    const float viewHalfH = static_cast<float>(cam.screenH) * 0.5f / safeZoom;
+    const float viewMinX = cam.centerX - viewHalfW;
+    const float viewMaxX = cam.centerX + viewHalfW;
+    const float viewMinY = cam.centerY - viewHalfH;
+    const float viewMaxY = cam.centerY + viewHalfH;
     for (int i = 0; i < MAX_SKILL_ENTITIES; ++i) {
         const SkillEntity& entity = world.skillEntities[i];
         if (entity.active == 0) {
@@ -1696,6 +1734,27 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
         if (entity.kind == SKILL_ENTITY_MAGNET_ORB_HOMING && entity.spawnDelayTicks > 0 &&
             entity.ageTicks <= entity.spawnDelayTicks) {
             continue; // 延迟出膛期间隐藏
+        }
+        // 跨屏长条/折线类技能用完整路径绘制，不按中心点裁剪。
+        bool cullByCenter = true;
+        switch (entity.kind) {
+        case SKILL_ENTITY_LASER_LIGHTNING:
+        case SKILL_ENTITY_LASER_THIN:
+        case SKILL_ENTITY_LASER_ULT:
+        case SKILL_ENTITY_HAMMER_ULT:
+        case SKILL_ENTITY_BOW_LASER_ARROW:
+        case SKILL_ENTITY_MAGNET_FIELD:
+            cullByCenter = false;
+            break;
+        default:
+            break;
+        }
+        if (cullByCenter) {
+            const float extent = std::max(entity.radius, entity.length) + 96.0f;
+            if (entity.pos.x + extent < viewMinX || entity.pos.x - extent > viewMaxX ||
+                entity.pos.y + extent < viewMinY || entity.pos.y - extent > viewMaxY) {
+                continue;
+            }
         }
         const Vec2 pos = Lerp(entity.prevPos, entity.pos, a);
         switch (entity.kind) {

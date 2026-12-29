@@ -146,9 +146,13 @@ bool PoisonSweptCircleVsCircle(Vec2 start, Vec2 end, float radius, Vec2 center, 
 
 // 扫掠圆 vs 一个角色的身体节点：返回最早接触、体表接触点与从弹道指向身体的法向。
 bool FindPoisonActorHit(const World& world, const Actor& actor, Vec2 start, Vec2 end, float radius,
-                        float& outFraction, Vec2& outPoint, Vec2& outNormal) {
-    StickBody body{};
-    BuildStickBody(world, actor, {0.0f, 0.0f}, body);
+                        float& outFraction, Vec2& outPoint, Vec2& outNormal,
+                        const StickBody* cachedBody = nullptr) {
+    StickBody localBody{};
+    if (cachedBody == nullptr) {
+        BuildStickBody(world, actor, {0.0f, 0.0f}, localBody);
+    }
+    const StickBody& body = (cachedBody != nullptr) ? *cachedBody : localBody;
     const Vec2 segment = end - start;
     const float lenSq = LengthSq(segment);
     bool found = false;
@@ -250,8 +254,12 @@ bool FindPoisonWeaponHit(const World& world, const SkillEntity& entity, Vec2 sta
 
 // 毒药罐投射物综合碰撞：取角色 / 地形 / 手持武器中最早发生的接触。
 PoisonCollision TracePoisonCollision(const World& world, const SkillEntity& entity, Vec2 start,
-                                     Vec2 end) {
+                                     Vec2 end, StickBodyCache* actorBodies = nullptr) {
     PoisonCollision collision{};
+    const float sweepMinX = std::min(start.x, end.x) - entity.radius;
+    const float sweepMaxX = std::max(start.x, end.x) + entity.radius;
+    const float sweepMinY = std::min(start.y, end.y) - entity.radius;
+    const float sweepMaxY = std::max(start.y, end.y) + entity.radius;
     for (int actorIndex = 0; actorIndex < MAX_ACTORS; ++actorIndex) {
         if (actorIndex == entity.ownerIndex) {
             continue;
@@ -260,11 +268,21 @@ PoisonCollision TracePoisonCollision(const World& world, const SkillEntity& enti
         if (target.active == 0 || target.dead != 0) {
             continue;
         }
+        const StickBody* cachedBody = nullptr;
+        if (actorBodies != nullptr) {
+            StickBodyCache& cache = actorBodies[actorIndex];
+            RefreshStickBodyCacheCurrentPose(world, target, cache);
+            if (cache.maxX < sweepMinX || cache.minX > sweepMaxX || cache.maxY < sweepMinY ||
+                cache.minY > sweepMaxY) {
+                continue;
+            }
+            cachedBody = &cache.body;
+        }
         float fraction = 1.0f;
         Vec2 point{};
         Vec2 normal{};
         if (FindPoisonActorHit(world, target, start, end, entity.radius, fraction, point,
-                               normal) &&
+                               normal, cachedBody) &&
             (collision.kind == POISON_COLLISION_NONE || fraction < collision.fraction)) {
             collision.kind = POISON_COLLISION_ACTOR;
             collision.actorIndex = actorIndex;
@@ -288,9 +306,13 @@ PoisonCollision TracePoisonCollision(const World& world, const SkillEntity& enti
 
 // 圆形范围（毒液滩/毒物气团）vs 角色身体节点：返回重叠最深的体表接触点/法向。
 bool FindPoisonCircleBodyOverlap(const World& world, const Actor& actor, Vec2 center, float radius,
-                                 Vec2& outPoint, Vec2& outNormal) {
-    StickBody body{};
-    BuildStickBody(world, actor, {0.0f, 0.0f}, body);
+                                 Vec2& outPoint, Vec2& outNormal,
+                                 const StickBody* cachedBody = nullptr) {
+    StickBody localBody{};
+    if (cachedBody == nullptr) {
+        BuildStickBody(world, actor, {0.0f, 0.0f}, localBody);
+    }
+    const StickBody& body = (cachedBody != nullptr) ? *cachedBody : localBody;
     bool found = false;
     float bestDepth = 0.0f;
     for (int i = 0; i < body.count; ++i) {
@@ -400,7 +422,7 @@ void ConvertJarToCloud(SkillEntity& entity, Vec2 point) {
 
 // 毒液滩 / 毒物气团：同一连续接触每个目标只结算一次伤害；离开范围后清除掩码位，
 // 再次进入范围可再次造成伤害。
-void UpdatePoisonZone(World& world, SkillEntity& entity) {
+void UpdatePoisonZone(World& world, SkillEntity& entity, StickBodyCache* actorBodies = nullptr) {
     for (int ti = 0; ti < MAX_ACTORS; ++ti) {
         if (ti == entity.ownerIndex) {
             continue;
@@ -409,11 +431,25 @@ void UpdatePoisonZone(World& world, SkillEntity& entity) {
         if (target.active == 0 || target.dead != 0) {
             continue;
         }
+        const StickBody* cachedBody = nullptr;
+        if (actorBodies != nullptr) {
+            StickBodyCache& cache = actorBodies[ti];
+            RefreshStickBodyCacheCurrentPose(world, target, cache);
+            if (entity.pos.x + entity.radius < cache.minX ||
+                entity.pos.x - entity.radius > cache.maxX ||
+                entity.pos.y + entity.radius < cache.minY ||
+                entity.pos.y - entity.radius > cache.maxY) {
+                entity.hitMask = static_cast<uint8_t>(
+                    entity.hitMask & ~static_cast<uint8_t>(1u << ti));
+                continue;
+            }
+            cachedBody = &cache.body;
+        }
         const uint8_t bit = static_cast<uint8_t>(1u << ti);
         Vec2 point{};
         Vec2 normal{};
         if (!FindPoisonCircleBodyOverlap(world, target, entity.pos, entity.radius, point,
-                                         normal)) {
+                                         normal, cachedBody)) {
             entity.hitMask = static_cast<uint8_t>(entity.hitMask & ~bit);
             continue;
         }
@@ -439,7 +475,7 @@ void UpdatePoisonZone(World& world, SkillEntity& entity) {
     }
 }
 
-void UpdatePoisonProjectile(World& world, SkillEntity& entity) {
+void UpdatePoisonProjectile(World& world, SkillEntity& entity, StickBodyCache* actorBodies = nullptr) {
     const bool drop = entity.kind == SKILL_ENTITY_POISON_DROP;
     const bool ray = entity.kind == SKILL_ENTITY_POISON_RAY;
     const bool jar = entity.kind == SKILL_ENTITY_POISON_JAR;
@@ -451,7 +487,7 @@ void UpdatePoisonProjectile(World& world, SkillEntity& entity) {
 
     const Vec2 start = entity.pos;
     const Vec2 end = start + entity.vel * DT;
-    const PoisonCollision collision = TracePoisonCollision(world, entity, start, end);
+    const PoisonCollision collision = TracePoisonCollision(world, entity, start, end, actorBodies);
     if (collision.kind != POISON_COLLISION_NONE) {
         entity.pos = start + (end - start) * collision.fraction;
         if (ray) {
@@ -587,7 +623,7 @@ bool ActivatePoisonJarUltimate(World& world, int actorIndex, const StickSkeleton
     return true;
 }
 
-void UpdatePoisonJarSkillEntity(World& world, int entityIndex) {
+void UpdatePoisonJarSkillEntity(World& world, int entityIndex, StickBodyCache* actorBodies) {
     if (entityIndex < 0 || entityIndex >= MAX_SKILL_ENTITIES) {
         return;
     }
@@ -596,12 +632,12 @@ void UpdatePoisonJarSkillEntity(World& world, int entityIndex) {
         return;
     }
     if (entity.kind == SKILL_ENTITY_POISON_PUDDLE || entity.kind == SKILL_ENTITY_POISON_CLOUD) {
-        UpdatePoisonZone(world, entity);
+        UpdatePoisonZone(world, entity, actorBodies);
         return;
     }
     if (entity.kind == SKILL_ENTITY_POISON_DROP || entity.kind == SKILL_ENTITY_POISON_RAY ||
         entity.kind == SKILL_ENTITY_POISON_JAR) {
-        UpdatePoisonProjectile(world, entity);
+        UpdatePoisonProjectile(world, entity, actorBodies);
     }
 }
 

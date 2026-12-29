@@ -42,16 +42,6 @@ inline bool RagdollNodeMayHitSolidTile(const TileMap& map, int tx0, int tx1, int
     return false;
 }
 
-bool IsTileSolidForRagdoll(const World& world, int tx, int ty) {
-    if (tx < 0 || tx >= world.map.width || ty < 0) {
-        return true;
-    }
-    if (ty >= world.map.height) {
-        return false;
-    }
-    return world.map.solid[ty][tx] != 0 || world.map.oneWay[ty][tx] != 0;
-}
-
 // Circle vs tile box contact (same semantics as body collision).
 bool CircleTileContactR(Vec2 center, float radius, int tx, int ty, Vec2& outNormal,
                         float& outDepth) {
@@ -96,8 +86,12 @@ bool CircleTileContactR(Vec2 center, float radius, int tx, int ty, Vec2& outNorm
 }
 
 Vec2 ClampSpeed(Vec2 v, float maxSpeed) {
-    const float len = Length(v);
-    if (len > maxSpeed && len > 1e-5f) {
+    const float lenSq = LengthSq(v);
+    if (lenSq <= maxSpeed * maxSpeed) {
+        return v;
+    }
+    const float len = std::sqrt(lenSq);
+    if (len > 1e-5f) {
         return v * (maxSpeed / len);
     }
     return v;
@@ -132,10 +126,10 @@ bool ResolveNodeTiles(const World& world, RagdollNode& node, Vec2& outNormal,
     }
 
     for (int iter = 0; iter < 4; ++iter) {
-        int tx0 = static_cast<int>(std::floor((node.pos.x - r) / static_cast<float>(TILE_SIZE)));
-        int tx1 = static_cast<int>(std::floor((node.pos.x + r) / static_cast<float>(TILE_SIZE)));
-        int ty0 = static_cast<int>(std::floor((node.pos.y - r) / static_cast<float>(TILE_SIZE)));
-        int ty1 = static_cast<int>(std::floor((node.pos.y + r) / static_cast<float>(TILE_SIZE)));
+        int tx0 = TileFloor((node.pos.x - r));
+        int tx1 = TileFloor((node.pos.x + r));
+        int ty0 = TileFloor((node.pos.y - r));
+        int ty1 = TileFloor((node.pos.y + r));
         tx0 = std::max(tx0, 0);
         tx1 = std::min(tx1, world.map.width - 1);
         ty0 = std::max(ty0, 0);
@@ -144,24 +138,29 @@ bool ResolveNodeTiles(const World& world, RagdollNode& node, Vec2& outNormal,
         bool found = false;
         float bestDepth = 0.0f;
         Vec2 bestNormal{};
-        if (RagdollNodeMayHitSolidTile(world.map, tx0, tx1, ty0, ty1)) {
-        for (int ty = ty0; ty <= ty1; ++ty) {
-            for (int tx = tx0; tx <= tx1; ++tx) {
-                if (!IsTileSolidForRagdoll(world, tx, ty)) {
-                    continue;
-                }
-                Vec2 normal{};
-                float depth = 0.0f;
-                if (!CircleTileContactR(node.pos, r, tx, ty, normal, depth)) {
-                    continue;
-                }
-                if (!found || depth > bestDepth) {
-                    found = true;
-                    bestDepth = depth;
-                    bestNormal = normal;
+        if (tx0 <= tx1 && ty0 <= ty1 &&
+            RagdollNodeMayHitSolidTile(world.map, tx0, tx1, ty0, ty1)) {
+            const int colCount = tx1 - tx0 + 1;
+            const uint64_t colRange =
+                (colCount >= 64) ? ~0ull : (((1ull << colCount) - 1ull) << tx0);
+            for (int ty = ty0; ty <= ty1; ++ty) {
+                uint64_t cols =
+                    (world.map.solidColsByRow[ty] | world.map.oneWayColsByRow[ty]) & colRange;
+                while (cols != 0ull) {
+                    const int tx = std::countr_zero(cols);
+                    cols &= cols - 1ull;
+                    Vec2 normal{};
+                    float depth = 0.0f;
+                    if (!CircleTileContactR(node.pos, r, tx, ty, normal, depth)) {
+                        continue;
+                    }
+                    if (!found || depth > bestDepth) {
+                        found = true;
+                        bestDepth = depth;
+                        bestNormal = normal;
+                    }
                 }
             }
-        }
         }
         // D10：死亡布娃娃节点同样与移动平台碰撞。
         for (int pi = 0; pi < platformCount; ++pi) {
@@ -224,7 +223,7 @@ void AddConstraint(RagdollState& r, int a, int b, float stiffness = 1.0f) {
     c.a = static_cast<uint8_t>(a);
     c.b = static_cast<uint8_t>(b);
     c.restLength = std::max(0.01f, Length(delta));
-    c.stiffness = stiffness;
+    c.stiffness = Clamp(stiffness, 0.0f, 1.0f);
 }
 
 void SolveConstraintsOnce(RagdollState& r) {
@@ -237,8 +236,7 @@ void SolveConstraintsOnce(RagdollState& r) {
         if (len <= 1e-5f) {
             continue;
         }
-        const float stiffness = Clamp(c.stiffness, 0.0f, 1.0f);
-        const float diff = ((len - c.restLength) / len) * 0.5f * stiffness;
+        const float diff = ((len - c.restLength) / len) * 0.5f * c.stiffness;
         const Vec2 correction = delta * diff;
         na.pos += correction;
         nb.pos -= correction;
@@ -655,7 +653,7 @@ void RagdollTranslateSafely(World& world, Actor& actor, Vec2 delta) {
         return;
     }
     constexpr float kMaxStep = 4.0f;
-    const int steps = std::max(1, static_cast<int>(std::ceil(maxComp / kMaxStep)));
+    const int steps = std::max(1, CeilToInt(maxComp / kMaxStep));
     const Vec2 step = delta / static_cast<float>(steps);
     for (int i = 0; i < steps; ++i) {
         RagdollTranslate(actor, step);
