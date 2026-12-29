@@ -73,6 +73,32 @@ void EnforceThighSpreadLimit(const Tuning& t, StickPose& p, float maxHipY) {
     }
 }
 
+// 落地脚必须留在腿的可达范围内：窄空间碰撞/惯性会让脚被留在身体后面，
+// 若继续固定不动，步态会超过腿长并把整个人顶起、产生拉长和粘滞感。
+// 超出时沿地面把脚向前滑到可达边界，保证腿不被拉长且身体保持贴地。
+void ClampGroundedFeetReach(const Tuning& t, StickPose& p, float groundY) {
+    const float legLen = std::max(4.0f, t.legLen);
+    const float maxReach = std::max(0.0f, legLen - 1e-3f);
+    const float vertical = p.hip.y - groundY;
+    float horizReach = 0.0f;
+    if (vertical <= 0.0f) {
+        horizReach = maxReach;
+    } else if (vertical < maxReach) {
+        horizReach = std::sqrt(maxReach * maxReach - vertical * vertical);
+    }
+    auto ClampFoot = [&](Vec2& foot) {
+        foot.y = groundY;
+        const float dx = foot.x - p.hip.x;
+        if (dx > horizReach) {
+            foot.x = p.hip.x + horizReach;
+        } else if (dx < -horizReach) {
+            foot.x = p.hip.x - horizReach;
+        }
+    };
+    ClampFoot(p.footL);
+    ClampFoot(p.footR);
+}
+
 // 手臂静止姿态：上臂固定在躯干上、向外张开（沿用 D3 的张开角度），随躯干倾斜一起旋转。
 // outAngle[0] = 左臂，outAngle[1] = 右臂。
 void ArmRestUpperAngles(const Tuning& t, float torsoLean, float outAngle[2]) {
@@ -406,11 +432,15 @@ void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor,
         return std::min(configured, std::max(2, maxTicks));
     };
 
-    auto ComputeLandingTargetX = [&](bool movingNow, int side, float remaining) {
+    auto ComputeLandingTargetX = [&](bool movingNow, int side, int durationTicks,
+                                     float remaining) {
         float targetX = actor.pos.x + static_cast<float>(side) * spread;
         if (movingNow) {
             const float predictedLandingX = actor.pos.x + actor.vel.x * static_cast<float>(remaining) * DT;
-            const float landOffset = Clamp(static_cast<float>(side) * moveSpread, 
+            // 落脚点向运动前方带半步幅，让支撑脚在下一只脚摆动期间从身体前方
+            // 随身体后移，而不是从身体正下方被拖到腿长之外（后迈腿被拉长/粘滞）。
+            const float lead = actor.vel.x * static_cast<float>(durationTicks) * DT * 0.5f;
+            const float landOffset = Clamp(static_cast<float>(side) * moveSpread + lead,
                                            -maxHorizReach * 0.9f, maxHorizReach * 0.9f);
             targetX = predictedLandingX + landOffset;
         }
@@ -483,7 +513,7 @@ void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor,
         const float remaining =
             std::max(0.0f, static_cast<float>(p.stepDuration) - p.stepElapsed);
         // 摆腿过程中持续按当前速度修正落点，加速时也不会踩到身体后面。
-        p.stepTarget.x = ComputeLandingTargetX(movingNow, side, remaining);
+        p.stepTarget.x = ComputeLandingTargetX(movingNow, side, p.stepDuration, remaining);
         p.stepTarget.y = groundY;
 
         const float duration = static_cast<float>(std::max(1, p.stepDuration));
@@ -557,7 +587,7 @@ void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor,
     }
 
     const int side = useLeft ? -1 : 1;
-    const float targetX = ComputeLandingTargetX(moving, side, static_cast<float>(duration));
+    const float targetX = ComputeLandingTargetX(moving, side, duration, static_cast<float>(duration));
 
     p.stepActive = 1;
     p.stepFoot = useLeft ? 0 : 1;
@@ -1056,6 +1086,7 @@ void StepStickPose(World& world, int actorIndex) {
     if (grounded) {
         UpdateGroundedFeet(world, t, actor, p, groundY, justLanded, recovering);
         EnforceThighSpreadLimit(t, p, groundY + legLen * 0.96f);
+        ClampGroundedFeetReach(t, p, groundY);
     } else {
         UpdateAirFeet(t, actor, p, legLen, rootDelta);
         EnforceThighSpreadLimit(t, p, p.hip.y + legLen * 0.25f);

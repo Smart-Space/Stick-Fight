@@ -323,8 +323,8 @@ void BuildRagdollStickBody(const World& world, const Actor& actor, StickBody& ou
 
 } // namespace
 
-static void BuildAliveStickBodyNodes(const Tuning& t, const Actor& actor, const StickSkeleton& skel,
-                                     StickBody& out) {
+static void BuildAliveStickBodyNodes(const World& world, const Tuning& t, const Actor& actor,
+                                     const StickSkeleton& skel, StickBody& out) {
     out.count = 0;
     const float headR = std::max(1.5f, t.headRadius);
     const float torsoR = std::max(1.5f, t.torsoLen * 0.17f);
@@ -352,8 +352,21 @@ static void BuildAliveStickBodyNodes(const Tuning& t, const Actor& actor, const 
     // Legs: thigh + shin. Foot nodes rest on the pose foot point, but never above the
     // root foot line (pos.y - ACTOR_HALF_H + limbR) so air tuck does not shift ground contact.
     const float rootFootY = actor.pos.y - ACTOR_HALF_H;
-    const Vec2 ankleL = {skel.footL.x, std::min(skel.footL.y, rootFootY) + limbR};
-    const Vec2 ankleR = {skel.footR.x, std::min(skel.footR.y, rootFootY) + limbR};
+    bool onGroundFootLine = false;
+    if (std::fabs(actor.pose.bodyAngle) > 1e-4f &&
+        (skel.footL.y < rootFootY || skel.footR.y < rootFootY)) {
+        // 倾斜/回正时旋转后的脚可能低于贴地线。只要身下即将/已经接触地面
+        // （留出单帧最大下落距离，避免下落末帧缓存的脚节点扎进地面把根节点顶高），
+        // 脚碰撞点统一贴在根节点贴地线上，防止落地后被反复顶起。
+        onGroundFootLine = HasGroundSupportAtX(world, actor.pos.x, rootFootY) ||
+                           HasGroundSupportAtX(world, actor.pos.x, rootFootY - 12.0f);
+    }
+    const float footBaseL =
+        onGroundFootLine ? rootFootY : std::min(skel.footL.y, rootFootY);
+    const float footBaseR =
+        onGroundFootLine ? rootFootY : std::min(skel.footR.y, rootFootY);
+    const Vec2 ankleL = {skel.footL.x, footBaseL + limbR};
+    const Vec2 ankleR = {skel.footR.x, footBaseR + limbR};
     AddNode(out, Lerp(skel.hip, skel.kneeL, 0.55f), limbR, BODY_LEG, LIMB_LEG_THIGH, 0, 0.55f);
     AddNode(out, skel.kneeL, limbR, BODY_LEG, LIMB_LEG_THIGH, 0, 1.0f);
     AddNode(out, Lerp(skel.kneeL, ankleL, 0.55f), limbR, BODY_LEG, LIMB_LEG_SHIN, 0, 0.55f);
@@ -370,7 +383,7 @@ void BuildStickBodyFromSkeleton(const World& world, const Actor& actor, const St
         BuildRagdollStickBody(world, actor, out);
         return;
     }
-    BuildAliveStickBodyNodes(world.tune, actor, skel, out);
+    BuildAliveStickBodyNodes(world, world.tune, actor, skel, out);
 }
 
 void BuildStickBody(const World& world, const Actor& actor, Vec2 offset, StickBody& out) {
@@ -382,7 +395,7 @@ void BuildStickBody(const World& world, const Actor& actor, Vec2 offset, StickBo
     const Tuning& t = world.tune;
     StickSkeleton skel{};
     SolveStickSkeletonOffset(t, actor.pose, offset, skel);
-    BuildAliveStickBodyNodes(t, actor, skel, out);
+    BuildAliveStickBodyNodes(world, t, actor, skel, out);
 }
 
 namespace {
@@ -978,8 +991,9 @@ static BodyTileResult ResolveAliveBodyTilesInternal(World& world, Actor& actor, 
             const bool topSupport = (bestNormal.y > 0.45f);
             bool corrected = false;
             if (info.effInv > 1e-6f) {
-                const float correction = topSupport ? bestDepth : (bestDepth * 0.5f);
-                CorrectArmAngle(actor.pose, bestSide, info, correction);
+                // 侧面/底面也优先用手臂角度修正消除穿透；只折手不推根节点，
+                // 避免在窄墙边持续朝墙瞄准时每帧把整个人反向挤开（粘滞漂移）。
+                CorrectArmAngle(actor.pose, bestSide, info, bestDepth);
                 cache.valid = false;
                 if (info.rotNormal < 0.0f) {
                     const float restitution = Clamp(t.limbRestitution, 0.0f, 1.0f);
@@ -1024,13 +1038,14 @@ static BodyTileResult ResolveAliveBodyTilesInternal(World& world, Actor& actor, 
             }
         }
 
-        // 手臂侧面/底面接触时一半由角度修正、一半由根节点推出（人物被挤压）。
+        // 手臂撞击实体已由角度修正负责消除穿透，只有无法旋转修正时才推根节点；
+        // 否则贴墙持续朝墙瞄准时每帧都会把整个身体反向挤开，出现粘滞漂移。
         float rootPush = 1.0f;
         if (bestPart == BODY_ARM && bestNormal.y <= 0.45f) {
             const Tuning& t = world.tune;
             const ArmContactInfo info =
                 ComputeArmContact(t, actor.pose, bestSide, bestLimb, bestAlong, bestNormal);
-            rootPush = (info.effInv > 1e-6f) ? 0.5f : 1.0f;
+            rootPush = (info.effInv > 1e-6f) ? 0.0f : 1.0f;
         }
         actor.pos += bestNormal * (bestDepth * rootPush);
 
