@@ -8,19 +8,14 @@
 namespace sf::front::release_ui {
 
 // Player color palette shared by the menu and the in-match pause panel.
-struct ColorChoice {
-    const char* name;
-    Color color;
-};
-
-constexpr int kColorColumns = 4;
-constexpr int kColorRows = 2;
+constexpr int kColorColumns = 6;
+constexpr int kColorRows = 4;
 constexpr int kColorCount = kColorColumns * kColorRows;
+constexpr float kColorPalettePad = 10.0f;
 
-const ColorChoice& PlayerColorChoice(int index);
 Color PlayerColor(int index);
 
-// Layout count color swatches in a 4x2 grid, centered inside `area`.
+// Layout color swatches in a 6x4 palette grid, centered inside `area`.
 void LayoutColorSwatches(Rectangle area, Rectangle* outRects, float cellSize, float gapX, float gapY);
 int HitColorSwatch(const Rectangle* rects, Vector2 mouse);
 void DrawColorSwatches(const Rectangle* rects, int selected, Vector2 mouse, float s);

@@ -9,11 +9,13 @@ namespace sf::front::release_ui {
 
 namespace {
 
-const ColorChoice kPlayerColors[kColorCount] = {
-    {"Blue", {64, 132, 240, 255}},   {"Orange", {255, 150, 60, 255}},
-    {"Yellow", {245, 196, 64, 255}}, {"Green", {86, 196, 112, 255}},
-    {"Cyan", {64, 200, 214, 255}},   {"Purple", {174, 112, 232, 255}},
-    {"Pink", {240, 120, 170, 255}},  {"Lime", {150, 220, 80, 255}},
+const Color kPlayerColors[kColorCount] = {
+    {64, 132, 240, 255},  {255, 150, 60, 255},  {245, 196, 64, 255},  {86, 196, 112, 255},
+    {64, 200, 214, 255},  {174, 112, 232, 255}, {240, 120, 170, 255}, {150, 220, 80, 255},
+    {232, 72, 82, 255},   {255, 112, 96, 255},  {248, 172, 44, 255},  {76, 222, 160, 255},
+    {38, 170, 168, 255},  {92, 178, 250, 255},  {112, 104, 240, 255}, {226, 84, 204, 255},
+    {250, 100, 134, 255}, {186, 150, 252, 255}, {255, 188, 132, 255}, {96, 232, 226, 255},
+    {200, 58, 84, 255},   {40, 138, 224, 255},  {134, 82, 212, 255},  {44, 152, 106, 255},
 };
 
 constexpr Color kTextSecondary{84, 104, 134, 255};
@@ -98,14 +100,13 @@ Rectangle PopupScrollbarHit(Rectangle popup) {
 
 } // namespace
 
-const ColorChoice& PlayerColorChoice(int index) {
-    if (index < 0 || index >= kColorCount) {
-        index = 0;
+Color PlayerColor(int index) {
+    index %= kColorCount;
+    if (index < 0) {
+        index += kColorCount;
     }
     return kPlayerColors[index];
 }
-
-Color PlayerColor(int index) { return PlayerColorChoice(index).color; }
 
 void LayoutColorSwatches(Rectangle area, Rectangle* outRects, float cellSize, float gapX,
                          float gapY) {
@@ -142,18 +143,31 @@ void DrawColorSwatches(const Rectangle* rects, int selected, Vector2 mouse, floa
     if (rects == nullptr) {
         return;
     }
+    const Rectangle grid{rects[0].x, rects[0].y,
+                         rects[kColorCount - 1].x + rects[kColorCount - 1].width - rects[0].x,
+                         rects[kColorCount - 1].y + rects[kColorCount - 1].height - rects[0].y};
+    const Rectangle panel{grid.x - kColorPalettePad, grid.y - kColorPalettePad,
+                          grid.width + 2.0f * kColorPalettePad,
+                          grid.height + 2.0f * kColorPalettePad};
+    const Rectangle panelPx = Px(panel, s);
+    DrawRectangleRounded(panelPx, 0.12f, 14, Color{228, 240, 255, 165});
+    DrawRectangleRoundedLinesEx(panelPx, 0.12f, 14, std::max(1.0f, 1.2f * s),
+                                Color{170, 199, 233, 230});
+
     for (int i = 0; i < kColorCount; ++i) {
         const Rectangle cr = rects[i];
-        const Vector2 center{(cr.x + cr.width * 0.5f) * s, (cr.y + cr.height * 0.5f) * s};
-        const float radius = cr.width * 0.5f * s - 2.0f * s;
         const bool hover = PointInRect(mouse, cr);
-        DrawCircleV(center, radius, PlayerColor(i));
-        DrawCircleV({center.x - radius * 0.28f, center.y - radius * 0.34f}, radius * 0.24f, Color{255, 255, 255, 60});
+        const Rectangle tile{cr.x + 2.5f, cr.y + 2.5f, cr.width - 5.0f, cr.height - 5.0f};
+        const Rectangle tilePx = Px(tile, s);
+        DrawRectangleRounded(tilePx, 0.32f, 12, PlayerColor(i));
+        DrawRectangleRounded(
+            {tilePx.x + 2.0f * s, tilePx.y + 1.5f * s, tilePx.width - 4.0f * s,
+             tilePx.height * 0.32f},
+            0.36f, 8, Color{255, 255, 255, 44});
         if (i == selected) {
-            DrawRing(center, radius + 2.0f * s, radius + 4.5f * s, 0.0f, 360.0f, 36, Color{26, 66, 136, 255});
-            DrawRing(center, radius + 4.5f * s, radius + 6.2f * s, 0.0f, 360.0f, 36, Color{255, 255, 255, 235});
+            DrawRectangleRoundedLinesEx(tilePx, 0.32f, 12, 2.2f * s, Color{26, 66, 136, 255});
         } else if (hover) {
-            DrawRing(center, radius + 2.0f * s, radius + 4.0f * s, 0.0f, 360.0f, 36, Color{255, 255, 255, 190});
+            DrawRectangleRoundedLinesEx(tilePx, 0.32f, 12, 1.6f * s, Color{255, 255, 255, 235});
         }
     }
 }

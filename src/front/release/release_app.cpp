@@ -54,9 +54,7 @@ constexpr float kLanViewMargin = 160.0f;
 constexpr int kLanIntroHighlightTicks = 2 * TICK_RATE;
 
 constexpr int kColorCount = release_ui::kColorCount;
-using release_ui::ColorChoice;
 using release_ui::PlayerColor;
-using release_ui::PlayerColorChoice;
 
 struct ReleaseSettings {
     std::string name = "Player";
@@ -937,7 +935,7 @@ ReleaseMenuLayout ComputeMenuLayout(float lw, float lh, int weaponCount, bool bo
     L.nameBox = {contentX, L.leftCard.y + 40.0f, contentW, 36.0f};
 
     const float previewY = L.nameBox.y + L.nameBox.height + 14.0f;
-    constexpr float colorArea = 118.0f;
+    constexpr float colorArea = 214.0f;
     constexpr float weaponArea = 96.0f;
     const float previewAvail =
         L.leftCard.y + L.leftCard.height - pad - colorArea - weaponArea - previewY;
@@ -945,14 +943,17 @@ ReleaseMenuLayout ComputeMenuLayout(float lw, float lh, int weaponCount, bool bo
     L.preview = {contentX, previewY, contentW, previewH};
 
     const float colorLabelY = L.preview.y + L.preview.height + 12.0f;
-    constexpr float swatchSize = 36.0f;
-    constexpr float gapX = 20.0f;
-    constexpr float gapY = 12.0f;
+    constexpr float swatchSize = 30.0f;
+    constexpr float gapX = 10.0f;
+    constexpr float gapY = 8.0f;
+    constexpr float paletteH = 2.0f * release_ui::kColorPalettePad +
+                                static_cast<float>(release_ui::kColorRows) * swatchSize +
+                                static_cast<float>(release_ui::kColorRows - 1) * gapY;
     const float swatchY = colorLabelY + 24.0f;
-    const Rectangle swatchArea{contentX, swatchY, contentW,
-                               2.0f * swatchSize + gapY};
+    const Rectangle swatchArea{contentX, swatchY + release_ui::kColorPalettePad, contentW,
+                               paletteH - 2.0f * release_ui::kColorPalettePad};
     release_ui::LayoutColorSwatches(swatchArea, L.colors, swatchSize, gapX, gapY);
-    const float weaponLabelY = swatchY + 2.0f * swatchSize + gapY + 14.0f;
+    const float weaponLabelY = swatchY + paletteH + 14.0f;
     L.colorLabelY = colorLabelY;
     L.weaponLabelY = weaponLabelY;
     L.weaponButton = {contentX, weaponLabelY + 22.0f, contentW, 46.0f};
@@ -1194,20 +1195,25 @@ struct ReleasePauseLayout {
 ReleasePauseLayout ComputePauseLayout(float lw, float lh, int weaponCount) {
     ReleasePauseLayout P{};
     constexpr float w = 540.0f;
-    constexpr float h = 400.0f;
+    constexpr float h = 430.0f;
     P.card = {lw * 0.5f - w * 0.5f, lh * 0.5f - h * 0.5f, w, h};
     P.preview = {P.card.x + 24.0f, P.card.y + 92.0f, 150.0f, 192.0f};
     P.rightX = P.card.x + 196.0f;
     P.rightW = 320.0f;
     P.colorLabelY = P.card.y + 80.0f;
-    const Rectangle swatchArea{P.rightX, P.card.y + 100.0f, P.rightW, 72.0f};
-    release_ui::LayoutColorSwatches(swatchArea, P.swatches, 30.0f, 18.0f, 10.0f);
-    P.weaponLabelY = P.card.y + 214.0f;
-    P.weaponButton = {P.rightX, P.card.y + 238.0f, P.rightW, 44.0f};
+    constexpr float swatchSize = 26.0f;
+    constexpr float gapY = 7.0f;
+    const Rectangle swatchArea{
+        P.rightX, P.card.y + 98.0f + release_ui::kColorPalettePad, P.rightW,
+        static_cast<float>(release_ui::kColorRows) * swatchSize +
+            static_cast<float>(release_ui::kColorRows - 1) * gapY};
+    release_ui::LayoutColorSwatches(swatchArea, P.swatches, swatchSize, 10.0f, gapY);
+    P.weaponLabelY = P.card.y + 256.0f;
+    P.weaponButton = {P.rightX, P.card.y + 278.0f, P.rightW, 44.0f};
     P.weaponPopup = release_ui::ComputeWeaponPopup(P.weaponButton, weaponCount);
-    P.hintY = P.card.y + 294.0f;
-    P.continueBtn = {P.card.x + 36.0f, P.card.y + 332.0f, 226.0f, 44.0f};
-    P.exitBtn = {P.card.x + 278.0f, P.card.y + 332.0f, 226.0f, 44.0f};
+    P.hintY = P.card.y + 334.0f;
+    P.continueBtn = {P.card.x + 36.0f, P.card.y + 356.0f, 226.0f, 44.0f};
+    P.exitBtn = {P.card.x + 278.0f, P.card.y + 356.0f, 226.0f, 44.0f};
     return P;
 }
 
@@ -1224,14 +1230,6 @@ void DrawPauseModal(const ReleasePauseLayout& P, const release_ui::CustomizeUiSt
     DrawPreview(previewWorld, previewLook, P.preview, s);
 
     DrawTextLeft("COLOR", P.rightX, P.colorLabelY, 13.0f, kUiTextSecondary, s);
-    {
-        const ColorChoice& choice = PlayerColorChoice(settings.colorIndex);
-        const int fs = std::max(1, static_cast<int>(std::lround(13.0f * s)));
-        const int tw = MeasureText(choice.name, fs);
-        DrawText(choice.name,
-                 static_cast<int>(std::lround((P.rightX + P.rightW) * s)) - tw,
-                 static_cast<int>(std::lround(P.colorLabelY * s)), fs, kUiTextSecondary);
-    }
     release_ui::DrawColorSwatches(P.swatches, settings.colorIndex, mouse, s);
 
     DrawTextLeft("WEAPON", P.rightX, P.weaponLabelY, 13.0f, kUiTextSecondary, s);
@@ -1528,7 +1526,7 @@ void DrawLanRoomScene(const LanRoomLayout& L, const lan::Roster& roster, bool is
                              r.y + r.height * 0.40f + 30.0f, 11.5f, Color{160, 178, 200, 230}, s);
             continue;
         }
-        const Color color = PlayerColor(e.colorIndex & 7);
+        const Color color = PlayerColor(e.colorIndex);
         DrawRectangleRec(Px({r.x + 10.0f, r.y + 30.0f, r.width - 20.0f, 3.0f}, s),
                          Color{color.r, color.g, color.b, 180});
         DrawStickmanBust({(r.x + r.width * 0.5f) * s, (r.y + 108.0f) * s}, 42.0f * s, color);
@@ -1605,7 +1603,7 @@ void DrawLanStats(const lan::Roster& roster, const int32_t* kills, const int32_t
             DrawRectangleRounded(Px({ex - 3.0f, panelY + 4.0f, entryW + 6.0f, panelH - 8.0f}, s),
                                  0.16f, 8, Color{80, 140, 240, 62});
         }
-        const Color color = PlayerColor(e.colorIndex & 7);
+        const Color color = PlayerColor(e.colorIndex);
         DrawStickmanBust({(ex + 18.0f) * s, (panelY + panelH * 0.5f) * s}, 15.0f * s, color);
         DrawTextLeft(e.name, ex + 36.0f, panelY + 5.0f, 11.0f, color, s);
         char line[64];
@@ -3416,17 +3414,6 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
 
             DrawTextLeft("COLOR", menuLayout.leftCard.x + 18.0f, menuLayout.colorLabelY, 14.0f,
                          kUiTextSecondary, s);
-            {
-                const ColorChoice& choice = PlayerColorChoice(settings.colorIndex);
-                const int fs = std::max(1, static_cast<int>(std::lround(14.0f * s)));
-                const int tw = MeasureText(choice.name, fs);
-                DrawText(choice.name,
-                         static_cast<int>(
-                             std::lround((menuLayout.leftCard.x + menuLayout.leftCard.width - 18.0f) * s)) -
-                             tw,
-                         static_cast<int>(std::lround(menuLayout.colorLabelY * s)), fs,
-                         kUiTextSecondary);
-            }
             release_ui::DrawColorSwatches(menuLayout.colors, settings.colorIndex, mouse, s);
 
             DrawTextLeft("WEAPON", menuLayout.leftCard.x + 18.0f, menuLayout.weaponLabelY, 14.0f,
@@ -3662,7 +3649,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                     const int actorIndex = entry.actorIndex;
                     if (entry.connected != 0 && actorIndex >= 0 && actorIndex < MAX_ACTORS) {
                         style.overrideActorColor[actorIndex] = true;
-                        style.actorColors[actorIndex] = PlayerColor(entry.colorIndex & 7);
+                        style.actorColors[actorIndex] = PlayerColor(entry.colorIndex);
                     }
                 }
             } else if (sessionMode == SessionMode::LanClient && clientHasSnapshot) {
@@ -3671,7 +3658,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                     const int actorIndex = clientMeta.actorIndex[slot];
                     if (entry.connected != 0 && actorIndex >= 0 && actorIndex < MAX_ACTORS) {
                         style.overrideActorColor[actorIndex] = true;
-                        style.actorColors[actorIndex] = PlayerColor(entry.colorIndex & 7);
+                        style.actorColors[actorIndex] = PlayerColor(entry.colorIndex);
                     }
                 }
             }
