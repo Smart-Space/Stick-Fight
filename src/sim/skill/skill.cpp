@@ -1323,7 +1323,10 @@ void StepSkillEntities(World& world) {
 
     // 2) 技能实体推进与命中。
     // 同一 tick 内角色姿态仅在技能位移时整体平移/死亡时切换，身体缓存可跨实体复用。
-    StickBodyCache actorBodies[MAX_ACTORS] = {};
+    StickBodyCache actorBodies[MAX_ACTORS];
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        actorBodies[i].valid = false;
+    }
     for (int ei = 0; ei < MAX_SKILL_ENTITIES; ++ei) {
         SkillEntity& entity = world.skillEntities[ei];
         if (entity.active == 0) {

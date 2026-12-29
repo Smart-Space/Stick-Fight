@@ -119,6 +119,22 @@ set_target_properties(stickfight_bot_advance2 PROPERTIES
 )
 sf_set_target_flags(stickfight_bot_advance2)
 
+# --- D14 bot_master realtime search bot --------------------------------------
+add_library(stickfight_bot_master SHARED
+  src/bot_master/bot_master.cpp
+)
+target_include_directories(stickfight_bot_master PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_definitions(stickfight_bot_master PRIVATE SF_BOT_BUILD=1)
+target_link_libraries(stickfight_bot_master PRIVATE stickfight_sim)
+set_target_properties(stickfight_bot_master PROPERTIES
+  PREFIX ""
+  OUTPUT_NAME "bot_master"
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>/bots"
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>/bots"
+  ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib/$<CONFIG>"
+)
+sf_set_target_flags(stickfight_bot_master)
+
 # --- Headless weapon balance benchmark tool ----------------------------------
 # Runs deterministic bot-vs-bot matches without raylib and reports win score,
 # Wilson CI, Bradley-Terry rating, matchup matrix and process metrics.
@@ -128,7 +144,7 @@ add_executable(StickFightBalance
 )
 target_include_directories(StickFightBalance PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(StickFightBalance PRIVATE stickfight_sim ${CMAKE_DL_LIBS})
-add_dependencies(StickFightBalance stickfight_bot_default stickfight_bot_advance2)
+add_dependencies(StickFightBalance stickfight_bot_default stickfight_bot_advance2 stickfight_bot_master)
 sf_set_target_flags(StickFightBalance)
 if(WIN32)
   target_link_libraries(StickFightBalance PRIVATE ws2_32)
@@ -145,7 +161,7 @@ target_link_libraries(StickFight PRIVATE stickfight_sim stickfight_imgui raylib 
 if(WIN32)
   target_link_libraries(StickFight PRIVATE ws2_32 imm32 shell32)
 endif()
-add_dependencies(StickFight stickfight_bot_default stickfight_bot_advance2)
+add_dependencies(StickFight stickfight_bot_default stickfight_bot_advance2 stickfight_bot_master)
 sf_set_target_flags(StickFight)
 # The F1 debug/tuning panel and ImGui integration exist only in Debug builds.
 target_compile_definitions(StickFight PRIVATE

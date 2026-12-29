@@ -13,10 +13,11 @@ namespace sf {
 // --- Module function declarations (implemented in src/sim/*.cpp) ---
 
 // controller.cpp (D1-D2)
-void StepController(World& world, int actorIndex, InputCmd cmd);
+// 返回 true 表示控制器结束后仍需在碰撞阶段末尾补一次地形解算。
+bool StepController(World& world, int actorIndex, InputCmd cmd);
 
 // 角色之间的完全弹性碰撞（质量相同，动量守恒）。
-void ResolveActorCollisions(World& world);
+void ResolveActorCollisions(World& world, bool* needsTile = nullptr);
 
 // map.cpp (D1 ASCII, D10 Tiled .tmj)
 bool LoadMapAscii(TileMap& map, const char* path);

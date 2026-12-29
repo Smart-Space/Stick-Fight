@@ -97,14 +97,14 @@ void ClampActorToWorld(const World& world, Actor& a) {
 
 } // namespace
 
-void StepController(World& world, int actorIndex, InputCmd cmd) {
+bool StepController(World& world, int actorIndex, InputCmd cmd) {
     if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
-        return;
+        return false;
     }
 
     Actor& a = world.actors[actorIndex];
     if (a.active == 0 || a.dead != 0) {
-        return;
+        return false;
     }
 
     const Tuning& t = world.tune;
@@ -226,22 +226,41 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
     // 高速冲击/强击退时单 tick 位移可能超过一格墙厚：把整段位移拆成小步逐步
     // 解算，避免人物在一帧内直接穿过 1 格厚的墙体。撞墙时法向速度被清零、
     // 切向速度保留，因此人物会沿墙面滑动而不是嵌入或穿透。
+    // 安全上限：异常速度（如极端叠加/状态错误）不能让位移子步循环无限膨胀或
+    // 产生非有限坐标；正常机制（跳跃、冲刺、弹簧、击退、加速带）远低于此上限。
+    constexpr float kMaxMoveSpeed = 100000.0f;
     constexpr float kMaxMoveStep = 4.0f;
+    constexpr int kMaxMoveSteps = 256;
+    const float maxVelComp = std::max(std::fabs(a.vel.x), std::fabs(a.vel.y));
+    if (!std::isfinite(a.vel.x) || !std::isfinite(a.vel.y)) {
+        a.vel = {0.0f, 0.0f};
+    } else if (maxVelComp > kMaxMoveSpeed) {
+        const float scale = kMaxMoveSpeed / maxVelComp;
+        a.vel.x *= scale;
+        a.vel.y *= scale;
+    }
     a.onGround = 0;
     const float maxDisp = std::max(std::fabs(a.vel.x * mdt), std::fabs(a.vel.y * mdt));
-    const int moveSteps = std::max(1, static_cast<int>(std::ceil(maxDisp / kMaxMoveStep)));
+    const int rawMoveSteps =
+        std::max(1, static_cast<int>(std::ceil(maxDisp / kMaxMoveStep)));
+    const int moveSteps = std::min(rawMoveSteps, kMaxMoveSteps);
     const float subDt = mdt / static_cast<float>(moveSteps);
     bool groundedAny = false;
     float landImpact = 0.0f;
+    bool needsTile = false;
     for (int step = 0; step < moveSteps; ++step) {
         a.pos.x += a.vel.x * subDt;
         BodyTileResult res = ResolveActorBodyTiles(world, a);
         groundedAny = groundedAny || res.grounded;
         landImpact = std::max(landImpact, res.landImpact);
-        a.pos.y += a.vel.y * subDt;
-        res = ResolveActorBodyTiles(world, a);
-        groundedAny = groundedAny || res.grounded;
-        landImpact = std::max(landImpact, res.landImpact);
+        const float yDisp = a.vel.y * subDt;
+        if (yDisp != 0.0f || !res.settled) {
+            a.pos.y += yDisp;
+            res = ResolveActorBodyTiles(world, a);
+            groundedAny = groundedAny || res.grounded;
+            landImpact = std::max(landImpact, res.landImpact);
+        }
+        needsTile = !res.clean;
     }
 
     if (groundedAny) {
@@ -252,13 +271,18 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
         a.landingImpact = landImpact;
     }
 
+    const Vec2 posBeforeClamp = a.pos;
     ClampActorToWorld(world, a);
+    if (a.pos.x != posBeforeClamp.x || a.pos.y != posBeforeClamp.y) {
+        needsTile = true;
+    }
 
     a.prevButtons = cmd.buttons;
+    return needsTile;
 }
 
-void ResolveActorCollisions(World& world) {
-    ResolveActorBodyCollisions(world);
+void ResolveActorCollisions(World& world, bool* needsTile) {
+    ResolveActorBodyCollisions(world, needsTile);
 }
 
 } // namespace sf

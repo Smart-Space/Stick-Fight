@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 namespace sf {
 
@@ -76,7 +77,38 @@ inline float MoveToward(float current, float target, float maxDelta) {
 
 // Wrap an angle difference to [-kPi, kPi].
 // Missing this is the classic cause of arms taking the long way around.
+// 纯函数 sin/cos 的记忆化缓存：相同角度位模式返回与首次 std::sin/cos
+// 完全相同的位结果，适合每 tick 多条骨架/姿态重复使用同一组角度的热路径。
+inline void CachedSinCos(float x, float& outSin, float& outCos) {
+    struct Entry {
+        uint64_t tag;
+        float sinValue;
+        float cosValue;
+    };
+    static Entry cache[256] = {};
+    uint32_t bits = 0;
+    std::memcpy(&bits, &x, sizeof(bits));
+    const uint32_t mixed = bits ^ (bits >> 16) ^ (bits >> 8);
+    Entry& e = cache[mixed & 255u];
+    const uint64_t tag = static_cast<uint64_t>(bits) | (1ULL << 32);
+    if (e.tag == tag) {
+        outSin = e.sinValue;
+        outCos = e.cosValue;
+        return;
+    }
+    outSin = std::sin(x);
+    outCos = std::cos(x);
+    e.tag = tag;
+    e.sinValue = outSin;
+    e.cosValue = outCos;
+}
+
 inline float WrapAngle(float a) {
+    // 角度已在 [-pi, pi) 时无需 fmod：先加 pi 再减 pi 与 fmod 路径逐位一致；
+    // 越界角度才走 fmod，避免常见情况下的库函数调用。
+    if (a >= -kPi && a < kPi) {
+        return (a + kPi) - kPi;
+    }
     a = std::fmod(a + kPi, kTwoPi);
     if (a < 0.0f) {
         a += kTwoPi;

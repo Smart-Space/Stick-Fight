@@ -80,8 +80,9 @@ void ArmRestUpperAngles(const Tuning& t, float torsoLean, float outAngle[2]) {
     const float upperLen = armLen * 0.5f;
     const float outX = armLen * 0.32f; // 上臂外张幅度（与之前静止姿态一致）
     const float upperY = std::sqrt(std::max(0.0f, upperLen * upperLen - outX * outX));
-    const float c = std::cos(torsoLean);
-    const float s = std::sin(torsoLean);
+    float s = 0.0f;
+    float c = 0.0f;
+    CachedSinCos(torsoLean, s, c);
     // 与躯干 up=(sin,cos) 相同的顺时针旋转。
     auto Rot = [&](float x, float y) -> Vec2 {
         return {x * c + y * s, -x * s + y * c};
@@ -162,11 +163,15 @@ void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p, bool ho
     }
 
     // 上臂从躯干肩点出发：左右臂共用躯干上的同一个肩点，保证上臂与躯干连接。
-    const Vec2 upVec = {std::sin(p.torsoLean), std::cos(p.torsoLean)};
+    float leanS = 0.0f, leanC = 0.0f;
+    CachedSinCos(p.torsoLean, leanS, leanC);
+    const Vec2 upVec = {leanS, leanC};
     const Vec2 shoulderCenter = p.hip + upVec * (std::max(4.0f, t.torsoLen) * 0.86f);
     // WASD 指向是地图绝对坐标系角度。
     const float aimLocalAngle = WrapAngle(p.armAimAngle + p.bodyAngle);
-    const Vec2 aimDir = {std::cos(aimLocalAngle), std::sin(aimLocalAngle)};
+    float aimS = 0.0f, aimC = 0.0f;
+    CachedSinCos(aimLocalAngle, aimS, aimC);
+    const Vec2 aimDir = {aimC, aimS};
 
     float restUpper[2] = {};
     ArmRestUpperAngles(t, p.torsoLean, restUpper);
@@ -219,10 +224,13 @@ void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p, bool ho
             const int freeHand = 1 - weaponHand;
             const float torsoAxis = kPi * 0.5f - p.torsoLean; // 躯干向上轴的角度
             const float faceDir = (actor.facing >= 0) ? 0.0f : kPi;
-            const Vec2 horizTarget = shoulderCenter + Vec2{std::cos(faceDir), std::sin(faceDir)} * aimReach;
+            float faceS = 0.0f, faceC = 0.0f;
+            CachedSinCos(faceDir, faceS, faceC);
+            const Vec2 faceDirVec = {faceC, faceS};
+            const Vec2 horizTarget = shoulderCenter + faceDirVec * aimReach;
             Vec2 horizElbow{};
             SolveKnee(shoulderCenter, horizTarget, segLen, segLen,
-                      ElbowSignForAim({std::cos(faceDir), std::sin(faceDir)}, weaponHand), &horizElbow);
+                      ElbowSignForAim(faceDirVec, weaponHand), &horizElbow);
             const float horizUpper =
                 std::atan2(horizElbow.y - shoulderCenter.y, horizElbow.x - shoulderCenter.x);
             const float symUpper = 2.0f * torsoAxis - horizUpper;
@@ -285,16 +293,18 @@ void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p, bool ho
         // 在肩部参考系下按等效重力补偿基础姿态（含肩部加速度带来的惯性力），
         // 使目标姿态是精确平衡；运动的瞬态摆荡仍作为物理效果叠加。
         const float gEff = g + shoulderAccel.y;
-        const float compA = mA * segLen * (gEff * std::cos(restTargetA) - shoulderAccel.x * std::sin(restTargetA));
-        const float compB = m2 * segLen * (gEff * std::cos(restTargetB) - shoulderAccel.x * std::sin(restTargetB));
+        float restSinA = 0.0f, restCosA = 0.0f, restSinB = 0.0f, restCosB = 0.0f;
+        CachedSinCos(restTargetA, restSinA, restCosA);
+        CachedSinCos(restTargetB, restSinB, restCosB);
+        const float compA = mA * segLen * (gEff * restCosA - shoulderAccel.x * restSinA);
+        const float compB = m2 * segLen * (gEff * restCosB - shoulderAccel.x * restSinB);
 
         for (int step = 0; step < kSubSteps; ++step) {
-            const float sinA = std::sin(a);
-            const float cosA = std::cos(a);
-            const float sinB = std::sin(b);
-            const float cosB = std::cos(b);
-            const float sinRel = std::sin(a - b);
-            const float cosRel = std::cos(a - b);
+            float sinA = 0.0f, cosA = 0.0f, sinB = 0.0f, cosB = 0.0f;
+            float sinRel = 0.0f, cosRel = 0.0f;
+            CachedSinCos(a, sinA, cosA);
+            CachedSinCos(b, sinB, cosB);
+            CachedSinCos(a - b, sinRel, cosRel);
             const Vec2 tangA{-sinA, cosA};
             const Vec2 tangB{-sinB, cosB};
 
@@ -609,15 +619,16 @@ void ApplyTorsoImpulse(StickPose& pose, const Tuning& tune, Vec2 impulse, Vec2 c
     pose.torsoLeanVel = Clamp(pose.torsoLeanVel - torqueImpulse / inertia, -6.0f, 6.0f);
 }
 
-void SolveStickSkeleton(const Tuning& tune, const StickPose& pose, StickSkeleton& out) {
-    const Vec2 hip = pose.hip;
+static void SolveStickSkeletonInternal(const Tuning& tune, const StickPose& pose, Vec2 hip,
+                                       Vec2 footL, Vec2 footR, StickSkeleton& out) {
     out.hip = hip;
     out.hipL = hip;
     out.hipR = hip;
 
     // 全身翻滚/倾翻：先在身体局部坐标系解算，再绕髋部按 bodyAngle 顺时针旋转。
-    const float rotC = std::cos(pose.bodyAngle);
-    const float rotS = std::sin(pose.bodyAngle);
+    float rotS = 0.0f;
+    float rotC = 0.0f;
+    CachedSinCos(pose.bodyAngle, rotS, rotC);
     auto RotBody = [&](Vec2 p) -> Vec2 {
         const Vec2 d = p - hip;
         return {hip.x + d.x * rotC + d.y * rotS, hip.y - d.x * rotS + d.y * rotC};
@@ -629,16 +640,19 @@ void SolveStickSkeleton(const Tuning& tune, const StickPose& pose, StickSkeleton
     const float legSeg = legLen * 0.5f;
     const float signL = (pose.kneeMode == 0) ? -1.0f : static_cast<float>(pose.kneeMode);
     const float signR = (pose.kneeMode == 0) ? +1.0f : static_cast<float>(pose.kneeMode);
-    const Vec2 kneeL = SolveKnee(hip, pose.footL, legSeg, legSeg, signL, nullptr);
-    const Vec2 kneeR = SolveKnee(hip, pose.footR, legSeg, legSeg, signR, nullptr);
+    const Vec2 kneeL = SolveKnee(hip, footL, legSeg, legSeg, signL, nullptr);
+    const Vec2 kneeR = SolveKnee(hip, footR, legSeg, legSeg, signR, nullptr);
     out.kneeL = RotBody(kneeL);
     out.kneeR = RotBody(kneeR);
-    out.footL = RotBody(pose.footL);
-    out.footR = RotBody(pose.footR);
+    out.footL = RotBody(footL);
+    out.footR = RotBody(footR);
 
     const float torsoLen = std::max(4.0f, tune.torsoLen);
     const float headRadius = std::max(1.0f, tune.headRadius);
-    const Vec2 up = {std::sin(pose.torsoLean), std::cos(pose.torsoLean)};
+    float leanS = 0.0f;
+    float leanC = 0.0f;
+    CachedSinCos(pose.torsoLean, leanS, leanC);
+    const Vec2 up = {leanS, leanC};
     const Vec2 neck = hip + up * torsoLen;
     const Vec2 head = neck + up * (headRadius * 0.82f);
     const Vec2 shoulder = hip + up * (torsoLen * 0.86f);
@@ -651,10 +665,16 @@ void SolveStickSkeleton(const Tuning& tune, const StickPose& pose, StickSkeleton
 
     // 双臂：上臂与小臂按双摆模拟的绝对角度绘制（角度随躯干一起翻滚）。
     const float armSeg = std::max(4.0f, tune.armLen) * 0.5f;
-    const Vec2 upperL = {std::cos(pose.armUpperAngle[0]), std::sin(pose.armUpperAngle[0])};
-    const Vec2 foreL = {std::cos(pose.armForeAngle[0]), std::sin(pose.armForeAngle[0])};
-    const Vec2 upperR = {std::cos(pose.armUpperAngle[1]), std::sin(pose.armUpperAngle[1])};
-    const Vec2 foreR = {std::cos(pose.armForeAngle[1]), std::sin(pose.armForeAngle[1])};
+    float upperLS = 0.0f, upperLC = 0.0f, foreLS = 0.0f, foreLC = 0.0f;
+    float upperRS = 0.0f, upperRC = 0.0f, foreRS = 0.0f, foreRC = 0.0f;
+    CachedSinCos(pose.armUpperAngle[0], upperLS, upperLC);
+    CachedSinCos(pose.armForeAngle[0], foreLS, foreLC);
+    CachedSinCos(pose.armUpperAngle[1], upperRS, upperRC);
+    CachedSinCos(pose.armForeAngle[1], foreRS, foreRC);
+    const Vec2 upperL = {upperLC, upperLS};
+    const Vec2 foreL = {foreLC, foreLS};
+    const Vec2 upperR = {upperRC, upperRS};
+    const Vec2 foreR = {foreRC, foreRS};
     const Vec2 elbowL = shoulder + upperL * armSeg;
     const Vec2 handL = elbowL + foreL * armSeg;
     const Vec2 elbowR = shoulder + upperR * armSeg;
@@ -663,6 +683,16 @@ void SolveStickSkeleton(const Tuning& tune, const StickPose& pose, StickSkeleton
     out.handL = RotBody(handL);
     out.elbowR = RotBody(elbowR);
     out.handR = RotBody(handR);
+}
+
+void SolveStickSkeleton(const Tuning& tune, const StickPose& pose, StickSkeleton& out) {
+    SolveStickSkeletonInternal(tune, pose, pose.hip, pose.footL, pose.footR, out);
+}
+
+void SolveStickSkeletonOffset(const Tuning& tune, const StickPose& pose, Vec2 offset,
+                              StickSkeleton& out) {
+    SolveStickSkeletonInternal(tune, pose, pose.hip + offset, pose.footL + offset,
+                               pose.footR + offset, out);
 }
 
 Vec2 SolveStickCenterOfMass(const Tuning& tune, const StickSkeleton& s) {
@@ -794,15 +824,14 @@ void StepStickPose(World& world, int actorIndex) {
     float supportMaxX = 0.0f;
     bool hasSupport = false;
     Vec2 com{};
-    {
-        StickPose candidate = p;
-        candidate.hip += rootDelta;
-        candidate.footL += rootDelta;
-        candidate.footR += rootDelta;
+    if (rawGrounded) {
         StickSkeleton candidateSkel{};
-        SolveStickSkeleton(t, candidate, candidateSkel);
+        SolveStickSkeletonOffset(t, p, rootDelta, candidateSkel);
         com = SolveStickCenterOfMass(t, candidateSkel);
-        hasSupport = CollectActorSupportContacts(world, actor, rootDelta, 1.0f, supportMinX, supportMaxX);
+        StickBody candidateBody{};
+        BuildStickBodyFromSkeleton(world, actor, candidateSkel, candidateBody);
+        hasSupport = CollectActorSupportContactsBody(world, candidateBody, 1.0f,
+                                                    supportMinX, supportMaxX);
     }
 
     p.hip += rootDelta;

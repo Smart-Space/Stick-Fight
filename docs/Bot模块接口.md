@@ -76,6 +76,22 @@ uint8_t SfBotThink(SfBotHandle, const sf::World* world, const SfBotParams* param
   `SkillTravelTicks` 等武器表；`SfBotParams` 四个参数的界面含义与默认模块一致
   （`useSkills=0` 时只使用普通攻击）。
 
+## 搜索式 bot_master
+
+`src/bot_master/bot_master.cpp`（CMake 目标 `stickfight_bot_master`，产物
+`build/bin/<Config>/bots/bot_master.dll`，模块名 `bot_master`）。
+
+- **执行器**：`src/bot_master/master_driver.h` + `src/bot_master/master_intent.h` 的 20 个
+  组合动作（5 类机动 × 4 类战斗承诺）；驱动完成导航/碰撞/跳跃/瞄准/技能释放，普通攻击、
+  瞄准、起跳落点与会扫到队友的姿势均由 `MakeButtonsTeamSafe` 等逻辑硬规避队友，技能与
+  普通攻击均尽量不误伤同队角色。远程武器对近战敌人采用安全射程带站定输出与命中击退循环，
+  技能带地形遮挡检查、贴身近距放宽和空中可用性；普通攻击与技能均按确定性启发式瞄准/释放。
+- **实时决策核心**：`src/bot_master/master_realtime.h`。每 6 tick（10Hz）复制当前 `World`
+  快照，对合法组合动作做固定预算的两阶段搜索：全部候选先做 6 tick 粗筛（commit 6 tick +
+  rollout 6 tick），再对前 2 名做 42 tick 精筛，累计轨迹血量差、期望距离、危险度（含飞行
+  弹药前瞻与近战威胁）与终局胜负评分选动作。只针对一个敌人（`FindTarget` 优先不同队玩家
+  Actor 0，否则最近不同队存活目标），同队角色不参与胜负判定并由执行器保证普通攻击不误伤
+  队友。
 ## 加载与替换
 
 宿主依次扫描：exe 所在目录的 `bots/`、项目根目录的 `bots/`、当前工作目录的 `bots/`，

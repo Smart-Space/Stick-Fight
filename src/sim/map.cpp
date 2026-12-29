@@ -451,8 +451,8 @@ Vec2 EntityInitialCenter(const MapEntity& entity) {
 // min/max 只作为当前旋转后 AABB（广相、渲染边界与通用显示使用）。
 void UpdateRotatingBoardGeometry(MapEntity& entity) {
     const Vec2 initialCenter = EntityInitialCenter(entity);
-    const float c = std::cos(entity.angle);
-    const float s = std::sin(entity.angle);
+    float s = 0.0f, c = 0.0f;
+    CachedSinCos(entity.angle, s, c);
     const Vec2 rel = initialCenter - entity.pivot;
     const Vec2 center{entity.pivot.x + (rel.x * c - rel.y * s),
                       entity.pivot.y + (rel.x * s + rel.y * c)};
@@ -486,8 +486,10 @@ void CarryActorsWithRotatingBoard(World& world, const MapEntity& board, float de
         return;
     }
     const Vec2 initialCenter = EntityInitialCenter(board);
-    const float c = std::cos(board.prevAngle);
-    const float s = std::sin(board.prevAngle);
+    float prevSin = 0.0f, prevCos = 0.0f;
+    CachedSinCos(board.prevAngle, prevSin, prevCos);
+    const float c = prevCos;
+    const float s = prevSin;
     const Vec2 prevRel = initialCenter - board.pivot;
     const Vec2 prevCenter{board.pivot.x + (prevRel.x * c - prevRel.y * s),
                           board.pivot.y + (prevRel.x * s + prevRel.y * c)};
@@ -498,8 +500,7 @@ void CarryActorsWithRotatingBoard(World& world, const MapEntity& board, float de
     bool deltaTrigReady = false;
     auto RotateDelta = [&](Vec2 v) -> Vec2 {
         if (!deltaTrigReady) {
-            dc = std::cos(deltaAngle);
-            ds = std::sin(deltaAngle);
+            CachedSinCos(deltaAngle, ds, dc);
             deltaTrigReady = true;
         }
         return {v.x * dc - v.y * ds, v.x * ds + v.y * dc};
@@ -562,8 +563,8 @@ void UpdateEntityAttachedToRotatingBoard(MapEntity& entity, const MapEntity& boa
                           (entity.baseMin.y + entity.baseMax.y) * 0.5f};
     const Vec2 baseHalf{(entity.baseMax.x - entity.baseMin.x) * 0.5f,
                         (entity.baseMax.y - entity.baseMin.y) * 0.5f};
-    const float dc = std::cos(delta);
-    const float ds = std::sin(delta);
+    float ds = 0.0f, dc = 0.0f;
+    CachedSinCos(delta, ds, dc);
     const Vec2 rel = baseCenter - board.pivot;
     const Vec2 center{board.pivot.x + (rel.x * dc - rel.y * ds),
                       board.pivot.y + (rel.x * ds + rel.y * dc)};
@@ -956,8 +957,8 @@ float EdgeAttachDistance(float ax0, float ay0, float ax1, float ay1, float bx0, 
 float EdgeAttachDistanceToRotatingBoard(const MapEntity& entity, const MapEntity& board) {
     const Vec2 initialCenter = EntityInitialCenter(board);
     const Vec2 center = board.pivot + Rotate(initialCenter - board.pivot, board.angle);
-    const float c = std::cos(board.angle);
-    const float s = std::sin(board.angle);
+    float s = 0.0f, c = 0.0f;
+    CachedSinCos(board.angle, s, c);
     const Vec2 axisX{c, s};
     const Vec2 axisY{-s, c};
     const Vec2 corners[4] = {
