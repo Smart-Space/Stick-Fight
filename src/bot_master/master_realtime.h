@@ -217,7 +217,6 @@ struct IncrementalCandidate {
     float score = 0.0f;
 
     void Reset() {
-        node = Node{};
         actionId = sf::MASTER_COMBO_NEUTRAL_ACTION;
         decisionTicks = 1;
         rolloutRemaining = 0;
@@ -327,8 +326,7 @@ struct SearchTask {
     int tiedCount = 0;
 
     void Reset() {
-        root = Node{};
-        ctx = SearchContext{};
+        // root/ctx/node 由 Start()/Begin() 完整覆盖，不清零整份快照。
         stage = Idle;
         done = false;
         resultAction = sf::MASTER_COMBO_NEUTRAL_ACTION;
@@ -586,6 +584,16 @@ public:
         auto MakeRoot = [&]() {
             Node root;
             root.world = world;
+            // 搜索只评估自身与唯一目标；同队队友不参与胜负判定，且驱动层已有
+            // 队友安全约束，因此搜索快照中冻结非焦点队友，避免为无关角色推进
+            // 控制器/姿态/碰撞。
+            const uint8_t selfTeam = world.match.actorTeam[actorIndex_];
+            for (int i = 0; i < sf::MAX_ACTORS; ++i) {
+                if (i != actorIndex_ && i != enemy &&
+                    world.match.actorTeam[i] == selfTeam) {
+                    root.world.actors[i].active = 0;
+                }
+            }
             root.learner = exec_;
             root.ticks = 0;
             root.trajectory = 0.0f;
