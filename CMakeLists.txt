@@ -119,12 +119,13 @@ set_target_properties(stickfight_bot_advance2 PROPERTIES
 )
 sf_set_target_flags(stickfight_bot_advance2)
 
-# --- D14 bot_master hybrid expert bot (adv2 executor + small MLP head) --------
+# --- D14 bot_master realtime search bot --------------------------------------
 add_library(stickfight_bot_master SHARED
   src/bot_master/bot_master.cpp
 )
 target_include_directories(stickfight_bot_master PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_definitions(stickfight_bot_master PRIVATE SF_BOT_BUILD=1)
+target_link_libraries(stickfight_bot_master PRIVATE stickfight_sim)
 set_target_properties(stickfight_bot_master PROPERTIES
   PREFIX ""
   OUTPUT_NAME "bot_master"
@@ -133,28 +134,6 @@ set_target_properties(stickfight_bot_master PROPERTIES
   ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib/$<CONFIG>"
 )
 sf_set_target_flags(stickfight_bot_master)
-
-# --- D13 headless training environment bridge (ctypes shared library) --------
-# Outputs build/bin/<Config>/train/stickfight_env.dll; Python side lives in
-# tools/train/stickfight_env.py. Only links stickfight_sim + nlohmann_json.
-add_library(stickfight_train_env SHARED
-  tools/train/env_lib.cpp
-  src/front/tuning_io.cpp
-)
-target_include_directories(stickfight_train_env PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  "${CMAKE_CURRENT_SOURCE_DIR}/tools/train"
-)
-target_link_libraries(stickfight_train_env PRIVATE stickfight_sim nlohmann_json::nlohmann_json)
-target_compile_definitions(stickfight_train_env PRIVATE SF_TRAIN_ENV_BUILD=1)
-set_target_properties(stickfight_train_env PROPERTIES
-  PREFIX ""
-  OUTPUT_NAME "stickfight_env"
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>/train"
-  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>/train"
-  ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib/$<CONFIG>"
-)
-sf_set_target_flags(stickfight_train_env)
 
 # --- Headless weapon balance benchmark tool ----------------------------------
 # Runs deterministic bot-vs-bot matches without raylib and reports win score,

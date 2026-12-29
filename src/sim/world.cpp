@@ -141,13 +141,19 @@ void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS],
     // D9 武器技能输入与高速冲击速度在角色控制器之前更新。
     StepSkillInput(world, cmds);
 
+    bool tileNeedsResolve[MAX_ACTORS] = {};
     for (int i = 0; i < MAX_ACTORS; ++i) {
         Actor& a = world.actors[i];
         if (a.active == 0 || a.dead != 0) {
             continue;
         }
         a.prevPos = a.pos;
-        StepController(world, i, cmds[i]);
+        tileNeedsResolve[i] = StepController(world, i, cmds[i]);
+    }
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        if (world.actors[i].active != 0 && world.actors[i].dead != 0) {
+            tileNeedsResolve[i] = true;
+        }
     }
 
     // D7：死亡布娃娃先积分并约束到地形，再参与角色/武器碰撞。
@@ -158,13 +164,11 @@ void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS],
         }
     }
 
-    ResolveActorCollisions(world);
+    ResolveActorCollisions(world, tileNeedsResolve);
 
     // 武器二级摆先用上一 tick 的手臂姿态推进，并在子步内与其他角色身体交换冲量，
     // 然后统一推进 StickPose（使所有根位移和冲量在姿态中同步生效）。
-    for (int i = 0; i < MAX_ACTORS; ++i) {
-        StepWeapon(world, i);
-    }
+    StepWeapons(world);
 
     for (int i = 0; i < MAX_ACTORS; ++i) {
         StepStickPose(world, i);

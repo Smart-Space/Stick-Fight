@@ -370,14 +370,14 @@ inline bool MapEntityOverlapsBox(const MapEntity& entity, Vec2 boxCenter, Vec2 b
 // 旋转板碰撞的预计算帧：同一 tick 内多个身体节点/扫掠点复用，避免在每个节点上
 // 重复 sin/cos，并可用紧致 AABB 做广相剔除。
 struct RotatingBoardCollisionFrame {
-    int index = -1;
-    Vec2 aabbMin{};
-    Vec2 aabbMax{};
-    Vec2 center{};
-    Vec2 axisX{};
-    Vec2 axisY{};
-    float hx = 0.0f;
-    float hy = 0.0f;
+    int index;
+    Vec2 aabbMin;
+    Vec2 aabbMax;
+    Vec2 center;
+    Vec2 axisX;
+    Vec2 axisY;
+    float hx;
+    float hy;
 };
 
 inline RotatingBoardCollisionFrame MakeRotatingBoardCollisionFrame(const MapEntity& entity,
@@ -388,8 +388,9 @@ inline RotatingBoardCollisionFrame MakeRotatingBoardCollisionFrame(const MapEnti
     frame.aabbMax = entity.max;
     frame.center = {(entity.min.x + entity.max.x) * 0.5f,
                     (entity.min.y + entity.max.y) * 0.5f};
-    const float c = std::cos(entity.angle);
-    const float s = std::sin(entity.angle);
+    float s = 0.0f;
+    float c = 0.0f;
+    CachedSinCos(entity.angle, s, c);
     frame.axisX = {c, s};
     frame.axisY = {-s, c};
     frame.hx = entity.halfExtents.x;

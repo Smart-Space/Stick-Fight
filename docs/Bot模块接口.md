@@ -76,28 +76,22 @@ uint8_t SfBotThink(SfBotHandle, const sf::World* world, const SfBotParams* param
   `SkillTravelTicks` 等武器表；`SfBotParams` 四个参数的界面含义与默认模块一致
   （`useSkills=0` 时只使用普通攻击）。
 
-## 混合式专家模块（bot_master）
+## 搜索式 bot_master
 
 `src/bot_master/bot_master.cpp`（CMake 目标 `stickfight_bot_master`，产物
-`build/bin/<Config>/bots/bot_master.dll`，模块名 `bot_master`）是 D14 混合式实现：
+`build/bin/<Config>/bots/bot_master.dll`，模块名 `bot_master`）。
 
-- 执行器：使用 `bot_master` 专用驱动 `src/bot_master/master_driver.h`（从 `adv2_core` 分叉并
-  独立演进，不再复用 `src/bot_advance2/adv2_core.h`；对手 `bot_advance2` 行为与难度保持不变），
-  通过 `src/bot_master/master_intent.h` 的 5 个高层动作调节 `rangeScale` / `engageBias` /
-  `evadeMode`（贴近压制、稳定贴近、标准距离强压近、中性、后撤/规避）。专用驱动包含：
-  全局收紧保持距离（0.65×）；规避只后退到 1.25×保持距离后停下继续输出；领先 ≥20 HP 时
-  进一步压近距离并忽略规避动作强制收尾；进阶跳跃预检/执行（分轴滑动碰撞、跳上高平台时
-  先垂直上升越过平台面再水平移动，支持单向平台/高台目标）；长时间无伤害僵局时允许向
-  障碍边缘靠近后再起跳；
-- 决策头：每 4 tick（15Hz）用最近 4 帧 `BuildBotObs` 观测做一次确定性 MLP 前向
-  （1036 → 128 → 128 → 5 类动作），其余 tick 保持同一高层意图；
-- 权重文件：默认查找模块同目录 `bot_master.bin`，也可用环境变量
-  `SF_BOT_MASTER_WEIGHTS` 指定；仅支持版本 4（5 动作）权重，文件缺失/格式不符/旧版本
-  权重时自动回退为中性意图；
-- 训练/导出：`tools/train/policy.py` 导出并读取版本 4 权重，
-  `tools/train/train_hybrid_1v1.py` 为可断点续训、可增量扩展地图/武器的 1v1 PPO 验证脚本，
-  支持 `--paired-ref` 在同批固定场景上输出逐局配对差；
-
+- **执行器**：`src/bot_master/master_driver.h` + `src/bot_master/master_intent.h` 的 20 个
+  组合动作（5 类机动 × 4 类战斗承诺）；驱动完成导航/碰撞/跳跃/瞄准/技能释放，普通攻击、
+  瞄准、起跳落点与会扫到队友的姿势均由 `MakeButtonsTeamSafe` 等逻辑硬规避队友，技能与
+  普通攻击均尽量不误伤同队角色。远程武器对近战敌人采用安全射程带站定输出与命中击退循环，
+  技能带地形遮挡检查、贴身近距放宽和空中可用性；普通攻击与技能均按确定性启发式瞄准/释放。
+- **实时决策核心**：`src/bot_master/master_realtime.h`。每 6 tick（10Hz）复制当前 `World`
+  快照，对合法组合动作做固定预算的两阶段搜索：全部候选先做 6 tick 粗筛（commit 6 tick +
+  rollout 6 tick），再对前 2 名做 42 tick 精筛，累计轨迹血量差、期望距离、危险度（含飞行
+  弹药前瞻与近战威胁）与终局胜负评分选动作。只针对一个敌人（`FindTarget` 优先不同队玩家
+  Actor 0，否则最近不同队存活目标），同队角色不参与胜负判定并由执行器保证普通攻击不误伤
+  队友。
 ## 加载与替换
 
 宿主依次扫描：exe 所在目录的 `bots/`、项目根目录的 `bots/`、当前工作目录的 `bots/`，

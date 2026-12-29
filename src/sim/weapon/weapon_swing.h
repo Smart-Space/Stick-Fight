@@ -39,6 +39,8 @@ void InitWeaponPose(const World& world, Actor& actor);
 // 不与地形格子碰撞，也不与持有者自身碰撞。
 // 必须在 StepStickPose 之前调用（使用上一 tick 的手臂姿态作为目标，位姿随后统一推进）。
 void StepWeapon(World& world, int actorIndex);
+// 同一 tick 内批量推进所有角色的武器，按角色顺序复用共享身体缓存。
+void StepWeapons(World& world);
 
 // 武器与一个动态圆形实体（技能特效 / 投射物等）的通用碰撞接口：
 // 命中时实体获得受武器力道放大的冲量，武器角度/角速度获得反作用。

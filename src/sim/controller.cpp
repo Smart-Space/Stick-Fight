@@ -97,14 +97,14 @@ void ClampActorToWorld(const World& world, Actor& a) {
 
 } // namespace
 
-void StepController(World& world, int actorIndex, InputCmd cmd) {
+bool StepController(World& world, int actorIndex, InputCmd cmd) {
     if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
-        return;
+        return false;
     }
 
     Actor& a = world.actors[actorIndex];
     if (a.active == 0 || a.dead != 0) {
-        return;
+        return false;
     }
 
     const Tuning& t = world.tune;
@@ -247,15 +247,20 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
     const float subDt = mdt / static_cast<float>(moveSteps);
     bool groundedAny = false;
     float landImpact = 0.0f;
+    bool needsTile = false;
     for (int step = 0; step < moveSteps; ++step) {
         a.pos.x += a.vel.x * subDt;
         BodyTileResult res = ResolveActorBodyTiles(world, a);
         groundedAny = groundedAny || res.grounded;
         landImpact = std::max(landImpact, res.landImpact);
-        a.pos.y += a.vel.y * subDt;
-        res = ResolveActorBodyTiles(world, a);
-        groundedAny = groundedAny || res.grounded;
-        landImpact = std::max(landImpact, res.landImpact);
+        const float yDisp = a.vel.y * subDt;
+        if (yDisp != 0.0f || !res.settled) {
+            a.pos.y += yDisp;
+            res = ResolveActorBodyTiles(world, a);
+            groundedAny = groundedAny || res.grounded;
+            landImpact = std::max(landImpact, res.landImpact);
+        }
+        needsTile = !res.clean;
     }
 
     if (groundedAny) {
@@ -266,13 +271,18 @@ void StepController(World& world, int actorIndex, InputCmd cmd) {
         a.landingImpact = landImpact;
     }
 
+    const Vec2 posBeforeClamp = a.pos;
     ClampActorToWorld(world, a);
+    if (a.pos.x != posBeforeClamp.x || a.pos.y != posBeforeClamp.y) {
+        needsTile = true;
+    }
 
     a.prevButtons = cmd.buttons;
+    return needsTile;
 }
 
-void ResolveActorCollisions(World& world) {
-    ResolveActorBodyCollisions(world);
+void ResolveActorCollisions(World& world, bool* needsTile) {
+    ResolveActorBodyCollisions(world, needsTile);
 }
 
 } // namespace sf

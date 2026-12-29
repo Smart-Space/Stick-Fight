@@ -99,6 +99,7 @@ def write_package(out_zip: Path, build_dir: Path, notices: str) -> None:
     bot_dlls = (
         release_dir / "bots" / "default_bot.dll",
         release_dir / "bots" / "bot_advance2.dll",
+        release_dir / "bots" / "bot_master.dll",
     )
     assets_dir = REPO_ROOT / "assets"
     config_dir = REPO_ROOT / "config" / "default"
@@ -107,8 +108,8 @@ def write_package(out_zip: Path, build_dir: Path, notices: str) -> None:
     map_editor_path = REPO_ROOT / "tools" / "map_editor.py"
     map_guide_path = REPO_ROOT / "docs" / "地图制作流程.md"
 
-    for path in (exe_path, *bot_dlls, assets_dir, config_dir, license_path, readme_path,
-                 map_editor_path, map_guide_path):
+    for path in (exe_path, *bot_dlls, assets_dir, config_dir, license_path,
+                 readme_path, map_editor_path, map_guide_path):
         if not path.exists():
             fail(f"missing required file or directory: {path}")
     check_gui_subsystem(exe_path)

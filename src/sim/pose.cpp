@@ -13,9 +13,10 @@ Vec2 SolveKnee(Vec2 hip, Vec2 foot, float l1, float l2, float kneeSign, Vec2* ou
     Vec2 delta = foot - hip;
     const float minReach = std::fabs(l1 - l2) + 1e-4f;
     const float maxReach = std::max(1e-4f, l1 + l2 - 1e-4f);
-    const float d = Clamp(Length(delta), minReach, maxReach);
+    const float deltaLen = Length(delta);
+    const float d = Clamp(deltaLen, minReach, maxReach);
 
-    Vec2 dir = Normalize(delta);
+    Vec2 dir = (deltaLen <= 1e-6f) ? Vec2{0.0f, 0.0f} : (delta / deltaLen);
     if (LengthSq(delta) <= 1e-8f) {
         dir = {0.0f, -1.0f};
     }

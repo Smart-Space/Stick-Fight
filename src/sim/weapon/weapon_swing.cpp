@@ -12,6 +12,12 @@
 
 namespace sf {
 
+int SampleHeldWeaponBodyWithDir(const WeaponTuning& wt, const WeaponPose& pose,
+                                const WeaponStrikeProfile& strike, float startRatio, float endRatio,
+                                int count, Vec2* outPoints, float* outRadii, float* outAlong,
+                                const Vec2* presetDir);
+
+
 namespace {
 
 // 武器碰撞采样节点数（沿握点到尖端分布）。
@@ -68,48 +74,60 @@ WeaponContactProfile MakeWeaponContactProfile(WeaponKind kind, const WeaponTunin
 // 武器当前姿态的采样点/AABB 缓存：姿态（角度、握点、长度/形状）不变时
 // 跨子步与迭代复用，避免重复 cos/sin 与采样点生成。
 struct WeaponSampleCache {
-    Vec2 points[kWeaponCollisionSampleCapacity] = {};
-    float radii[kWeaponCollisionSampleCapacity] = {};
-    float along[kWeaponCollisionSampleCapacity] = {};
-    uint8_t sampleDamaging[kWeaponCollisionSampleCapacity] = {};
-    Vec2 dir{1.0f, 0.0f};
-    Vec2 grip{};
-    float minX = 0.0f;
-    float maxX = 0.0f;
-    float minY = 0.0f;
-    float maxY = 0.0f;
-    float angle = 0.0f;
-    float length = 0.0f;
-    float collisionRadius = 0.0f;
-    float start = 0.0f;
-    float end = 0.0f;
-    float damageStart = 0.0f;
-    float damageEnd = 0.0f;
-    float radiusScale = 0.0f;
-    uint8_t shape = 0;
-    int count = 0;
-    bool valid = false;
+    Vec2 points[kWeaponCollisionSampleCapacity];
+    float radii[kWeaponCollisionSampleCapacity];
+    float along[kWeaponCollisionSampleCapacity];
+    uint8_t sampleDamaging[kWeaponCollisionSampleCapacity];
+    Vec2 dir;
+    Vec2 grip;
+    float minX;
+    float maxX;
+    float minY;
+    float maxY;
+    float angle;
+    float length;
+    float collisionRadius;
+    float start;
+    float end;
+    float damageStart;
+    float damageEnd;
+    float radiusScale;
+    uint8_t shape;
+    int count;
+    bool valid;
 };
+
+void PrepareWeaponSampleCache(const WeaponContactProfile& profile, WeaponSampleCache& cache) {
+    const WeaponTuning& wt = profile.tuning;
+    const WeaponStrikeProfile& strike = profile.strike;
+    cache.length = wt.length;
+    cache.collisionRadius = std::max(0.0f, wt.collisionRadius);
+    cache.start = profile.sampleStart;
+    cache.end = profile.sampleEnd;
+    cache.damageStart = profile.damageStart;
+    cache.damageEnd = profile.damageEnd;
+    cache.shape = static_cast<uint8_t>(strike.bodyShape);
+    cache.radiusScale = std::max(0.0f, strike.bodyRadiusScale);
+    cache.valid = false;
+}
 
 void RefreshWeaponSampleCache(const WeaponContactProfile& profile, const WeaponPose& pose,
                               WeaponSampleCache& cache) {
     const WeaponTuning& wt = profile.tuning;
     const WeaponStrikeProfile& strike = profile.strike;
-    const float collisionRadius = std::max(0.0f, wt.collisionRadius);
-    const float radiusScale = std::max(0.0f, strike.bodyRadiusScale);
-    const uint8_t shape = static_cast<uint8_t>(strike.bodyShape);
     if (cache.valid && cache.angle == pose.angle && cache.grip.x == pose.grip.x &&
-        cache.grip.y == pose.grip.y && cache.length == wt.length &&
-        cache.collisionRadius == collisionRadius && cache.start == profile.sampleStart &&
-        cache.end == profile.sampleEnd && cache.damageStart == profile.damageStart &&
-        cache.damageEnd == profile.damageEnd && cache.shape == shape &&
-        cache.radiusScale == radiusScale) {
+        cache.grip.y == pose.grip.y) {
         return;
     }
+    float angleS = 0.0f;
+    float angleC = 0.0f;
+    CachedSinCos(pose.angle, angleS, angleC);
+    const Vec2 dir = {angleC, angleS};
     const int sampleCount = strike.fullLengthBodyCollision ? kWeaponFullBodyCollisionSamples
                                                            : kWeaponCollisionSamples;
-    cache.count = SampleHeldWeaponBody(wt, pose, strike, profile.sampleStart, profile.sampleEnd,
-                                       sampleCount, cache.points, cache.radii, cache.along);
+    cache.count = SampleHeldWeaponBodyWithDir(wt, pose, strike, profile.sampleStart, profile.sampleEnd,
+                                              sampleCount, cache.points, cache.radii, cache.along,
+                                              &dir);
     const bool lineShape = (strike.bodyShape == WeaponBodyShape::Line);
     const float damageStartAlong = profile.damageStart * std::max(4.0f, wt.length);
     const float damageEndAlong = profile.damageEnd * std::max(4.0f, wt.length);
@@ -126,7 +144,7 @@ void RefreshWeaponSampleCache(const WeaponContactProfile& profile, const WeaponP
                     : 0;
         }
     }
-    cache.dir = {std::cos(pose.angle), std::sin(pose.angle)};
+    cache.dir = dir;
     const Vec2 first = cache.points[0];
     const float firstRadius = cache.radii[0];
     cache.minX = first.x - firstRadius;
@@ -143,14 +161,6 @@ void RefreshWeaponSampleCache(const WeaponContactProfile& profile, const WeaponP
     }
     cache.angle = pose.angle;
     cache.grip = pose.grip;
-    cache.length = wt.length;
-    cache.collisionRadius = collisionRadius;
-    cache.start = profile.sampleStart;
-    cache.end = profile.sampleEnd;
-    cache.damageStart = profile.damageStart;
-    cache.damageEnd = profile.damageEnd;
-    cache.shape = shape;
-    cache.radiusScale = radiusScale;
     cache.valid = true;
 }
 
@@ -160,12 +170,8 @@ void SolveActorSkeletonForWeapon(const World& world, const Actor& actor, StickSk
         SolveRagdollSkeleton(actor.ragdoll, 1.0f, out);
         return;
     }
-    StickPose local = actor.pose;
     const Vec2 offset = actor.pos - actor.prevPos;
-    local.hip += offset;
-    local.footL += offset;
-    local.footR += offset;
-    SolveStickSkeleton(world.tune, local, out);
+    SolveStickSkeletonOffset(world.tune, actor.pose, offset, out);
 }
 
 int WeaponHandIndex(const Actor& actor) {
@@ -218,6 +224,7 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
 
     for (int iter = 0; iter < iterations; ++iter) {
         bool anyContact = false;
+        RefreshWeaponSampleCache(profileA, wp, sampleCaches[ownerIndex]);
 
         // --- 1) 武器 vs 其他角色身体 ---
         for (int otherIndex = 0; otherIndex < MAX_ACTORS; ++otherIndex) {
@@ -229,13 +236,26 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
                 continue;
             }
 
+            {
+                const WeaponSampleCache& weaponPrev = sampleCaches[ownerIndex];
+                const StickBodyCache& cached = bodyCache[otherIndex];
+                if (cached.valid && cached.builtDead == other.dead && other.dead == 0) {
+                    const float shiftX = other.pos.x - cached.builtPos.x;
+                    const float shiftY = other.pos.y - cached.builtPos.y;
+                    if (weaponPrev.maxX < cached.minX + shiftX ||
+                        weaponPrev.minX > cached.maxX + shiftX ||
+                        weaponPrev.maxY < cached.minY + shiftY ||
+                        weaponPrev.minY > cached.maxY + shiftY) {
+                        continue;
+                    }
+                }
+            }
             RefreshStickBodyCache(world, other, bodyCache[otherIndex]);
             const StickBodyCache& bodyEntry = bodyCache[otherIndex];
             const StickBody& body = bodyEntry.body;
             if (body.count <= 0) {
                 continue;
             }
-            RefreshWeaponSampleCache(profileA, wp, sampleCaches[ownerIndex]);
             const WeaponSampleCache& weaponA = sampleCaches[ownerIndex];
             // 整把武器的 AABB 粗筛：不相交时无需逐节点测试。
             if (weaponA.maxX < bodyEntry.minX || weaponA.minX > bodyEntry.maxX ||
@@ -385,6 +405,7 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
             }
             const float deltaAngle = -(bestDepth / totalInv) * (j / inertiaA);
             wp.angle = WrapAngle(wp.angle + deltaAngle);
+            RefreshWeaponSampleCache(profileA, wp, sampleCaches[ownerIndex]);
 
             // 速度冲量：力道放大击飞冲量；对方获得 +n 冲量，武器获得绕握点的反作用力矩。
             const Vec2 comOther =
@@ -414,6 +435,8 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
         }
 
         // --- 2) 武器 vs 其他武器 ---
+        RefreshWeaponSampleCache(profileA, wp, sampleCaches[ownerIndex]);
+        bool ownerSamplesDirty = false;
         for (int otherIndex = 0; otherIndex < MAX_ACTORS; ++otherIndex) {
             if (otherIndex == ownerIndex) {
                 continue;
@@ -428,7 +451,10 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
             const float forceB = profileB.force;
 
             WeaponPose& owp = other.weaponPose;
-            RefreshWeaponSampleCache(profileA, wp, sampleCaches[ownerIndex]);
+            if (ownerSamplesDirty) {
+                RefreshWeaponSampleCache(profileA, wp, sampleCaches[ownerIndex]);
+                ownerSamplesDirty = false;
+            }
             RefreshWeaponSampleCache(profileB, owp, sampleCaches[otherIndex]);
             const WeaponSampleCache& weaponA = sampleCaches[ownerIndex];
             const WeaponSampleCache& weaponB = sampleCaches[otherIndex];
@@ -498,6 +524,7 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
                 Vec2 appliedB{};
                 if (owner.dead != 0) {
                     RagdollTranslateSafely(world, owner, pushA);
+                    bodyCache[ownerIndex].valid = false;
                     appliedA = pushA;
                 } else {
                     RefreshStickBodyCache(world, owner, bodyCache[ownerIndex]);
@@ -515,6 +542,7 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
                 }
                 wp.grip += appliedA;
                 owp.grip += appliedB;
+                ownerSamplesDirty = true;
                 touched[ownerIndex] = true;
                 touched[otherIndex] = true;
 
@@ -538,6 +566,7 @@ void ResolveWeaponContacts(World& world, int ownerIndex, bool (&touched)[MAX_ACT
             const float lambda = bestDepth / totalInv;
             wp.angle = WrapAngle(wp.angle - lambda * (jA / inertiaA));
             owp.angle = WrapAngle(owp.angle + lambda * (jB / inertiaB));
+            ownerSamplesDirty = true;
 
             // 速度冲量：武器 B 得 +n 冲量，武器 A 得 -n 反作用；
             // 推撞更主动的一方用其力道放大冲量。
@@ -573,27 +602,31 @@ void WeaponPhysicalSampleRange(const WeaponStrikeProfile& strike, float& outStar
     WeaponBladeSampleRange(strike, outStart, outEnd);
 }
 
-int SampleHeldWeaponBody(const WeaponTuning& wt, const WeaponPose& pose,
-                         const WeaponStrikeProfile& strike, float startRatio, float endRatio,
-                         int count, Vec2* outPoints, float* outRadii, float* outAlong) {
+int SampleHeldWeaponBodyWithDir(const WeaponTuning& wt, const WeaponPose& pose,
+                                const WeaponStrikeProfile& strike, float startRatio, float endRatio,
+                                int count, Vec2* outPoints, float* outRadii, float* outAlong,
+                                const Vec2* presetDir) {
     if (outPoints == nullptr || outRadii == nullptr || count <= 0) {
         return 0;
     }
     const float length = std::max(4.0f, wt.length);
     if (strike.bodyShape == WeaponBodyShape::Disc) {
-        // 圆盘武器（盾牌）：盾面以握点为圆心，整块圆面参与碰撞，只取一个圆形采样。
-        // 半径与抛掷飞盾的盾体半径同源（Length * bodyRadiusScale）。
         outPoints[0] = pose.grip;
         outRadii[0] = std::max(4.0f, length * std::max(0.0f, strike.bodyRadiusScale));
         if (outAlong != nullptr) {
-            outAlong[0] = 0.0f; // 法向过圆心，不产生绕握点的力臂
+            outAlong[0] = 0.0f;
         }
         return 1;
     }
+    Vec2 dir{};
+    if (presetDir != nullptr) {
+        dir = *presetDir;
+    } else {
+        float angleS = 0.0f, angleC = 0.0f;
+        CachedSinCos(pose.angle, angleS, angleC);
+        dir = {angleC, angleS};
+    }
     if (strike.bodyShape == WeaponBodyShape::PerpendicularLine) {
-        // 横向线段武器（弯弓）：采样点沿握点局部 +Y/-Y 展开，半长 = Length * bodyRadiusScale。
-        // 弓臂在瞄准方向两侧竖立，因此可格挡从正面/上下靠近的近战武器与投射物。
-        const Vec2 dir = {std::cos(pose.angle), std::sin(pose.angle)};
         const Vec2 side = {-dir.y, dir.x};
         const float halfSpan = length * std::max(0.0f, strike.bodyRadiusScale);
         const float radius = std::max(0.0f, wt.collisionRadius);
@@ -603,12 +636,11 @@ int SampleHeldWeaponBody(const WeaponTuning& wt, const WeaponPose& pose,
             outPoints[i] = pose.grip + side * offset;
             outRadii[i] = radius;
             if (outAlong != nullptr) {
-                outAlong[i] = 0.0f; // 力臂垂直于武器轴，碰撞解算直接使用采样点相对握点的向量
+                outAlong[i] = 0.0f;
             }
         }
         return count;
     }
-    const Vec2 dir = {std::cos(pose.angle), std::sin(pose.angle)};
     const float start = Clamp(startRatio, 0.0f, 1.0f);
     const float end = Clamp(endRatio, start, 1.0f);
     const float radius = std::max(0.0f, wt.collisionRadius);
@@ -624,10 +656,19 @@ int SampleHeldWeaponBody(const WeaponTuning& wt, const WeaponPose& pose,
     return count;
 }
 
+int SampleHeldWeaponBody(const WeaponTuning& wt, const WeaponPose& pose,
+                         const WeaponStrikeProfile& strike, float startRatio, float endRatio,
+                         int count, Vec2* outPoints, float* outRadii, float* outAlong) {
+    return SampleHeldWeaponBodyWithDir(wt, pose, strike, startRatio, endRatio, count,
+                                       outPoints, outRadii, outAlong, nullptr);
+}
+
 void SolveWeaponSkeleton(const WeaponTuning& wt, const WeaponPose& pose, Vec2 grip,
                          WeaponSkeleton& out) {
     const float length = std::max(4.0f, wt.length);
-    const Vec2 dir = {std::cos(pose.angle), std::sin(pose.angle)};
+    float angleS = 0.0f, angleC = 0.0f;
+    CachedSinCos(pose.angle, angleS, angleC);
+    const Vec2 dir = {angleC, angleS};
     out.grip = grip;
     out.angle = pose.angle;
     out.tip = grip + dir * length;
@@ -650,7 +691,21 @@ void InitWeaponPose(const World& world, Actor& actor) {
     wp.angularVel = 0.0f;
 }
 
-void StepWeapon(World& world, int actorIndex) {
+static void FillWeaponProfiles(const World& world,
+                               WeaponContactProfile (&profiles)[MAX_ACTORS]) {
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        profiles[i] = WeaponContactProfile{};
+        const Actor& other = world.actors[i];
+        if (other.active == 0) {
+            continue;
+        }
+        profiles[i] = MakeWeaponContactProfile(other.weaponKind, EffectiveWeaponTuning(other));
+    }
+}
+
+static void StepWeaponWithCache(World& world, int actorIndex,
+                                StickBodyCache (&otherBodyCache)[MAX_ACTORS],
+                                WeaponContactProfile (&profiles)[MAX_ACTORS]) {
     if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
         return;
     }
@@ -716,24 +771,24 @@ void StepWeapon(World& world, int actorIndex) {
 
     bool touched[MAX_ACTORS] = {};
     bool impulseDone[MAX_ACTORS] = {};
-    StickBodyCache otherBodyCache[MAX_ACTORS] = {};
-    WeaponContactProfile profiles[MAX_ACTORS] = {};
-    WeaponSampleCache sampleCaches[MAX_ACTORS] = {};
+    WeaponSampleCache sampleCaches[MAX_ACTORS];
     for (int i = 0; i < MAX_ACTORS; ++i) {
-        const Actor& other = world.actors[i];
-        if (other.active == 0) {
-            continue;
+        if (world.actors[i].active != 0) {
+            PrepareWeaponSampleCache(profiles[i], sampleCaches[i]);
+        } else {
+            sampleCaches[i].valid = false;
         }
-        profiles[i] = MakeWeaponContactProfile(other.weaponKind, EffectiveWeaponTuning(other));
     }
     const float subDt = DT / static_cast<float>(kWeaponSubSteps);
     float phi = wp.angle;
     float omega = wp.angularVel;
     for (int step = 0; step < kWeaponSubSteps; ++step) {
-        const Vec2 tang = {-std::sin(phi), std::cos(phi)};
+        float phiS = 0.0f, phiC = 0.0f;
+        CachedSinCos(phi, phiS, phiC);
+        const Vec2 tang = {-phiS, phiC};
         const float torque = stiffness * WrapAngle(target - phi) - damping * omega -
                              weight * g * leverCom * gravityScale * physics.gravityTorque *
-                                 std::cos(phi) -
+                                 tang.y -
                              weight * leverCom * accelCoupling * Dot(gripAccel, tang);
         omega += (torque / inertia) * subDt;
         omega = Clamp(omega, -kMaxWeaponAngularSpeed, kMaxWeaponAngularSpeed);
@@ -764,6 +819,30 @@ void StepWeapon(World& world, int actorIndex) {
         if (r.landImpact > a.landingImpact) {
             a.landingImpact = r.landImpact;
         }
+        // 地形解算会重建身体姿态缓存，标记失效以便下一 tick 重新缓存。
+        otherBodyCache[i].valid = false;
+    }
+}
+
+void StepWeapon(World& world, int actorIndex) {
+    StickBodyCache sharedBodyCache[MAX_ACTORS];
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        sharedBodyCache[i].valid = false;
+    }
+    WeaponContactProfile profiles[MAX_ACTORS] = {};
+    FillWeaponProfiles(world, profiles);
+    StepWeaponWithCache(world, actorIndex, sharedBodyCache, profiles);
+}
+
+void StepWeapons(World& world) {
+    StickBodyCache sharedBodyCache[MAX_ACTORS];
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        sharedBodyCache[i].valid = false;
+    }
+    WeaponContactProfile profiles[MAX_ACTORS] = {};
+    FillWeaponProfiles(world, profiles);
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        StepWeaponWithCache(world, i, sharedBodyCache, profiles);
     }
 }
 

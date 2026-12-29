@@ -4,8 +4,8 @@
 //
 // 与 bot_advance2 的关系：
 // - bot_advance2.cpp 继续包含并冻结在 src/bot_advance2/adv2_core.h，对手难度不变；
-// - 本文件只由 src/bot_master/bot_master.cpp 和 tools/train/env_lib.cpp 的 hybrid
-//   学习器使用，后续收尾/压力/追击逻辑都在这里独立调整，不再影响 bot_advance2。
+// - 本文件由 src/bot_master 实时搜索与纯算法 rollout/对手预测共用，
+//   后续收尾/压力/追击逻辑都在这里独立调整，不再影响 bot_advance2。
 //
 // 当前收尾改动（用于把超时局转成胜局）：
 // 1. 全局收紧 PreferredRange（0.65×），更早贴入普攻/技能命中区并保持压迫；
@@ -18,12 +18,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+
 
 #include "bot_master/master_intent.h"
 #include "sim/bot_api.h"
 #include "sim/types.h"
 
 namespace bot_master_driver {
+
 
 // --- 基础常量 ---------------------------------------------------------------
 constexpr int kHeadlessReactionTicks = 12;
@@ -183,27 +186,45 @@ bool SupportTileAt(const sf::World& world, int tx, int ty) {
 
 bool RectOverlapsSolid(const sf::World& world, float minX, float minY, float maxX, float maxY,
                        bool includeOneWay = true) {
-    const int tx0 = std::max(0, static_cast<int>(
-                                   std::floor(minX / static_cast<float>(sf::TILE_SIZE))));
-    const int tx1 = std::min(world.map.width - 1,
-                             static_cast<int>(std::floor(maxX / static_cast<float>(sf::TILE_SIZE))));
-    const int ty0 = std::max(0, static_cast<int>(
-                                   std::floor(minY / static_cast<float>(sf::TILE_SIZE))));
-    const int ty1 = std::min(world.map.height - 1,
-                             static_cast<int>(std::floor(maxY / static_cast<float>(sf::TILE_SIZE))));
-    for (int ty = ty0; ty <= ty1; ++ty) {
-        for (int tx = tx0; tx <= tx1; ++tx) {
-            if (world.map.solid[ty][tx] == 0 &&
-                (!includeOneWay || world.map.oneWay[ty][tx] == 0)) {
-                continue;
-            }
-            const float tileMinX = static_cast<float>(tx * sf::TILE_SIZE);
-            const float tileMinY = static_cast<float>(ty * sf::TILE_SIZE);
-            const float tileMaxX = tileMinX + static_cast<float>(sf::TILE_SIZE);
-            const float tileMaxY = tileMinY + static_cast<float>(sf::TILE_SIZE);
-            if (maxX > tileMinX && minX < tileMaxX && maxY > tileMinY && minY < tileMaxY) {
-                return true;
-            }
+    const sf::TileMap& map = world.map;
+    int tx0 = std::max(0, static_cast<int>(
+                              std::floor(minX / static_cast<float>(sf::TILE_SIZE))));
+    int tx1 = std::min(map.width - 1,
+                       static_cast<int>(std::floor(maxX / static_cast<float>(sf::TILE_SIZE))));
+    int ty0 = std::max(0, static_cast<int>(
+                              std::floor(minY / static_cast<float>(sf::TILE_SIZE))));
+    int ty1 = std::min(map.height - 1,
+                       static_cast<int>(std::floor(maxY / static_cast<float>(sf::TILE_SIZE))));
+    // 边界恰好落在格线上时，按严格重叠语义剔除空接触的边界列/行。
+    if (tx0 <= tx1 && !(maxX > static_cast<float>(tx0 * sf::TILE_SIZE) &&
+                        minX < static_cast<float>((tx0 + 1) * sf::TILE_SIZE))) {
+        ++tx0;
+    }
+    if (tx1 >= tx0 && !(maxX > static_cast<float>(tx1 * sf::TILE_SIZE) &&
+                        minX < static_cast<float>((tx1 + 1) * sf::TILE_SIZE))) {
+        --tx1;
+    }
+    if (ty0 <= ty1 && !(maxY > static_cast<float>(ty0 * sf::TILE_SIZE) &&
+                        minY < static_cast<float>((ty0 + 1) * sf::TILE_SIZE))) {
+        ++ty0;
+    }
+    if (ty1 >= ty0 && !(maxY > static_cast<float>(ty1 * sf::TILE_SIZE) &&
+                        minY < static_cast<float>((ty1 + 1) * sf::TILE_SIZE))) {
+        --ty1;
+    }
+    if (tx0 > tx1 || ty0 > ty1) {
+        return false;
+    }
+    // 用 TileMap 的逐列行位图一次判断整段行范围，避免逐格扫描与分支。
+    const uint32_t rowMask =
+        ((1u << static_cast<unsigned>(ty1 + 1)) - 1u) &
+        ~((1u << static_cast<unsigned>(ty0)) - 1u);
+    for (int tx = tx0; tx <= tx1; ++tx) {
+        const uint32_t rows =
+            map.solidRowsByColumn[tx] |
+            (includeOneWay ? map.oneWayRowsByColumn[tx] : 0u);
+        if ((rows & rowMask) != 0u) {
+            return true;
         }
     }
     return false;
@@ -478,6 +499,16 @@ bool IsMeleeContactKind(sf::WeaponKind kind) {
     default:
         return false;
     }
+}
+
+bool IsRangedWeaponKind(sf::WeaponKind kind) {
+    return kind != sf::WeaponKind::Generic && !IsMeleeContactKind(kind);
+}
+
+// 远程技能大多沿当前武器姿态角（weaponPose.angle）出膛，而不是沿手臂方向；
+// 校验与瞄准时使用该实际武器指向，避免摆臂/转身过程中打偏。
+sf::Vec2 ActualWeaponAimDir(const sf::Actor& self) {
+    return DirFromAngle(self.weaponPose.angle);
 }
 
 struct SkillRangeProfile {
@@ -807,25 +838,28 @@ float DangerAt(const sf::World& world, int selfIndex, sf::Vec2 pos, bool include
             const sf::Vec2 dir{(dirLen > 1e-4f) ? e.dir.x / dirLen : 1.0f,
                                (dirLen > 1e-4f) ? e.dir.y / dirLen : 0.0f};
             const sf::Vec2 b{e.origin.x + dir.x * 900.0f, e.origin.y + dir.y * 900.0f};
-            const float pad = radius + 30.0f;
+            const float pad = radius + 34.0f;
             const float d2 = PointSegmentDistanceSq(pos, e.origin, b);
             if (d2 < pad * pad) {
-                closeness = 1.0f - sf::Clamp((std::sqrt(d2) - radius) / 30.0f, 0.0f, 1.0f);
+                closeness = 1.0f - sf::Clamp((std::sqrt(d2) - radius) / 34.0f, 0.0f, 1.0f);
             }
         } else {
-            const sf::Vec2 pred{e.pos.x + e.vel.x * (8.0f * sf::DT),
-                                e.pos.y + e.vel.y * (8.0f * sf::DT)};
-            const float pad = radius + (area ? 34.0f : 24.0f);
+            const float look = 14.0f * sf::DT;
+            sf::Vec2 pred{e.pos.x + e.vel.x * look, e.pos.y + e.vel.y * look};
+            if (e.kind == sf::SKILL_ENTITY_PISTOL_BULLET) {
+                pred.y -= 0.5f * 420.0f * look * look;
+            }
+            const float pad = radius + (area ? 38.0f : 28.0f);
             const float d2 = PointSegmentDistanceSq(pos, e.pos, pred);
             if (d2 < pad * pad) {
-                closeness = 1.0f - sf::Clamp((std::sqrt(d2) - radius) / (area ? 34.0f : 24.0f),
+                closeness = 1.0f - sf::Clamp((std::sqrt(d2) - radius) / (area ? 38.0f : 28.0f),
                                              0.0f, 1.0f);
             }
         }
         if (closeness > 0.0f) {
             const float scale = sf::Clamp(static_cast<float>(e.damage) / 12.0f, 0.35f, 2.0f) *
                                 (e.isUltimate != 0 ? 1.25f : 1.0f) * ownerScale;
-            danger += closeness * scale * (area ? 0.95f : 0.75f);
+            danger += closeness * scale * (area ? 1.0f : 0.85f);
         }
     }
     for (int j = 0; j < sf::MAX_ACTORS; ++j) {
@@ -1436,7 +1470,9 @@ bool ComputeEdge(const sf::World& world, const BotState& s, int u, int v, const 
 }
 
 bool PlanPath(const sf::World& world, BotState& s, int tick, int selfIndex, int targetIndex,
-              float sideOffsetX, float rangeScale = 1.0f, float engageBias = 0.0f) {
+              float sideOffsetX, float rangeScale = 1.0f, float engageBias = 0.0f,
+              bool explicitGoal = false, float explicitGoalX = 0.0f,
+              float explicitGoalY = 0.0f) {
     const sf::Actor& self = world.actors[selfIndex];
     const sf::Actor& target = world.actors[targetIndex];
     if (self.onGround == 0) {
@@ -1467,8 +1503,8 @@ bool PlanPath(const sf::World& world, BotState& s, int tick, int selfIndex, int 
     const float engage = sf::Clamp(engageBias, -1.0f, 1.0f);
     const float engageMul = sf::Clamp(1.0f - 0.30f * engage, 0.55f, 1.45f);
     const float hold = (PreferredRange(self.weaponKind) * kMasterRangeScale) * rangeMul * engageMul;
-    const float goalX = target.pos.x + sideOffsetX;
-    const float goalY = target.pos.y;
+    const float goalX = explicitGoal ? explicitGoalX : (target.pos.x + sideOffsetX);
+    const float goalY = explicitGoal ? explicitGoalY : target.pos.y;
     const JumpArc arc = EstimateJumpArc(world);
 
     float gScore[kNavMaxNodes];
@@ -1567,6 +1603,10 @@ bool PlanPath(const sf::World& world, BotState& s, int tick, int selfIndex, int 
     };
 
     auto goalReached = [&](int node) {
+        if (explicitGoal) {
+            return std::fabs(s.navPx[node] - goalX) <= 26.0f &&
+                   std::fabs(s.navPy[node] - goalY) <= 30.0f;
+        }
         if (std::fabs(s.navPx[node] - goalX) <= 44.0f &&
             std::fabs(s.navPy[node] - goalY) <= 36.0f) {
             return true;
@@ -1790,10 +1830,58 @@ int AirSteerAxis(float vx, float dx, const sf::Tuning& t) {
     return 0;
 }
 
-// 从当前状态出发，给定“本 tick 起继续按住 W 的 tick 数 holdTicks”，模拟到落到目标高度。
-// 返回 true 表示全程无碰撞且落点可达；outLandX 为落点中心 x，outTicks 为滞空 tick。
-bool SimulateAirTo(const sf::World& world, sf::Vec2 pos, float vx, float vy, int holdTicks,
-                   float targetX, float targetFeetY, float& outLandX, int& outTicks) {
+// 跳跃落点预检期间地图不变：一次性收集活跃尖刺并预计算几何，避免每步重复遍历 32 个实体。
+struct AirSpike {
+    sf::Vec2 center{};
+    sf::Vec2 half{};
+    float angle = 0.0f;
+};
+
+inline int GatherAirSpikes(const sf::World& world, AirSpike* out) {
+    int count = 0;
+    const int entityCount = std::min(world.map.entityCount, sf::MAX_MAP_ENTITIES);
+    for (int i = 0; i < entityCount; ++i) {
+        const sf::MapEntity& e = world.map.entities[i];
+        if (e.active == 0 || e.type != sf::MAP_ENTITY_SPIKE) {
+            continue;
+        }
+        AirSpike& s = out[count++];
+        s.center = sf::MapEntityVisualCenter(e);
+        s.half = sf::MapEntityVisualHalfExtents(e);
+        s.angle = sf::MapEntityVisualAngle(e);
+    }
+    return count;
+}
+
+inline bool AirBoxHitsSpikes(const AirSpike* spikes, int count, float cx, float cy, float halfW,
+                      float halfH) {
+    const sf::Vec2 boxCenter{cx, cy};
+    const sf::Vec2 boxHalf{halfW, halfH};
+    for (int i = 0; i < count; ++i) {
+        const AirSpike& s = spikes[i];
+        if (s.angle == 0.0f) {
+            if (std::fabs(cx - s.center.x) < s.half.x + halfW &&
+                std::fabs(cy - s.center.y) < s.half.y + halfH) {
+                return true;
+            }
+        } else if (sf::OrientedRectOverlapsBox(s.center, s.angle, s.half, boxCenter, boxHalf)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+struct AirState {
+    sf::Vec2 pos{};
+    float vx = 0.0f;
+    float vy = 0.0f;
+};
+
+// 从任意腾空状态继续模拟（holdTicks=0 时即普通下落/上升尾段）。
+// 返回 true 表示全程无碰撞且落点可达；outLandX 为落点中心 x，outTicks 为总滞空 tick。
+inline bool SimulateAirTail(const sf::World& world, const AirSpike* spikes, int spikeCount,
+                     sf::Vec2 pos, float vx, float vy, int holdTicks, int startStep,
+                     float targetX, float targetFeetY, float& outLandX, int& outTicks) {
     const sf::Tuning& t = world.tune;
     const float gravity = std::max(50.0f, t.gravity);
     const float holdMul = sf::Clamp(t.jumpHoldGravityMul, 0.1f, 1.0f);
@@ -1804,7 +1892,7 @@ bool SimulateAirTo(const sf::World& world, sf::Vec2 pos, float vx, float vy, int
     const float halfW = sf::ACTOR_HALF_W - 2.0f;
     const float halfH = sf::ACTOR_HALF_H - 2.0f;
     int holdRemain = holdTicks;
-    for (int stepIdx = 0; stepIdx < 420; ++stepIdx) {
+    for (int stepIdx = startStep; stepIdx < 420; ++stepIdx) {
         bool hold = false;
         if (holdRemain > 0 && vy > 0.0f) {
             hold = true;
@@ -1844,18 +1932,30 @@ bool SimulateAirTo(const sf::World& world, sf::Vec2 pos, float vx, float vy, int
         if (RectOverlapsSolid(world, pos.x - halfW, pos.y - halfH, pos.x + halfW, pos.y + halfH)) {
             return false;
         }
-        if (BoxHitsSpikeBox(world, pos.x, pos.y, halfW, halfH - 3.0f)) {
+        if (AirBoxHitsSpikes(spikes, spikeCount, pos.x, pos.y, halfW, halfH - 3.0f)) {
             return false;
         }
     }
     return false;
 }
 
+// 从当前状态出发，给定“本 tick 起继续按住 W 的 tick 数 holdTicks”，模拟到落到目标高度。
+// 返回 true 表示全程无碰撞且落点可达；outLandX 为落点中心 x，outTicks 为滞空 tick。
+bool SimulateAirTo(const sf::World& world, sf::Vec2 pos, float vx, float vy, int holdTicks,
+                   float targetX, float targetFeetY, float& outLandX, int& outTicks) {
+    AirSpike spikes[sf::MAX_MAP_ENTITIES];
+    const int spikeCount = GatherAirSpikes(world, spikes);
+    return SimulateAirTail(world, spikes, spikeCount, pos, vx, vy, holdTicks, 0, targetX,
+                           targetFeetY, outLandX, outTicks);
+}
+
 
 // 进阶跳跃模拟：与物理一致分轴滑动碰撞，可贴平台侧面上升；
 // 跳向更高落点时先垂直上升到脚底高过目标再水平移动；仅从上方越过目标高度才判定落地。
-bool SimulateAirToAdvanced(const sf::World& world, sf::Vec2 pos, float vx, float vy, int holdTicks,
-                           float targetX, float targetFeetY, float& outLandX, int& outTicks) {
+// 进阶跳跃尾段模拟：从任意状态继续（holdTicks=0 时即普通尾段）。
+inline bool SimulateAirAdvancedTail(const sf::World& world, const AirSpike* spikes, int spikeCount,
+                             sf::Vec2 pos, float vx, float vy, int holdTicks, int startStep,
+                             float targetX, float targetFeetY, float& outLandX, int& outTicks) {
     const sf::Tuning& t = world.tune;
     const float gravity = std::max(50.0f, t.gravity);
     const float holdMul = sf::Clamp(t.jumpHoldGravityMul, 0.1f, 1.0f);
@@ -1866,7 +1966,7 @@ bool SimulateAirToAdvanced(const sf::World& world, sf::Vec2 pos, float vx, float
     const float halfW = sf::ACTOR_HALF_W - 2.0f;
     const float halfH = sf::ACTOR_HALF_H - 2.0f;
     int holdRemain = holdTicks;
-    for (int stepIdx = 0; stepIdx < 420; ++stepIdx) {
+    for (int stepIdx = startStep; stepIdx < 420; ++stepIdx) {
         bool hold = false;
         if (holdRemain > 0 && vy > 0.0f) {
             hold = true;
@@ -1909,7 +2009,7 @@ bool SimulateAirToAdvanced(const sf::World& world, sf::Vec2 pos, float vx, float
         }
         if (vy <= 0.0f && prevFeet > targetFeetY + 0.25f &&
             pos.y - sf::ACTOR_HALF_H <= targetFeetY + 0.25f) {
-            if (BoxHitsSpikeBox(world, pos.x, pos.y, halfW, halfH - 3.0f)) {
+            if (AirBoxHitsSpikes(spikes, spikeCount, pos.x, pos.y, halfW, halfH - 3.0f)) {
                 return false;
             }
             outLandX = pos.x;
@@ -1924,11 +2024,19 @@ bool SimulateAirToAdvanced(const sf::World& world, sf::Vec2 pos, float vx, float
         if (pos.y < 0.0f) {
             return false;
         }
-        if (BoxHitsSpikeBox(world, pos.x, pos.y, halfW, halfH - 3.0f)) {
+        if (AirBoxHitsSpikes(spikes, spikeCount, pos.x, pos.y, halfW, halfH - 3.0f)) {
             return false;
         }
     }
     return false;
+}
+
+bool SimulateAirToAdvanced(const sf::World& world, sf::Vec2 pos, float vx, float vy, int holdTicks,
+                           float targetX, float targetFeetY, float& outLandX, int& outTicks) {
+    AirSpike spikes[sf::MAX_MAP_ENTITIES];
+    const int spikeCount = GatherAirSpikes(world, spikes);
+    return SimulateAirAdvancedTail(world, spikes, spikeCount, pos, vx, vy, holdTicks, 0,
+                                   targetX, targetFeetY, outLandX, outTicks);
 }
 
 // 给定当前腾空状态，选择最合适的剩余按住 W tick 数。
@@ -1961,10 +2069,70 @@ int ComputeAirHold(const sf::World& world, const sf::Actor& self, float targetX,
 }
 
 // 预检：优先常规轨迹；失败时尝试进阶轨迹（贴平台侧面滑动 + 先升后平移）。
+inline uint32_t PreflightFailSignature(const sf::World& world);
+
+struct PreflightFailCacheEntry {
+    bool valid = false;
+    uint32_t signature = 0u;
+    float selfX = 0.0f;
+    float selfY = 0.0f;
+    float targetX = 0.0f;
+    float targetFeetY = 0.0f;
+};
+
+// 纯函数结果的线程本地小缓存：同一地图/调参/起跳位置/落点预检失败后直接复用；
+// 搜索推演中同一根快照被多个候选复制时也能命中，不影响确定性。
+inline PreflightFailCacheEntry* PreflightFailCacheTable() {
+    static thread_local PreflightFailCacheEntry cache[128];
+    return cache;
+}
+
+inline uint32_t PreflightFailSlot(const sf::Actor& self, float targetX, float targetFeetY,
+                           uint32_t signature) {
+    uint32_t h = signature ^ 0x9E3779B9u;
+    auto MixFloat = [&](float f) {
+        uint32_t bits = 0u;
+        std::memcpy(&bits, &f, sizeof(bits));
+        h ^= bits;
+        h *= 16777619u;
+        h ^= h >> 13;
+    };
+    MixFloat(self.pos.x);
+    MixFloat(self.pos.y);
+    MixFloat(targetX);
+    MixFloat(targetFeetY);
+    return h & 127u;
+}
+
+inline bool PreflightFailCached(const sf::Actor& self, float targetX, float targetFeetY,
+                         uint32_t signature) {
+    const PreflightFailCacheEntry& e =
+        PreflightFailCacheTable()[PreflightFailSlot(self, targetX, targetFeetY, signature)];
+    return e.valid && e.signature == signature && e.selfX == self.pos.x &&
+           e.selfY == self.pos.y && e.targetX == targetX &&
+           e.targetFeetY == targetFeetY;
+}
+
+inline void StorePreflightFailCache(const sf::Actor& self, float targetX, float targetFeetY,
+                             uint32_t signature) {
+    PreflightFailCacheEntry& e =
+        PreflightFailCacheTable()[PreflightFailSlot(self, targetX, targetFeetY, signature)];
+    e.valid = true;
+    e.signature = signature;
+    e.selfX = self.pos.x;
+    e.selfY = self.pos.y;
+    e.targetX = targetX;
+    e.targetFeetY = targetFeetY;
+}
+
 bool PreflightJump(const sf::World& world, const sf::Actor& self, float targetX,
                    float targetFeetY, bool* outAdvanced = nullptr, int* outHold = nullptr) {
     if (outAdvanced != nullptr) *outAdvanced = false;
     if (outHold != nullptr) *outHold = -1;
+    const uint32_t failSignature = PreflightFailSignature(world);
+    if (PreflightFailCached(self, targetX, targetFeetY, failSignature)) {
+        return false;
+    }
     const sf::Tuning& t = world.tune;
     const float gravity = std::max(50.0f, t.gravity);
     const float jumpVel = std::max(50.0f, t.jumpVel);
@@ -1986,16 +2154,76 @@ bool PreflightJump(const sf::World& world, const sf::Actor& self, float targetX,
     const int maxHold = std::min(120, std::max(0, static_cast<int>(std::ceil(maxHoldF))));
     const float halfW = sf::ACTOR_HALF_W - 2.0f;
     const float halfH = sf::ACTOR_HALF_H - 2.0f;
+    AirSpike spikes[sf::MAX_MAP_ENTITIES];
+    const int spikeCount = GatherAirSpikes(world, spikes);
     if (!RectOverlapsSolid(world, p.x - halfW, p.y - halfH, p.x + halfW, p.y + halfH)) {
-        for (int hold = 0; hold <= maxHold; ++hold) {
+        // 不同 hold 值共享“持续按住 W”的前缀轨迹：先一次推进得到各前缀状态，
+        // 再只需从每个前缀状态用普通重力模拟尾段，结果与逐个 hold 从零模拟逐位一致。
+        AirState prefix[128];
+        int prefixCount = 1;
+        prefix[0] = AirState{p, vx, vy};
+        int heldCount = 0;
+        int heldTerminal = 0; // 0=未终止，1=触地，2=碰撞/出界
+        float terminalLandX = 0.0f;
+        while (heldCount < maxHold) {
+            AirState s = prefix[heldCount];
+            if (s.vy <= 0.0f) {
+                break;
+            }
+            const int ax = AirSteerAxis(s.vx, targetX - s.pos.x, t);
+            if (ax > 0) {
+                s.vx = sf::MoveToward(s.vx, t.moveSpeed, t.airAccel * mdt);
+            } else if (ax < 0) {
+                s.vx = sf::MoveToward(s.vx, -t.moveSpeed, t.airAccel * mdt);
+            }
+            s.vy -= gravity * holdMul * mdt;
+            if (s.vy < -maxFall) s.vy = -maxFall;
+            s.pos.x += s.vx * mdt;
+            s.pos.y += s.vy * mdt;
+            if (s.pos.x < sf::ACTOR_HALF_W) {
+                s.pos.x = sf::ACTOR_HALF_W;
+                if (s.vx < 0.0f) s.vx = 0.0f;
+            } else if (s.pos.x > static_cast<float>(world.map.width * sf::TILE_SIZE) -
+                                         sf::ACTOR_HALF_W) {
+                s.pos.x = static_cast<float>(world.map.width * sf::TILE_SIZE) - sf::ACTOR_HALF_W;
+                if (s.vx > 0.0f) s.vx = 0.0f;
+            }
+            if (s.pos.y > static_cast<float>(world.map.height * sf::TILE_SIZE) -
+                              sf::ACTOR_HALF_H) {
+                s.pos.y = static_cast<float>(world.map.height * sf::TILE_SIZE) - sf::ACTOR_HALF_H;
+                if (s.vy > 0.0f) s.vy = 0.0f;
+            }
+            if (s.vy <= 0.0f && s.pos.y - sf::ACTOR_HALF_H <= targetFeetY) {
+                heldTerminal = 1;
+                terminalLandX = s.pos.x;
+                break;
+            }
+            if (s.pos.y < 0.0f ||
+                RectOverlapsSolid(world, s.pos.x - halfW, s.pos.y - halfH,
+                                  s.pos.x + halfW, s.pos.y + halfH) ||
+                AirBoxHitsSpikes(spikes, spikeCount, s.pos.x, s.pos.y, halfW, halfH - 3.0f)) {
+                heldTerminal = 2;
+                break;
+            }
+            prefix[prefixCount++] = s;
+            ++heldCount;
+        }
+        const int evaluateMax = std::min(maxHold, heldCount);
+        for (int hold = 0; hold <= evaluateMax; ++hold) {
+            const AirState& st = prefix[hold];
             float landX = 0.0f;
             int ticks = 0;
-            if (!SimulateAirTo(world, p, vx, vy, hold, targetX, targetFeetY, landX, ticks)) {
+            if (!SimulateAirTail(world, spikes, spikeCount, st.pos, st.vx, st.vy, 0, hold,
+                                 targetX, targetFeetY, landX, ticks)) {
                 continue;
             }
             if (std::fabs(landX - targetX) <= 16.0f) {
                 return true;
             }
+        }
+        if (heldTerminal == 1 && heldCount + 1 <= maxHold &&
+            std::fabs(terminalLandX - targetX) <= 16.0f) {
+            return true;
         }
         // 进阶兜底：起跳 tick 不提前水平移动，先垂直上升越过目标平台面。
         sf::Vec2 ap = self.pos;
@@ -2005,18 +2233,100 @@ bool PreflightJump(const sf::World& world, const sf::Actor& self, float targetX,
         if (!RectOverlapsSolid(world, ap.x - halfW, ap.y - halfH, ap.x + halfW, ap.y + halfH)) {
             float bestErr = 1e30f;
             int bestHold = -1;
-            for (int hold = 0; hold <= maxHold; ++hold) {
-                float landX = 0.0f;
-                int ticks = 0;
-                if (!SimulateAirToAdvanced(world, ap, 0.0f, avy, hold, targetX, targetFeetY,
-                                           landX, ticks)) {
-                    continue;
+            AirState advPrefix[128];
+            int advPrefixCount = 1;
+            advPrefix[0] = AirState{ap, 0.0f, avy};
+            int advHeldCount = 0;
+            int advHeldTerminal = 0;
+            float advTerminalLandX = 0.0f;
+            const float maxX =
+                static_cast<float>(world.map.width * sf::TILE_SIZE) - sf::ACTOR_HALF_W;
+            const float maxY =
+                static_cast<float>(world.map.height * sf::TILE_SIZE) - sf::ACTOR_HALF_H;
+            while (advHeldCount < maxHold) {
+                AirState s = advPrefix[advHeldCount];
+                if (s.vy <= 0.0f) {
+                    break;
                 }
+                const bool steerAllowed = (s.pos.y - sf::ACTOR_HALF_H) > (targetFeetY + 1.0f);
+                if (steerAllowed) {
+                    const int ax = AirSteerAxis(s.vx, targetX - s.pos.x, t);
+                    if (ax > 0) {
+                        s.vx = sf::MoveToward(s.vx, t.moveSpeed, t.airAccel * mdt);
+                    } else if (ax < 0) {
+                        s.vx = sf::MoveToward(s.vx, -t.moveSpeed, t.airAccel * mdt);
+                    }
+                }
+                s.vy -= gravity * holdMul * mdt;
+                if (s.vy < -maxFall) s.vy = -maxFall;
+
+                const float prevX = s.pos.x;
+                s.pos.x += s.vx * mdt;
+                if (s.pos.x < sf::ACTOR_HALF_W) {
+                    s.pos.x = sf::ACTOR_HALF_W;
+                    if (s.vx < 0.0f) s.vx = 0.0f;
+                } else if (s.pos.x > maxX) {
+                    s.pos.x = maxX;
+                    if (s.vx > 0.0f) s.vx = 0.0f;
+                }
+                if (RectOverlapsSolid(world, s.pos.x - halfW, s.pos.y - halfH,
+                                      s.pos.x + halfW, s.pos.y + halfH)) {
+                    s.pos.x = prevX;
+                    s.vx = 0.0f;
+                }
+
+                const float prevFeet = s.pos.y - sf::ACTOR_HALF_H;
+                const float prevY = s.pos.y;
+                s.pos.y += s.vy * mdt;
+                if (s.pos.y > maxY) {
+                    s.pos.y = maxY;
+                    if (s.vy > 0.0f) s.vy = 0.0f;
+                }
+                if (s.vy <= 0.0f && prevFeet > targetFeetY + 0.25f &&
+                    s.pos.y - sf::ACTOR_HALF_H <= targetFeetY + 0.25f) {
+                    if (AirBoxHitsSpikes(spikes, spikeCount, s.pos.x, s.pos.y, halfW,
+                                         halfH - 3.0f)) {
+                        advHeldTerminal = 2;
+                    } else {
+                        advHeldTerminal = 1;
+                        advTerminalLandX = s.pos.x;
+                    }
+                    break;
+                }
+                if (RectOverlapsSolid(world, s.pos.x - halfW, s.pos.y - halfH,
+                                      s.pos.x + halfW, s.pos.y + halfH)) {
+                    s.pos.y = prevY;
+                    s.vy = 0.0f;
+                }
+                if (s.pos.y < 0.0f ||
+                    AirBoxHitsSpikes(spikes, spikeCount, s.pos.x, s.pos.y, halfW,
+                                     halfH - 3.0f)) {
+                    advHeldTerminal = 2;
+                    break;
+                }
+                advPrefix[advPrefixCount++] = s;
+                ++advHeldCount;
+            }
+            auto consider = [&](int hold, float landX) {
                 const float err = std::fabs(landX - targetX);
                 if (err < bestErr) {
                     bestErr = err;
                     bestHold = hold;
                 }
+            };
+            const int advEvaluateMax = std::min(maxHold, advHeldCount);
+            for (int hold = 0; hold <= advEvaluateMax; ++hold) {
+                const AirState& st = advPrefix[hold];
+                float landX = 0.0f;
+                int ticks = 0;
+                if (!SimulateAirAdvancedTail(world, spikes, spikeCount, st.pos, st.vx, st.vy, 0,
+                                             hold, targetX, targetFeetY, landX, ticks)) {
+                    continue;
+                }
+                consider(hold, landX);
+            }
+            if (advHeldTerminal == 1 && advHeldCount + 1 <= maxHold) {
+                consider(advHeldCount + 1, advTerminalLandX);
             }
             if (bestHold >= 0 && bestErr <= 16.0f) {
                 if (outAdvanced != nullptr) *outAdvanced = true;
@@ -2025,7 +2335,56 @@ bool PreflightJump(const sf::World& world, const sf::Actor& self, float targetX,
             }
         }
     }
+    StorePreflightFailCache(self, targetX, targetFeetY, failSignature);
     return false;
+}
+
+// PreflightJump 结果只依赖以下世界/地形/调参状态；缓存键包含这些内容的紧凑哈希，
+// 地图重载/运行时调参或尖刺几何变化会使缓存失效。
+inline uint32_t PreflightFailSignature(const sf::World& world) {
+    uint32_t h = 2166136261u;
+    auto Mix = [&](uint32_t v) {
+        h ^= v;
+        h *= 16777619u;
+        h ^= h >> 15;
+    };
+    auto MixFloat = [&](float f) {
+        uint32_t bits = 0u;
+        std::memcpy(&bits, &f, sizeof(bits));
+        Mix(bits);
+    };
+    Mix(static_cast<uint32_t>(world.map.width));
+    Mix(static_cast<uint32_t>(world.map.height));
+    const int mapW = std::min(world.map.width, sf::MAP_MAX_W);
+    for (int tx = 0; tx < mapW; ++tx) {
+        Mix(world.map.solidRowsByColumn[tx]);
+        Mix(world.map.oneWayRowsByColumn[tx]);
+    }
+    const int entityCount = std::min(world.map.entityCount, sf::MAX_MAP_ENTITIES);
+    for (int i = 0; i < entityCount; ++i) {
+        const sf::MapEntity& e = world.map.entities[i];
+        if (e.active == 0 || e.type != sf::MAP_ENTITY_SPIKE) {
+            continue;
+        }
+        MixFloat(e.min.x);
+        MixFloat(e.min.y);
+        MixFloat(e.max.x);
+        MixFloat(e.max.y);
+        MixFloat(e.baseMin.x);
+        MixFloat(e.baseMin.y);
+        MixFloat(e.baseMax.x);
+        MixFloat(e.baseMax.y);
+        MixFloat(e.attachAngle);
+    }
+    const sf::Tuning& t = world.tune;
+    MixFloat(t.gravity);
+    MixFloat(t.jumpVel);
+    MixFloat(t.jumpHoldGravityMul);
+    MixFloat(t.maxFallSpeed);
+    MixFloat(t.moveSpeed);
+    MixFloat(t.airAccel);
+    MixFloat(t.worldSpeed);
+    return h == 0u ? 1u : h;
 }
 
 // --- 障碍检测/起跳落点 -----------------------------------------------------
@@ -2234,6 +2593,35 @@ bool StepJumpPlan(const sf::World& world, BotState& s, int tick, const sf::Actor
 }
 
 // --- 技能判断/释放 ----------------------------------------------------------
+bool RangedWeaponNeedsShotLine(sf::WeaponKind kind) {
+    switch (kind) {
+    case sf::WeaponKind::Pistol:
+    case sf::WeaponKind::AK47:
+    case sf::WeaponKind::Laser:
+    case sf::WeaponKind::PoisonJar:
+    case sf::WeaponKind::Magnet:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool ShotLineClear(const sf::World& world, sf::Vec2 from, sf::Vec2 to) {
+    const float dx = to.x - from.x;
+    const float dy = to.y - from.y;
+    const float len = std::sqrt(dx * dx + dy * dy);
+    const int steps = std::max(1, static_cast<int>(std::ceil(len / 10.0f)));
+    for (int i = 1; i < steps; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(steps);
+        const float x = from.x + dx * t;
+        const float y = from.y + dy * t;
+        if (RectOverlapsSolid(world, x - 1.5f, y - 1.5f, x + 1.5f, y + 1.5f, false)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool SkillDirectionValid(const sf::World& world, const sf::Actor& self, const sf::Actor& target,
                          bool ultimate, sf::Vec2 aimDir) {
     const SkillRangeProfile prof = GetSkillProfile(self.weaponKind, ultimate);
@@ -2259,7 +2647,43 @@ bool SkillDirectionValid(const sf::World& world, const sf::Actor& self, const sf
     }
     const float lead = SkillTravelTicks(self.weaponKind, ultimate, distNow);
     const sf::Vec2 pred = PredictTargetPos(world, target, lead);
-    return TargetInAimCone(self, pred, aimDir, prof.minAlong, prof.maxAlong, prof.tol, prof.spread);
+    const float minAlong = IsRangedWeaponKind(self.weaponKind)
+                               ? std::min(prof.minAlong, 6.0f)
+                               : prof.minAlong;
+    if (!TargetInAimCone(self, pred, aimDir, minAlong, prof.maxAlong, prof.tol, prof.spread)) {
+        return false;
+    }
+    if (RangedWeaponNeedsShotLine(self.weaponKind) &&
+        !ShotLineClear(world, self.pos, pred)) {
+        return false;
+    }
+    return true;
+}
+
+// 远程弹道/射线技能：除了范围轮廓，还要让当前武器枪口实际指向预测命中点附近，
+// 否则 8 向瞄准与摆臂/转身误差会让子弹直接打偏。
+bool RangedSkillAimAccurate(const sf::World& world, const sf::Actor& self,
+                            const sf::Actor& target, bool ultimate, sf::Vec2 aimDir) {
+    const SkillRangeProfile prof = GetSkillProfile(self.weaponKind, ultimate);
+    if (!prof.valid || !SkillDirectionValid(world, self, target, ultimate, aimDir)) {
+        return false;
+    }
+    const float dx = target.pos.x - self.pos.x;
+    const float dy = target.pos.y - self.pos.y;
+    const float distNow = std::sqrt(dx * dx + dy * dy);
+    const float lead = SkillTravelTicks(self.weaponKind, ultimate, distNow);
+    const sf::Vec2 pred = PredictTargetPos(world, target, lead);
+    const float weaponLen = std::max(4.0f, sf::EffectiveWeaponTuning(self).length) + 2.0f;
+    const sf::Vec2 muzzle{self.weaponPose.grip.x + aimDir.x * weaponLen,
+                          self.weaponPose.grip.y + aimDir.y * weaponLen};
+    const sf::Vec2 rel{pred.x - muzzle.x, pred.y - muzzle.y};
+    const float along = rel.x * aimDir.x + rel.y * aimDir.y;
+    if (along < 0.0f) {
+        return false;
+    }
+    const float perp = std::fabs(rel.x * aimDir.y - rel.y * aimDir.x);
+    const float maxPerp = std::min(prof.tol, 24.0f);
+    return perp <= maxPerp;
 }
 
 bool IdealSkillFeasible(const sf::World& world, const sf::Actor& self, const sf::Actor& target,
@@ -2282,7 +2706,10 @@ bool IdealSkillFeasible(const sf::World& world, const sf::Actor& self, const sf:
     if (dist < 1.0f) {
         return false;
     }
-    if (dist < prof.minAlong * 0.72f || dist > prof.maxAlong * 1.03f + 18.0f) {
+    const float minAlong = IsRangedWeaponKind(self.weaponKind)
+                               ? std::min(prof.minAlong, 6.0f)
+                               : prof.minAlong;
+    if (dist < minAlong * 0.72f || dist > prof.maxAlong * 1.03f + 18.0f) {
         return false;
     }
     outDir = rel / dist;
@@ -2290,13 +2717,14 @@ bool IdealSkillFeasible(const sf::World& world, const sf::Actor& self, const sf:
 }
 
 void ApplySkills(const sf::World& world, BotState& s, int tick, int selfIndex, int targetIndex,
-                 uint8_t& ioButtons, uint8_t& ioFireBits, uint8_t allowSkills = 3u) {
+                 uint8_t& ioButtons, uint8_t& ioFireBits, uint8_t allowSkills = 3u,
+                 bool allowAir = false) {
     (void)tick;
     const sf::Actor& self = world.actors[selfIndex];
     const sf::Actor& target = world.actors[targetIndex];
     ioFireBits = 0;
     if (s.useSkills == 0 || self.weaponThrown != 0 || s.jumpPhase != JUMP_IDLE ||
-        self.onGround == 0) {
+        (self.onGround == 0 && !allowAir)) {
         return;
     }
     const bool smallCd = self.skillCooldown <= 1 && (allowSkills & 1u) != 0;
@@ -2309,7 +2737,16 @@ void ApplySkills(const sf::World& world, BotState& s, int tick, int selfIndex, i
     const bool smallReady = smallCd && !smallBusy;
     const bool ultReady = ultCd;
 
-    const sf::Vec2 actualAim = ActualHandAimDir(self);
+    const bool ranged = IsRangedWeaponKind(self.weaponKind);
+    const bool rangedVsMelee = ranged && IsMeleeContactKind(target.weaponKind);
+    const sf::Vec2 actualAim =
+        rangedVsMelee ? ActualWeaponAimDir(self) : ActualHandAimDir(self);
+    auto directionValid = [&](bool ultimate, sf::Vec2 dir) {
+        if (rangedVsMelee) {
+            return RangedSkillAimAccurate(world, self, target, ultimate, dir);
+        }
+        return SkillDirectionValid(world, self, target, ultimate, dir);
+    };
     const uint8_t prevHeld = s.prevOut;
     bool wantSmall = false;
     bool wantUlt = false;
@@ -2336,14 +2773,14 @@ void ApplySkills(const sf::World& world, BotState& s, int tick, int selfIndex, i
                 }
             }
         } else {
-            if (SkillDirectionValid(world, self, target, false, actualAim)) {
+            if (directionValid(false, actualAim)) {
                 wantSmall = true;
-            } else {
+            } else if (!allowAir) {
                 sf::Vec2 ideal{};
                 if (IdealSkillFeasible(world, self, target, false, ideal)) {
                     const uint8_t idealButtons = AimButtonsForDir(ideal);
                     const sf::Vec2 oct = ButtonsAimDir(idealButtons, self.facing);
-                    if (SkillDirectionValid(world, self, target, false, oct)) {
+                    if (directionValid(false, oct)) {
                         needAim = true;
                         aimDirTarget = ideal;
                         aimPriority = static_cast<float>(SmallSkillDamageEstimate(self)) * 0.5f;
@@ -2353,18 +2790,18 @@ void ApplySkills(const sf::World& world, BotState& s, int tick, int selfIndex, i
         }
     }
     if (ultReady && !((prevHeld & sf::BTN_ULT) != 0)) {
-        if (SkillDirectionValid(world, self, target, true, actualAim)) {
+        if (directionValid(true, actualAim)) {
             wantUlt = true;
-        } else {
-            sf::Vec2 ideal{};
-            if (IdealSkillFeasible(world, self, target, true, ideal)) {
-                const uint8_t idealButtons = AimButtonsForDir(ideal);
+        } else if (!allowAir) {
+            sf::Vec2 aimDir{};
+            if (IdealSkillFeasible(world, self, target, true, aimDir)) {
+                const uint8_t idealButtons = AimButtonsForDir(aimDir);
                 const sf::Vec2 oct = ButtonsAimDir(idealButtons, self.facing);
-                if (SkillDirectionValid(world, self, target, true, oct)) {
+                if (directionValid(true, oct)) {
                     const float pr = static_cast<float>(UltimateSkillDamageEstimate(self));
                     if (!needAim || pr > aimPriority) {
                         needAim = true;
-                        aimDirTarget = ideal;
+                        aimDirTarget = aimDir;
                         aimPriority = pr;
                     }
                 }
@@ -2416,26 +2853,141 @@ bool SpikeOrHazardAheadQuick(const sf::World& world, const sf::Actor& self, int 
     return AheadObstacle(world, self, dir, nearD, farD);
 }
 
+// --- 组合动作分层意图辅助（只被 layered 模式使用，不影响 v4 宏动作行为） -------------
+float LayeredMoveRangeMul(uint8_t moveMode) {
+    // 组合动作分层距离带：贴近旧 v4 已调参有效射程，避免默认站位过远导致空耗/超时。
+    switch (moveMode) {
+    case sf::kMasterMoveApproach:
+        return 0.45f;
+    case sf::kMasterMoveHold:
+        return 0.65f;
+    case sf::kMasterMoveRetreat:
+        return 1.05f;
+    case sf::kMasterMoveVertical:
+        return 0.55f;
+    case sf::kMasterMoveStrafe:
+    default:
+        return 0.70f;
+    }
+}
+
+bool HorizontalSupportClear(const sf::World& world, const sf::Actor& self, float fromX, float toX) {
+    const float feet = self.pos.y - sf::ACTOR_HALF_H;
+    const float minX = std::min(fromX, toX);
+    const float maxX = std::max(fromX, toX);
+    const int steps = std::max(1, static_cast<int>(std::ceil((maxX - minX) / 12.0f)));
+    for (int i = 1; i <= steps; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(steps);
+        const float x = minX + (maxX - minX) * t;
+        if (BodyBlockedAt(world, x, self.pos.y, 2.0f)) {
+            return false;
+        }
+        if (!HasSupportAtX(world, x, feet, 12.0f)) {
+            return false;
+        }
+        if (ActorBoxHitsSpikeAt(world, x, self.pos.y, 1.0f) ||
+            ActorBoxHitsSpringAt(world, x, self.pos.y, 1.0f) ||
+            ActorBoxHitsWormholeAt(world, x, self.pos.y, 1.0f)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+float FindRetreatGoalX(const sf::World& world, int selfIndex, const sf::Actor& self,
+                       const sf::Actor& target) {
+    const int away = (self.pos.x >= target.pos.x) ? 1 : -1;
+    const float feet = self.pos.y - sf::ACTOR_HALF_H;
+    const float minX = sf::ACTOR_HALF_W + 4.0f;
+    const float maxX = static_cast<float>(world.map.width * sf::TILE_SIZE) - sf::ACTOR_HALF_W - 4.0f;
+    float best = self.pos.x;
+    for (float d = 32.0f; d <= 280.0f; d += 8.0f) {
+        const float x = self.pos.x + static_cast<float>(away) * d;
+        if (x < minX || x > maxX) {
+            break;
+        }
+        if (BodyBlockedAt(world, x, self.pos.y, 2.0f) ||
+            !HasSupportAtX(world, x, feet, 12.0f)) {
+            break;
+        }
+        if (ActorBoxHitsSpikeAt(world, x, self.pos.y, 1.0f) ||
+            ActorBoxHitsSpringAt(world, x, self.pos.y, 1.0f) ||
+            ActorBoxHitsWormholeAt(world, x, self.pos.y, 1.0f)) {
+            break;
+        }
+        if (DangerAt(world, selfIndex, sf::Vec2{x, self.pos.y}) > 0.75f) {
+            continue;
+        }
+        best = x;
+    }
+    return best;
+}
+
+bool SelectVerticalGoal(const BotState& s, const sf::Actor& self,
+                        const sf::Actor& target, float& outX, float& outY) {
+    if (s.navCount <= 0) {
+        return false;
+    }
+    float bestScore = -1e30f;
+    int bestNode = -1;
+    for (int i = 0; i < s.navCount; ++i) {
+        const float y = s.navPy[i];
+        if (y <= self.pos.y + 16.0f) {
+            continue;
+        }
+        const float dx = std::fabs(s.navPx[i] - self.pos.x);
+        if (dx > 300.0f) {
+            continue;
+        }
+        const float targetDx = std::fabs(s.navPx[i] - target.pos.x);
+        float score = (y - self.pos.y) * 1.15f - targetDx * 0.18f - dx * 0.22f;
+        if (y > target.pos.y + 12.0f) {
+            score += 18.0f;
+        }
+        if (score > bestScore) {
+            bestScore = score;
+            bestNode = i;
+        }
+    }
+    if (bestNode < 0) {
+        return false;
+    }
+    outX = s.navPx[bestNode];
+    outY = s.navPy[bestNode];
+    return true;
+}
+
 CombatOutput DirectCombat(const sf::World& world, BotState& s, int tick, int selfIndex,
                           int targetIndex, bool urgentCast, float rangeScale = 1.0f,
-                          float engageBias = 0.0f, uint8_t evadeMode = 0) {
+                          float engageBias = 0.0f, uint8_t evadeMode = 0,
+                          bool layered = false, uint8_t moveMode = 0,
+                          uint8_t combatMode = 0) {
     CombatOutput out{};
     const sf::Actor& self = world.actors[selfIndex];
     const sf::Actor& target = world.actors[targetIndex];
-    (void)tick;
     const float dx = target.pos.x - self.pos.x;
     const float dy = target.pos.y - self.pos.y;
     const float dist = std::sqrt(dx * dx + dy * dy);
     const float feet = self.pos.y - sf::ACTOR_HALF_H;
     const bool melee = IsMeleeContactKind(self.weaponKind);
+    const bool ranged = IsRangedWeaponKind(self.weaponKind);
+    const bool vsMelee = ranged && IsMeleeContactKind(target.weaponKind);
+    const float preferred = PreferredRange(self.weaponKind);
     const float hpLead = static_cast<float>(self.hp - target.hp);
-    const bool finishMode = hpLead >= kMasterFinishLeadHp;
-    const bool evade = (evadeMode != 0) && !finishMode;
+    const bool finishMode = !layered && hpLead >= kMasterFinishLeadHp;
+    const bool evade = !layered && (evadeMode != 0) && !finishMode;
     float holdScale = kMasterRangeScale;
     if (finishMode) {
         holdScale *= kMasterFinishHoldMul;
     }
-    const float hold = (PreferredRange(self.weaponKind) * holdScale) * sf::Clamp(rangeScale, 0.4f, 2.0f);
+    float hold = (preferred * holdScale) * sf::Clamp(rangeScale, 0.4f, 2.0f);
+    if (layered) {
+        hold = preferred * LayeredMoveRangeMul(moveMode);
+        if (vsMelee) {
+            const float reach = ActorWeaponReach(world, target);
+            hold = std::max(preferred * 0.90f, reach + 45.0f);
+        }
+    }
     const float engage = sf::Clamp(engageBias, -1.0f, 1.0f);
 
     sf::Vec2 desiredAimPoint{target.pos.x, target.pos.y};
@@ -2454,7 +3006,73 @@ CombatOutput DirectCombat(const sf::World& world, BotState& s, int tick, int sel
 
     int desiredMoveX = 0;
     float moveWeight = 0.35f;
-    if (evade) {
+    const int toward = (dx >= 0.0f) ? 1 : -1;
+    if (layered) {
+        // 组合动作：机动/站位头直接决定站位策略；驱动只负责把意图变成安全按键。
+        if (moveMode == sf::kMasterMoveApproach) {
+            if (dist > hold) {
+                desiredMoveX = toward;
+            } else {
+                desiredMoveX = (self.vel.x * toward > 25.0f) ? -toward : 0;
+            }
+            moveWeight = 0.85f;
+        } else if (moveMode == sf::kMasterMoveHold) {
+            const float low = hold * 0.82f;
+            const float high = hold * 1.18f;
+            if (dist > high) {
+                desiredMoveX = toward;
+                moveWeight = 0.65f;
+            } else if (dist < low) {
+                desiredMoveX = -toward;
+                moveWeight = 0.55f;
+            } else {
+                desiredMoveX = 0;
+                moveWeight = 0.12f;
+            }
+        } else if (moveMode == sf::kMasterMoveRetreat) {
+            if (dist < hold) {
+                desiredMoveX = -toward;
+                moveWeight = 0.95f;
+            } else {
+                desiredMoveX = 0;
+                moveWeight = 0.15f;
+            }
+        } else if (moveMode == sf::kMasterMoveVertical) {
+            if (dist > hold * 0.85f) {
+                desiredMoveX = toward;
+            } else {
+                desiredMoveX = 0;
+            }
+            moveWeight = 0.55f;
+        } else { // kMasterMoveStrafe
+            const float low = hold * 0.78f;
+            const float high = hold * 1.25f;
+            if (dist < low) {
+                desiredMoveX = -toward;
+                moveWeight = 0.75f;
+            } else if (dist > high) {
+                desiredMoveX = toward;
+                moveWeight = 0.70f;
+            } else {
+                // 距离带内横向拉扯：优先离开更危险的一侧，否则按周期换向。
+                const float dangerRight = DangerAt(world, selfIndex,
+                                                   sf::Vec2{self.pos.x + 20.0f, self.pos.y});
+                const float dangerLeft = DangerAt(world, selfIndex,
+                                                  sf::Vec2{self.pos.x - 20.0f, self.pos.y});
+                if (std::fabs(dangerRight - dangerLeft) > 0.05f) {
+                    desiredMoveX = (dangerRight > dangerLeft) ? -1 : 1;
+                } else {
+                    desiredMoveX = (((tick / 42) & 1) != 0) ? 1 : -1;
+                }
+                moveWeight = 0.55f;
+            }
+        }
+        // 战斗承诺头：技能承诺时略微降低走位权重以完成瞄准/释放；保留/拉扯时不额外干扰。
+        if (combatMode == sf::kMasterCombatSmallSkill ||
+            combatMode == sf::kMasterCombatUltimate) {
+            moveWeight = std::min(moveWeight, 0.45f);
+        }
+    } else if (evade) {
         // 后撤/规避：拉到保持距离带而不是无限逃跑，距离足够时停下继续瞄准/放技能。
         const float evadeHold = hold * kMasterEvadeHoldMul;
         if (dist < evadeHold) {
@@ -2465,12 +3083,12 @@ CombatOutput DirectCombat(const sf::World& world, BotState& s, int tick, int sel
             moveWeight = 0.18f;
         }
     } else if (melee) {
-        const int toward = (dx >= 0.0f) ? 1 : -1;
+        const int towardM = toward;
         const float engageThreshold = 0.40f - 0.15f * engage;
         if (dist > hold * engageThreshold) {
-            desiredMoveX = toward;
+            desiredMoveX = towardM;
         } else {
-            desiredMoveX = (self.vel.x * toward > 25.0f) ? -toward : 0;
+            desiredMoveX = (self.vel.x * towardM > 25.0f) ? -towardM : 0;
         }
         moveWeight = 0.85f;
     } else {
@@ -2489,11 +3107,35 @@ CombatOutput DirectCombat(const sf::World& world, BotState& s, int tick, int sel
             moveWeight = 0.18f;
         }
     }
+    if (vsMelee) {
+        // 远程（尤其手枪类）面对近战武器：在安全射程带站定输出，靠命中击退创造空间，
+        // 不做等速无意义的连续后撤（会被一路逼到墙角/悬崖）。
+        if (dist > hold * 1.08f) {
+            desiredMoveX = toward;
+            moveWeight = 0.70f;
+        } else {
+            desiredMoveX = 0;
+            moveWeight = 0.05f;
+        }
+    }
     if (urgentCast && !evade) {
         moveWeight = std::min(moveWeight, 0.35f);
     }
 
-    const float aimWeight = melee ? 1.15f : (urgentCast ? 1.6f : 1.15f);
+    float aimWeight = melee ? 1.15f : (urgentCast ? 1.6f : 1.15f);
+    if (layered) {
+        if (combatMode == sf::kMasterCombatPressure) {
+            aimWeight *= 1.25f;
+        } else if (combatMode == sf::kMasterCombatHold) {
+            aimWeight *= 0.65f;
+        } else {
+            aimWeight = urgentCast ? 1.75f : 1.10f;
+        }
+    }
+    if (vsMelee && desiredMoveX == 0) {
+        aimWeight *= 1.35f;
+        moveWeight = std::min(moveWeight, 0.06f);
+    }
     const bool targetAbove = target.pos.y > self.pos.y + 20.0f;
     const bool targetBelow = target.pos.y < self.pos.y - 20.0f;
     static const uint8_t kCandidates[9] = {
@@ -2516,10 +3158,11 @@ CombatOutput DirectCombat(const sf::World& world, BotState& s, int tick, int sel
         const int axisY = ((bits & sf::BTN_UP) != 0 ? 1 : 0) - ((bits & sf::BTN_DOWN) != 0 ? 1 : 0);
         const bool hasDir = (axisX != 0 || axisY != 0);
         if (self.onGround != 0 && (bits & sf::BTN_UP) != 0) {
-            if (!targetAbove) {
+            if (!targetAbove && !(layered && moveMode == sf::kMasterMoveVertical)) {
                 continue;
             }
-            if (self.jumpCharge >= 22) {
+            if (self.jumpCharge >= 22 &&
+                !(vsMelee && targetAbove)) {
                 continue;
             }
         }
@@ -2530,7 +3173,7 @@ CombatOutput DirectCombat(const sf::World& world, BotState& s, int tick, int sel
                                        : sf::Vec2{facingDirX, 0.0f};
         float aimDot = sf::Dot(aimDir, desiredAimDir);
         if (!hasDir) {
-            aimDot *= 0.28f;
+            aimDot *= (vsMelee && desiredMoveX == 0) ? 1.0f : 0.28f;
         }
         sf::Vec2 moveDir{static_cast<float>(axisX), 0.0f};
         if (self.onGround == 0) {
@@ -2855,7 +3498,25 @@ uint8_t ThinkMaster(BotState& s, const sf::World& world, const SfBotParams* para
                       const sf::MasterIntent* intent = nullptr) {
     const float rangeScale = (intent != nullptr) ? sf::Clamp(intent->rangeScale, 0.4f, 2.0f) : 1.0f;
     const float engageBias = (intent != nullptr) ? sf::Clamp(intent->engageBias, -1.0f, 1.0f) : 0.0f;
-    const uint8_t allowSkills = (intent != nullptr) ? intent->allowSkills : 3u;
+    const bool layered = (intent != nullptr && intent->layered != 0);
+    const uint8_t moveMode = layered ? intent->moveMode : 0u;
+    const uint8_t combatMode = layered ? intent->combatMode : 0u;
+    uint8_t allowSkills = (intent != nullptr) ? intent->allowSkills : 3u;
+    if (layered) {
+        switch (combatMode) {
+        case sf::kMasterCombatSmallSkill:
+            allowSkills = 1u;
+            break;
+        case sf::kMasterCombatUltimate:
+            allowSkills = 2u;
+            break;
+        case sf::kMasterCombatPressure:
+        case sf::kMasterCombatHold:
+        default:
+            allowSkills = 0u;
+            break;
+        }
+    }
     const uint8_t evadeMode = (intent != nullptr) ? intent->evadeMode : 0u;
     const uint8_t targetMode = (intent != nullptr) ? intent->targetMode : sf::kMasterTargetNearest;
     const int tick = world.tick;
@@ -2889,6 +3550,12 @@ uint8_t ThinkMaster(BotState& s, const sf::World& world, const SfBotParams* para
         if (s.nextDecisionTick > tick) s.nextDecisionTick = tick;
     }
     const sf::Actor& target = world.actors[targetIndex];
+    if (layered && combatMode == sf::kMasterCombatPressure &&
+        IsRangedWeaponKind(self.weaponKind) &&
+        IsMeleeContactKind(target.weaponKind)) {
+        // 远程对近战：保持面向即可自动交技能，避免为了点技能停下来被近身。
+        allowSkills = 3u;
+    }
 
     // 参数化瞄准抖动（按参数刷新；近战瞄准用，不影响技能对准）。
     if (tick != s.jitterRefreshTick) {
@@ -2922,7 +3589,7 @@ uint8_t ThinkMaster(BotState& s, const sf::World& world, const SfBotParams* para
     // 空中（非计划内：出生下落/被击飞）：朝附近安全落点水平修正，避免落进地刺/坑洞。
     if (self.onGround == 0) {
         float steerTargetX = target.pos.x;
-        if (evadeMode != 0) {
+        if ((layered && moveMode == sf::kMasterMoveRetreat) || (!layered && evadeMode != 0)) {
             const float away = (self.pos.x >= target.pos.x) ? 1.0f : -1.0f;
             steerTargetX = FindSafeAirLandingX(world, selfIndex, self,
                                                self.pos.x + away * 180.0f);
@@ -2932,65 +3599,216 @@ uint8_t ThinkMaster(BotState& s, const sf::World& world, const SfBotParams* para
         const int ax = AirSteerAxis(self.vel.x, steerTargetX - self.pos.x, world.tune);
         uint8_t bits = (ax > 0) ? sf::BTN_RIGHT : ((ax < 0) ? sf::BTN_LEFT : 0);
         bits = MakeButtonsTeamSafe(world, selfIndex, bits, true);
+        if (s.useSkills != 0 && s.jumpPhase == JUMP_IDLE &&
+            IsRangedWeaponKind(self.weaponKind) &&
+            IsMeleeContactKind(target.weaponKind)) {
+            uint8_t fireBits = 0;
+            uint8_t skillButtons = bits;
+            ApplySkills(world, s, tick, selfIndex, targetIndex, skillButtons, fireBits, 3u, true);
+            bits = static_cast<uint8_t>(skillButtons | fireBits);
+        }
         s.prevOut = bits;
         return bits;
     }
 
     // 后撤/规避模式：不再向目标寻路，交由直战层远离目标并避开危险。
-    if (evadeMode != 0) {
-        if (s.pathCount > 0) {
-            ClearPath(s);
-        }
-    } else {
-        // 定期决定是否需要寻路（平台/高差/断桥）。
-        if (tick >= s.navThinkTick) {
-            s.navThinkTick = tick + 5;
-            const bool directOk = DirectGroundReachable(world, self, target);
-            if (directOk) {
-                // 同层连续：不再保留旧的长路径。
-                if (s.pathCount > 0 && tick >= s.pathReplanTick - 28) {
-                    ClearPath(s);
-                }
-            } else {
-                const bool canReplan = tick >= s.unreachableUntilTick &&
-                                       (s.pathCount == 0 ||
-                                        (tick >= s.pathReplanTick &&
-                                         (s.pathTargetIndex != targetIndex ||
-                                          std::fabs(target.pos.x - s.pathGoalX) > 72.0f ||
-                                          std::fabs(target.pos.y - s.pathGoalY) > 48.0f)));
-                if (canReplan && s.pathCount == 0) {
-                    float side = ComputeFlankOffsetX(world, selfIndex, targetIndex,
-                                                     rangeScale, engageBias);
-                    if (side != 0.0f) {
-                        side = sf::Clamp(side, -150.0f, 150.0f);
-                    }
-                    bool ok = PlanPath(world, s, tick, selfIndex, targetIndex, side,
-                                       rangeScale, engageBias);
-                    if (!ok && side != 0.0f) {
-                        ok = PlanPath(world, s, tick, selfIndex, targetIndex, 0.0f,
-                                      rangeScale, engageBias);
-                    }
-                    if (!ok) {
+    if (!layered) {
+        if (evadeMode != 0) {
+            if (s.pathCount > 0) {
+                ClearPath(s);
+            }
+        } else {
+            // 定期决定是否需要寻路（平台/高差/断桥）。
+            if (tick >= s.navThinkTick) {
+                s.navThinkTick = tick + 5;
+                const bool directOk = DirectGroundReachable(world, self, target);
+                if (directOk) {
+                    // 同层连续：不再保留旧的长路径。
+                    if (s.pathCount > 0 && tick >= s.pathReplanTick - 28) {
                         ClearPath(s);
-                        s.unreachableUntilTick = tick + 26;
-                    } else {
-                        s.unreachableUntilTick = -1;
+                    }
+                } else {
+                    const bool canReplan = tick >= s.unreachableUntilTick &&
+                                           (s.pathCount == 0 ||
+                                            (tick >= s.pathReplanTick &&
+                                             (s.pathTargetIndex != targetIndex ||
+                                              std::fabs(target.pos.x - s.pathGoalX) > 72.0f ||
+                                              std::fabs(target.pos.y - s.pathGoalY) > 48.0f)));
+                    if (canReplan && s.pathCount == 0) {
+                        float side = ComputeFlankOffsetX(world, selfIndex, targetIndex,
+                                                         rangeScale, engageBias);
+                        if (side != 0.0f) {
+                            side = sf::Clamp(side, -150.0f, 150.0f);
+                        }
+                        bool ok = PlanPath(world, s, tick, selfIndex, targetIndex, side,
+                                           rangeScale, engageBias);
+                        if (!ok && side != 0.0f) {
+                            ok = PlanPath(world, s, tick, selfIndex, targetIndex, 0.0f,
+                                          rangeScale, engageBias);
+                        }
+                        if (!ok) {
+                            ClearPath(s);
+                            s.unreachableUntilTick = tick + 26;
+                        } else {
+                            s.unreachableUntilTick = -1;
+                        }
+                    }
+                }
+            }
+            if (s.pathCount > 0) {
+                const bool directOk = DirectGroundReachable(world, self, target);
+                if (directOk) {
+                    ClearPath(s);
+                } else if (s.pathIndex < s.pathCount) {
+                    // 路径长期无进展：放弃旧路径并稍后重规划，期间用直战/技能周旋。
+                    if (s.jumpPhase == JUMP_IDLE && s.pathProgressTick >= 0 &&
+                        tick - s.pathProgressTick > 95) {
+                        ClearPath(s);
+                        s.unreachableUntilTick = tick + 30;
+                        s.pathReplanTick = tick + 40;
                     }
                 }
             }
         }
-        if (s.pathCount > 0) {
-            const bool directOk = DirectGroundReachable(world, self, target);
-            if (directOk) {
-                ClearPath(s);
-            } else if (s.pathIndex < s.pathCount) {
-                // 路径长期无进展：放弃旧路径并稍后重规划，期间用直战/技能周旋。
-                if (s.jumpPhase == JUMP_IDLE && s.pathProgressTick >= 0 &&
-                    tick - s.pathProgressTick > 95) {
-                    ClearPath(s);
-                    s.unreachableUntilTick = tick + 30;
-                    s.pathReplanTick = tick + 40;
+    } else {
+        // 组合动作：导航/寻路仍由执行层负责，但目标点由机动意图决定。
+        if (tick >= s.navThinkTick) {
+            s.navThinkTick = tick + 5;
+            if (moveMode == sf::kMasterMoveRetreat) {
+                const float goalX = FindRetreatGoalX(world, selfIndex, self, target);
+                const bool directOk = HorizontalSupportClear(world, self, self.pos.x, goalX);
+                if (directOk || std::fabs(goalX - self.pos.x) < 12.0f) {
+                    if (s.pathCount > 0) {
+                        ClearPath(s);
+                    }
+                } else {
+                    const bool stale = s.pathCount > 0 &&
+                                       (std::fabs(goalX - s.pathGoalX) > 40.0f ||
+                                        std::fabs(self.pos.y - s.pathGoalY) > 36.0f);
+                    const bool canPlan = tick >= s.unreachableUntilTick &&
+                                         (s.pathCount == 0 ||
+                                          (tick >= s.pathReplanTick && stale));
+                    if (canPlan) {
+                        if (s.pathCount > 0) {
+                            ClearPath(s);
+                        }
+                        if (!PlanPath(world, s, tick, selfIndex, targetIndex, 0.0f,
+                                      rangeScale, engageBias, true, goalX, self.pos.y)) {
+                            ClearPath(s);
+                            s.unreachableUntilTick = tick + 26;
+                        } else {
+                            s.unreachableUntilTick = -1;
+                        }
+                    }
                 }
+            } else if (moveMode == sf::kMasterMoveVertical) {
+                BuildNav(world, s, tick);
+                float goalX = 0.0f;
+                float goalY = 0.0f;
+                const bool hasVerticalGoal =
+                    SelectVerticalGoal(s, self, target, goalX, goalY);
+                if (hasVerticalGoal) {
+                    const bool nearGoal =
+                        std::fabs(self.pos.x - goalX) <= 30.0f &&
+                        std::fabs(self.pos.y - goalY) <= 34.0f;
+                    if (nearGoal) {
+                        if (s.pathCount > 0) {
+                            ClearPath(s);
+                        }
+                    } else {
+                        const bool stale = s.pathCount > 0 &&
+                                           (std::fabs(goalX - s.pathGoalX) > 40.0f ||
+                                            std::fabs(goalY - s.pathGoalY) > 32.0f);
+                        const bool canPlan = tick >= s.unreachableUntilTick &&
+                                             (s.pathCount == 0 ||
+                                              (tick >= s.pathReplanTick && stale));
+                        if (canPlan) {
+                            if (s.pathCount > 0) {
+                                ClearPath(s);
+                            }
+                            if (!PlanPath(world, s, tick, selfIndex, targetIndex, 0.0f,
+                                          rangeScale, engageBias, true, goalX, goalY)) {
+                                ClearPath(s);
+                                s.unreachableUntilTick = tick + 26;
+                            } else {
+                                s.unreachableUntilTick = -1;
+                            }
+                        }
+                    }
+                } else if (!DirectGroundReachable(world, self, target)) {
+                    // 当前无可用高台目标时，仍可按常规目标寻路接近。
+                    const bool stale = s.pathCount > 0 &&
+                                       (s.pathTargetIndex != targetIndex ||
+                                        std::fabs(target.pos.x - s.pathGoalX) > 72.0f ||
+                                        std::fabs(target.pos.y - s.pathGoalY) > 48.0f);
+                    const bool canPlan = tick >= s.unreachableUntilTick &&
+                                         (s.pathCount == 0 ||
+                                          (tick >= s.pathReplanTick && stale));
+                    if (canPlan) {
+                        if (s.pathCount > 0) {
+                            ClearPath(s);
+                        }
+                        if (!PlanPath(world, s, tick, selfIndex, targetIndex, 0.0f,
+                                      rangeScale, engageBias)) {
+                            ClearPath(s);
+                            s.unreachableUntilTick = tick + 26;
+                        } else {
+                            s.unreachableUntilTick = -1;
+                        }
+                    }
+                }
+            } else {
+                // 接近/保持/侧移：与旧逻辑一致，按直接可达性决定是否走导航。
+                const bool directOk = DirectGroundReachable(world, self, target);
+                if (directOk) {
+                    if (s.pathCount > 0 && tick >= s.pathReplanTick - 28) {
+                        ClearPath(s);
+                    }
+                } else {
+                    const bool canReplan = tick >= s.unreachableUntilTick &&
+                                           (s.pathCount == 0 ||
+                                            (tick >= s.pathReplanTick &&
+                                             (s.pathTargetIndex != targetIndex ||
+                                              std::fabs(target.pos.x - s.pathGoalX) > 72.0f ||
+                                              std::fabs(target.pos.y - s.pathGoalY) > 48.0f)));
+                    if (canReplan) {
+                        if (s.pathCount > 0) {
+                            ClearPath(s);
+                        }
+                        float side = ComputeFlankOffsetX(world, selfIndex, targetIndex,
+                                                         rangeScale, engageBias);
+                        if (side != 0.0f) {
+                            side = sf::Clamp(side, -150.0f, 150.0f);
+                        }
+                        bool ok = PlanPath(world, s, tick, selfIndex, targetIndex, side,
+                                           rangeScale, engageBias);
+                        if (!ok && side != 0.0f) {
+                            ok = PlanPath(world, s, tick, selfIndex, targetIndex, 0.0f,
+                                          rangeScale, engageBias);
+                        }
+                        if (!ok) {
+                            ClearPath(s);
+                            s.unreachableUntilTick = tick + 26;
+                        } else {
+                            s.unreachableUntilTick = -1;
+                        }
+                    }
+                }
+            }
+        }
+        if (s.pathCount > 0 && s.pathIndex < s.pathCount) {
+            bool clearPathNow = false;
+            if (moveMode == sf::kMasterMoveApproach || moveMode == sf::kMasterMoveHold ||
+                moveMode == sf::kMasterMoveStrafe) {
+                clearPathNow = DirectGroundReachable(world, self, target);
+            }
+            if (clearPathNow) {
+                ClearPath(s);
+            } else if (s.jumpPhase == JUMP_IDLE && s.pathProgressTick >= 0 &&
+                       tick - s.pathProgressTick > 95) {
+                ClearPath(s);
+                s.unreachableUntilTick = tick + 30;
+                s.pathReplanTick = tick + 40;
             }
         }
     }
@@ -3022,7 +3840,8 @@ uint8_t ThinkMaster(BotState& s, const sf::World& world, const SfBotParams* para
     }
     if (!pathDriving) {
         CombatOutput combat = DirectCombat(world, s, tick, selfIndex, targetIndex, urgentCast,
-                                           rangeScale, engageBias, evadeMode);
+                                           rangeScale, engageBias, evadeMode, layered,
+                                           moveMode, combatMode);
         uint8_t raw = combat.buttons;
         if (s.jumpPhase == JUMP_IDLE) {
             CombatOutput san = SanitizeDirectMove(world, s, tick, selfIndex, raw);
@@ -3037,13 +3856,16 @@ uint8_t ThinkMaster(BotState& s, const sf::World& world, const SfBotParams* para
         }
         base = raw;
     }
-    // 地面蓄力保护：避免为了瞄准抬 W 意外蓄满起跳。
-    if (self.onGround != 0 && (base & sf::BTN_UP) != 0 && self.jumpCharge >= 34 &&
-        s.jumpPhase == JUMP_IDLE) {
+    // 地面蓄力保护：避免为了瞄准抬 W 意外蓄满起跳；对近战敌人需要向上追击/跃起时不拦截。
+    const bool allowJumpCharge =
+        IsRangedWeaponKind(self.weaponKind) && IsMeleeContactKind(target.weaponKind) &&
+        target.pos.y > self.pos.y + 20.0f;
+    if (!allowJumpCharge && self.onGround != 0 && (base & sf::BTN_UP) != 0 &&
+        self.jumpCharge >= 34 && s.jumpPhase == JUMP_IDLE) {
         base = static_cast<uint8_t>(base & ~sf::BTN_UP);
     }
-    if (self.onGround != 0 && (base & sf::BTN_UP) != 0 && self.jumpCharge >= 22 &&
-        s.jumpPhase == JUMP_IDLE && !pathDriving) {
+    if (!allowJumpCharge && self.onGround != 0 && (base & sf::BTN_UP) != 0 &&
+        self.jumpCharge >= 22 && s.jumpPhase == JUMP_IDLE && !pathDriving) {
         // 直战里通常不需要原地跳：短按抬臂瞄准已经足够，避免误蓄满。
         if ((base & sf::BTN_DOWN) == 0) {
             // 保留对角/上举瞄准到 34 tick 前；超过 22 后先松开避免误跳。

@@ -23,6 +23,25 @@ constexpr float kDecapHeadPopSpeed = 200.0f;  // 大招断头时头部额外向�
 constexpr float kSeverLimbKickSpeed = 420.0f; // 小技能断手/断脚时断肢沿击杀方向的额外击飞速度（世界单位/秒）
 constexpr float kSeverLimbPopSpeed = 150.0f;  // 小技能断手/断脚时断肢额外向上弹起速度（世界单位/秒）
 
+inline bool RagdollNodeMayHitSolidTile(const TileMap& map, int tx0, int tx1, int ty0, int ty1) {
+    if (tx0 < 0 || tx1 >= map.width || ty0 < 0) {
+        return true;
+    }
+    if (ty0 >= map.height) {
+        return false;
+    }
+    const int hi = std::min(ty1, map.height - 1);
+    const int count = hi - ty0 + 1;
+    const uint32_t rangeMask =
+        (count >= 32) ? 0xFFFFFFFFu : (((1u << count) - 1u) << ty0);
+    for (int tx = tx0; tx <= tx1; ++tx) {
+        if (((map.solidRowsByColumn[tx] | map.oneWayRowsByColumn[tx]) & rangeMask) != 0u) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool IsTileSolidForRagdoll(const World& world, int tx, int ty) {
     if (tx < 0 || tx >= world.map.width || ty < 0) {
         return true;
@@ -125,6 +144,7 @@ bool ResolveNodeTiles(const World& world, RagdollNode& node, Vec2& outNormal,
         bool found = false;
         float bestDepth = 0.0f;
         Vec2 bestNormal{};
+        if (RagdollNodeMayHitSolidTile(world.map, tx0, tx1, ty0, ty1)) {
         for (int ty = ty0; ty <= ty1; ++ty) {
             for (int tx = tx0; tx <= tx1; ++tx) {
                 if (!IsTileSolidForRagdoll(world, tx, ty)) {
@@ -141,6 +161,7 @@ bool ResolveNodeTiles(const World& world, RagdollNode& node, Vec2& outNormal,
                     bestNormal = normal;
                 }
             }
+        }
         }
         // D10：死亡布娃娃节点同样与移动平台碰撞。
         for (int pi = 0; pi < platformCount; ++pi) {
@@ -232,17 +253,70 @@ bool SolveRagdollPositions(const World& world, RagdollState& r, int iterations,
                                                         platformIndices);
     RotatingBoardCollisionFrame boardFrames[MAX_MAP_ENTITIES];
     const int boardCount = GatherRotatingBoardCollisionFrames(world.map, boardFrames);
-    bool anyGrounded = false;
+    float maxNodeRadius = 0.0f;
     for (int i = 0; i < RAGDOLL_NODE_COUNT; ++i) {
         contact[i] = false;
         normals[i] = {};
+        maxNodeRadius = std::max(maxNodeRadius, r.nodes[i].radius);
     }
+    const float nodeMoveMargin =
+        4.0f * (maxNodeRadius + static_cast<float>(TILE_SIZE) * 0.5f) + 1.0f;
+    int nearPlatforms[MAX_MAP_ENTITIES];
+    RotatingBoardCollisionFrame nearBoards[MAX_MAP_ENTITIES];
+    bool anyGrounded = false;
     for (int iter = 0; iter < iterations; ++iter) {
         SolveConstraintsOnce(r);
+        const int* usePlatforms = platformIndices;
+        int usePlatformCount = platformCount;
+        const RotatingBoardCollisionFrame* useBoards = boardFrames;
+        int useBoardCount = boardCount;
+        if (platformCount > 2 || boardCount > 1) {
+            float minX = r.nodes[0].pos.x;
+            float maxX = minX;
+            float minY = r.nodes[0].pos.y;
+            float maxY = minY;
+            for (int i = 1; i < RAGDOLL_NODE_COUNT; ++i) {
+                const Vec2 p = r.nodes[i].pos;
+                minX = std::min(minX, p.x);
+                maxX = std::max(maxX, p.x);
+                minY = std::min(minY, p.y);
+                maxY = std::max(maxY, p.y);
+            }
+            if (platformCount > 2) {
+                int nearCount = 0;
+                for (int pi = 0; pi < platformCount; ++pi) {
+                    const MapEntity& entity = world.map.entities[platformIndices[pi]];
+                    if (maxX + nodeMoveMargin < entity.min.x ||
+                        minX - nodeMoveMargin > entity.max.x ||
+                        maxY + nodeMoveMargin < entity.min.y ||
+                        minY - nodeMoveMargin > entity.max.y) {
+                        continue;
+                    }
+                    nearPlatforms[nearCount++] = platformIndices[pi];
+                }
+                usePlatforms = nearPlatforms;
+                usePlatformCount = nearCount;
+            }
+            if (boardCount > 1) {
+                int nearCount = 0;
+                for (int bi = 0; bi < boardCount; ++bi) {
+                    const RotatingBoardCollisionFrame& frame = boardFrames[bi];
+                    if (maxX + nodeMoveMargin < frame.aabbMin.x ||
+                        minX - nodeMoveMargin > frame.aabbMax.x ||
+                        maxY + nodeMoveMargin < frame.aabbMin.y ||
+                        minY - nodeMoveMargin > frame.aabbMax.y) {
+                        continue;
+                    }
+                    nearBoards[nearCount++] = frame;
+                }
+                useBoards = nearBoards;
+                useBoardCount = nearCount;
+            }
+        }
         for (int i = 0; i < RAGDOLL_NODE_COUNT; ++i) {
             Vec2 normal{};
-            if (ResolveNodeTiles(world, r.nodes[i], normal, platformIndices, platformCount,
-                                 boardFrames, boardCount)) {
+            if (ResolveNodeTiles(world, r.nodes[i], normal, usePlatforms, usePlatformCount,
+                                 useBoards, useBoardCount)) {
                 contact[i] = true;
                 normals[i] = normal;
                 if (normal.y > 0.45f) {
@@ -522,8 +596,8 @@ void StepRagdoll(World& world, int actorIndex) {
         n.pos += n.vel * DT;
     }
 
-    bool contact[RAGDOLL_NODE_COUNT] = {};
-    Vec2 normals[RAGDOLL_NODE_COUNT] = {};
+    bool contact[RAGDOLL_NODE_COUNT];
+    Vec2 normals[RAGDOLL_NODE_COUNT];
     const bool grounded = SolveRagdollPositions(world, r, kConstraintIterations, contact, normals);
 
     for (int i = 0; i < RAGDOLL_NODE_COUNT; ++i) {
@@ -546,8 +620,8 @@ void ResolveRagdollTiles(World& world, Actor& actor) {
         return;
     }
     RagdollState& r = actor.ragdoll;
-    bool contact[RAGDOLL_NODE_COUNT] = {};
-    Vec2 normals[RAGDOLL_NODE_COUNT] = {};
+    bool contact[RAGDOLL_NODE_COUNT];
+    Vec2 normals[RAGDOLL_NODE_COUNT];
     const bool grounded = SolveRagdollPositions(world, r, kPostContactIterations, contact, normals);
     for (int i = 0; i < RAGDOLL_NODE_COUNT; ++i) {
         if (contact[i]) {

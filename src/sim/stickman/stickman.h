@@ -111,6 +111,8 @@ struct StickSkeleton {
 };
 
 void SolveStickSkeleton(const Tuning& tune, const StickPose& pose, StickSkeleton& out);
+void SolveStickSkeletonOffset(const Tuning& tune, const StickPose& pose, Vec2 offset,
+                              StickSkeleton& out);
 
 // 由已解算骨架估算整体重心（躯干/头 + 双臂 + 双腿按质量加权）。
 Vec2 SolveStickCenterOfMass(const Tuning& tune, const StickSkeleton& skeleton);

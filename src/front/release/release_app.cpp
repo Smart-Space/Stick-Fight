@@ -65,7 +65,7 @@ struct ReleaseSettings {
     bool botWeaponRandom = true;
     std::string botWeaponId = "katana";
     int botCount = 3;
-    int botDifficulty = 0; // 0 = default_bot, 1 = bot_advance2
+    int botDifficulty = 0; // 0 = default_bot, 1 = bot_advance2, 2 = bot_master
     int jumpBinding = KEY_W;
     int skillBinding = KEY_M;
     int ultBinding = KEY_SPACE;
@@ -432,7 +432,7 @@ bool LoadReleaseSettings(const std::string& path, ReleaseSettings& out) {
             out.botCount = std::clamp(j["botCount"].get<int>(), 1, 3);
         }
         if (j.contains("botDifficulty") && j["botDifficulty"].is_number_integer()) {
-            out.botDifficulty = std::clamp(j["botDifficulty"].get<int>(), 0, 1);
+            out.botDifficulty = std::clamp(j["botDifficulty"].get<int>(), 0, 2);
         }
         auto readBinding = [&](const char* key, int& target) {
             if (j.contains(key) && j[key].is_number_integer()) {
@@ -1668,7 +1668,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     settings.colorIndex = std::clamp(settings.colorIndex, 0, kColorCount - 1);
     settings.name = SanitizeName(settings.name);
     settings.botCount = std::clamp(settings.botCount, 1, 3);
-    settings.botDifficulty = std::clamp(settings.botDifficulty, 0, 1);
+    settings.botDifficulty = std::clamp(settings.botDifficulty, 0, 2);
     if (!IsValidBinding(settings.jumpBinding)) {
         settings.jumpBinding = KEY_W;
     }
@@ -1879,16 +1879,25 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         if (count <= 0) {
             return -1;
         }
-        const char* wanted = (settings.botDifficulty == 1) ? "bot_advance2" : "default_bot";
-        for (int i = 0; i < count; ++i) {
-            if (LowerAscii(botHost.ModuleName(i)) == wanted) {
-                return i;
-            }
+        int difficulty = std::clamp(settings.botDifficulty, 0, 2);
+        const char* wanted = "default_bot";
+        const char* fallbackA = "bot_advance2";
+        const char* fallbackB = "bot_master";
+        if (difficulty == 1) {
+            wanted = "bot_advance2";
+            fallbackA = "default_bot";
+            fallbackB = "bot_master";
+        } else if (difficulty == 2) {
+            wanted = "bot_master";
+            fallbackA = "bot_advance2";
+            fallbackB = "default_bot";
         }
-        const char* fallback = (settings.botDifficulty == 1) ? "default_bot" : "bot_advance2";
-        for (int i = 0; i < count; ++i) {
-            if (LowerAscii(botHost.ModuleName(i)) == fallback) {
-                return i;
+        const char* candidates[3] = {wanted, fallbackA, fallbackB};
+        for (const char* name : candidates) {
+            for (int i = 0; i < count; ++i) {
+                if (LowerAscii(botHost.ModuleName(i)) == name) {
+                    return i;
+                }
             }
         }
         return 0;
@@ -2979,7 +2988,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                         }
                         if (!handled) {
                             const int diffHit =
-                                HitSegmentButton(menuLayout.botDifficultySegment, 2, mouse);
+                                HitSegmentButton(menuLayout.botDifficultySegment, 3, mouse);
                             if (diffHit >= 0) {
                                 settings.botDifficulty = diffHit;
                                 SaveSettings();
@@ -3441,9 +3450,9 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             DrawTextLeft("BOT DIFFICULTY", menuLayout.rightCard.x + 18.0f,
                          menuLayout.botDifficultyLabelY, 13.0f, kUiTextSecondary, s);
             {
-                const char* difficultyLabels[2] = {"DEFAULT", "ADVANCE"};
-                DrawSegmentButton(menuLayout.botDifficultySegment, difficultyLabels, 2,
-                                  std::clamp(settings.botDifficulty, 0, 1), mouse, s, 14.0f);
+                const char* difficultyLabels[3] = {"DEFAULT", "ADVANCE", "MASTER"};
+                DrawSegmentButton(menuLayout.botDifficultySegment, difficultyLabels, 3,
+                                  std::clamp(settings.botDifficulty, 0, 2), mouse, s, 13.0f);
             }
             DrawButton(menuLayout.startBotButton, "START BOT MATCH",
                        PointInRect(mouse, menuLayout.startBotButton), true, false, s, 17.0f);

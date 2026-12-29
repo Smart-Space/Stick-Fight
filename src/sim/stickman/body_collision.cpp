@@ -13,6 +13,25 @@ namespace sf {
 
 namespace {
 
+inline bool NodeMayHitSolidTile(const TileMap& map, int tx0, int tx1, int ty0, int ty1) {
+    if (tx0 < 0 || tx1 >= map.width || ty0 < 0) {
+        return true;
+    }
+    if (ty0 >= map.height) {
+        return false;
+    }
+    const int hi = std::min(ty1, map.height - 1);
+    const int count = hi - ty0 + 1;
+    const uint32_t rangeMask =
+        (count >= 32) ? 0xFFFFFFFFu : (((1u << count) - 1u) << ty0);
+    for (int tx = tx0; tx <= tx1; ++tx) {
+        if (((map.solidRowsByColumn[tx] | map.oneWayRowsByColumn[tx]) & rangeMask) != 0u) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool IsSolidTile(const World& w, int tx, int ty) {
     if (tx < 0 || tx >= w.map.width) {
         return true; // side walls
@@ -61,8 +80,11 @@ ArmContactInfo ComputeArmContact(const Tuning& t, const StickPose& pose, int sid
     const float m2 = m * 0.5f;
     const float a = pose.armUpperAngle[side];
     const float b = pose.armForeAngle[side];
-    const Vec2 tangA{-std::sin(a), std::cos(a)};
-    const Vec2 tangB{-std::sin(b), std::cos(b)};
+    float sinA = 0.0f, cosA = 0.0f, sinB = 0.0f, cosB = 0.0f;
+    CachedSinCos(a, sinA, cosA);
+    CachedSinCos(b, sinB, cosB);
+    const Vec2 tangA{-sinA, cosA};
+    const Vec2 tangB{-sinB, cosB};
 
     float jA = 0.0f;
     float jB = 0.0f;
@@ -77,7 +99,9 @@ ArmContactInfo ComputeArmContact(const Tuning& t, const StickPose& pose, int sid
 
     const float A = (m1 + m2) * L * L;
     const float C = m2 * L * L;
-    const float B = m2 * L * L * std::cos(a - b);
+    float relSin = 0.0f, relCos = 0.0f;
+    CachedSinCos(a - b, relSin, relCos);
+    const float B = m2 * L * L * relCos;
     const float det = A * C - B * B;
     if (std::fabs(det) < 1e-6f) {
         return out;
@@ -245,7 +269,7 @@ void ApplyActorSplitImpulse(Actor& actor, Vec2 impulseOnActor, Vec2 contactPoint
 }
 
 void BuildRagdollStickBody(const World& world, const Actor& actor, StickBody& out) {
-    out = StickBody{};
+    out.count = 0;
     const RagdollState& r = actor.ragdoll;
     if (r.active == 0) {
         return;
@@ -299,22 +323,9 @@ void BuildRagdollStickBody(const World& world, const Actor& actor, StickBody& ou
 
 } // namespace
 
-void BuildStickBody(const World& world, const Actor& actor, Vec2 offset, StickBody& out) {
-    out = StickBody{};
-    if (actor.dead != 0) {
-        BuildRagdollStickBody(world, actor, out);
-        return;
-    }
-
-    const Tuning& t = world.tune;
-    StickPose localPose = actor.pose;
-    localPose.hip += offset;
-    localPose.footL += offset;
-    localPose.footR += offset;
-
-    StickSkeleton skel{};
-    SolveStickSkeleton(t, localPose, skel);
-
+static void BuildAliveStickBodyNodes(const Tuning& t, const Actor& actor, const StickSkeleton& skel,
+                                     StickBody& out) {
+    out.count = 0;
     const float headR = std::max(1.5f, t.headRadius);
     const float torsoR = std::max(1.5f, t.torsoLen * 0.17f);
     const float limbR = std::max(1.2f, t.legLen * 0.085f);
@@ -351,6 +362,27 @@ void BuildStickBody(const World& world, const Actor& actor, Vec2 offset, StickBo
     AddNode(out, skel.kneeR, limbR, BODY_LEG, LIMB_LEG_THIGH, 1, 1.0f);
     AddNode(out, Lerp(skel.kneeR, ankleR, 0.55f), limbR, BODY_LEG, LIMB_LEG_SHIN, 1, 0.55f);
     AddNode(out, ankleR, limbR, BODY_LEG, LIMB_LEG_SHIN, 1, 1.0f);
+}
+
+void BuildStickBodyFromSkeleton(const World& world, const Actor& actor, const StickSkeleton& skel,
+                                StickBody& out) {
+    if (actor.dead != 0) {
+        BuildRagdollStickBody(world, actor, out);
+        return;
+    }
+    BuildAliveStickBodyNodes(world.tune, actor, skel, out);
+}
+
+void BuildStickBody(const World& world, const Actor& actor, Vec2 offset, StickBody& out) {
+    if (actor.dead != 0) {
+        BuildRagdollStickBody(world, actor, out);
+        return;
+    }
+
+    const Tuning& t = world.tune;
+    StickSkeleton skel{};
+    SolveStickSkeletonOffset(t, actor.pose, offset, skel);
+    BuildAliveStickBodyNodes(t, actor, skel, out);
 }
 
 namespace {
@@ -432,6 +464,7 @@ bool BodyTouchingSolidTiles(const World& world, const StickBody& body, float pad
         const int tx1 = static_cast<int>(std::floor((n.center.x + r) / TILE_SIZE));
         const int ty0 = static_cast<int>(std::floor((n.center.y - r) / TILE_SIZE));
         const int ty1 = static_cast<int>(std::floor((n.center.y + r) / TILE_SIZE));
+        if (NodeMayHitSolidTile(world.map, tx0, tx1, ty0, ty1)) {
         for (int ty = ty0; ty <= ty1; ++ty) {
             for (int tx = tx0; tx <= tx1; ++tx) {
                 if (!IsSolidTile(world, tx, ty)) {
@@ -443,6 +476,7 @@ bool BodyTouchingSolidTiles(const World& world, const StickBody& body, float pad
                     return true;
                 }
             }
+        }
         }
         // D10：移动平台同样视为可接触实体（用于跳跃蓄力起始条件）。
         for (int pi = 0; pi < platformCount; ++pi) {
@@ -475,23 +509,52 @@ bool BodyTouchingSolidTiles(const World& world, const StickBody& body, float pad
     return false;
 }
 
-bool CollectActorSupportContacts(const World& world, const Actor& actor, Vec2 offset, float skin,
-                                 float& outMinX, float& outMaxX) {
-    if (actor.active == 0) {
-        return false;
-    }
-    StickBody body;
-    BuildStickBody(world, actor, offset, body);
-
+bool CollectActorSupportContactsBody(const World& world, const StickBody& body, float skin,
+                                     float& outMinX, float& outMaxX) {
     bool found = false;
     float minX = 0.0f;
     float maxX = 0.0f;
     const float pad = std::max(0.0f, skin);
+    float bodyMinX = 0.0f, bodyMaxX = 0.0f, bodyMinY = 0.0f, bodyMaxY = 0.0f;
+    if (body.count > 0) {
+        const BodyNode& first = body.nodes[0];
+        bodyMinX = first.center.x - first.radius - pad;
+        bodyMaxX = first.center.x + first.radius + pad;
+        bodyMinY = first.center.y - first.radius - pad;
+        bodyMaxY = first.center.y + first.radius + pad;
+        for (int i = 1; i < body.count; ++i) {
+            const BodyNode& n = body.nodes[i];
+            bodyMinX = std::min(bodyMinX, n.center.x - n.radius - pad);
+            bodyMaxX = std::max(bodyMaxX, n.center.x + n.radius + pad);
+            bodyMinY = std::min(bodyMinY, n.center.y - n.radius - pad);
+            bodyMaxY = std::max(bodyMaxY, n.center.y + n.radius + pad);
+        }
+    }
     int platformIndices[MAX_MAP_ENTITIES];
     const int platformCount = GatherActiveEntityIndices(world.map, world.map.movingPlatformMask,
                                                         platformIndices);
     RotatingBoardCollisionFrame boardFrames[MAX_MAP_ENTITIES];
     const int boardCount = GatherRotatingBoardCollisionFrames(world.map, boardFrames);
+    int nearPlatforms[MAX_MAP_ENTITIES];
+    int nearPlatformCount = 0;
+    for (int pi = 0; pi < platformCount; ++pi) {
+        const MapEntity& e = world.map.entities[platformIndices[pi]];
+        if (bodyMaxX < e.min.x || bodyMinX > e.max.x || bodyMaxY < e.min.y ||
+            bodyMinY > e.max.y) {
+            continue;
+        }
+        nearPlatforms[nearPlatformCount++] = platformIndices[pi];
+    }
+    int nearBoards[MAX_MAP_ENTITIES];
+    int nearBoardCount = 0;
+    for (int bi = 0; bi < boardCount; ++bi) {
+        const RotatingBoardCollisionFrame& f = boardFrames[bi];
+        if (bodyMaxX < f.aabbMin.x || bodyMinX > f.aabbMax.x || bodyMaxY < f.aabbMin.y ||
+            bodyMinY > f.aabbMax.y) {
+            continue;
+        }
+        nearBoards[nearBoardCount++] = bi;
+    }
     for (int i = 0; i < body.count; ++i) {
         const BodyNode& n = body.nodes[i];
         // 手臂不能作为站立支撑（避免挂平台）；其他部位接触顶面均可支撑/恢复。
@@ -503,6 +566,7 @@ bool CollectActorSupportContacts(const World& world, const Actor& actor, Vec2 of
         const int tx1 = static_cast<int>(std::floor((n.center.x + r) / TILE_SIZE));
         const int ty0 = static_cast<int>(std::floor((n.center.y - r) / TILE_SIZE));
         const int ty1 = static_cast<int>(std::floor((n.center.y + r) / TILE_SIZE));
+        if (NodeMayHitSolidTile(world.map, tx0, tx1, ty0, ty1)) {
         for (int ty = ty0; ty <= ty1; ++ty) {
             for (int tx = tx0; tx <= tx1; ++tx) {
                 if (!IsSolidTile(world, tx, ty)) {
@@ -540,9 +604,10 @@ bool CollectActorSupportContacts(const World& world, const Actor& actor, Vec2 of
                 }
             }
         }
+        }
         // D10：移动平台顶面也同样提供站立支撑区间。
-        for (int pi = 0; pi < platformCount; ++pi) {
-            const MapEntity& entity = world.map.entities[platformIndices[pi]];
+        for (int pi = 0; pi < nearPlatformCount; ++pi) {
+            const MapEntity& entity = world.map.entities[nearPlatforms[pi]];
             if (n.center.x + r < entity.min.x || n.center.x - r > entity.max.x ||
                 n.center.y + r < entity.min.y || n.center.y - r > entity.max.y) {
                 continue;
@@ -577,8 +642,8 @@ bool CollectActorSupportContacts(const World& world, const Actor& actor, Vec2 of
         Vec2 boardNormal{};
         float boardDepth = 0.0f;
         bool boardFound = false;
-        for (int bi = 0; bi < boardCount; ++bi) {
-            const RotatingBoardCollisionFrame& frame = boardFrames[bi];
+        for (int bi = 0; bi < nearBoardCount; ++bi) {
+            const RotatingBoardCollisionFrame& frame = boardFrames[nearBoards[bi]];
             if (n.center.x + r < frame.aabbMin.x || n.center.x - r > frame.aabbMax.x ||
                 n.center.y + r < frame.aabbMin.y || n.center.y - r > frame.aabbMax.y) {
                 continue;
@@ -595,8 +660,8 @@ bool CollectActorSupportContacts(const World& world, const Actor& actor, Vec2 of
         }
         if (boardFound && boardNormal.y > 0.45f) {
             const float halfPatch = n.radius * 0.85f;
-            for (int bi = 0; bi < boardCount; ++bi) {
-                const MapEntity& entity = world.map.entities[boardFrames[bi].index];
+            for (int bi = 0; bi < nearBoardCount; ++bi) {
+                const MapEntity& entity = world.map.entities[boardFrames[nearBoards[bi]].index];
                 const float cMin = std::max(n.center.x - halfPatch, entity.min.x);
                 const float cMax = std::min(n.center.x + halfPatch, entity.max.x);
                 const float lo = (cMin <= cMax) ? cMin : n.center.x;
@@ -617,6 +682,16 @@ bool CollectActorSupportContacts(const World& world, const Actor& actor, Vec2 of
         outMaxX = maxX;
     }
     return found;
+}
+
+bool CollectActorSupportContacts(const World& world, const Actor& actor, Vec2 offset, float skin,
+                                 float& outMinX, float& outMaxX) {
+    if (actor.active == 0) {
+        return false;
+    }
+    StickBody body;
+    BuildStickBody(world, actor, offset, body);
+    return CollectActorSupportContactsBody(world, body, skin, outMinX, outMaxX);
 }
 
 bool HasGroundSupportAtX(const World& world, float x, float surfaceY) {
@@ -728,6 +803,27 @@ static BodyTileResult ResolveAliveBodyTilesInternal(World& world, Actor& actor, 
     for (int iter = 0; iter < 8; ++iter) {
         RefreshStickBodyCacheWithOffset(world, actor, actor.pos - poseAnchor, cache);
         const StickBody& body = cache.body;
+        int nearPlatforms[MAX_MAP_ENTITIES];
+        int nearPlatformCount = 0;
+        for (int pi = 0; pi < platformCount; ++pi) {
+            const MapEntity& entity = world.map.entities[platformIndices[pi]];
+            if (cache.maxX < entity.min.x || cache.minX > entity.max.x ||
+                cache.maxY < entity.min.y || cache.minY > entity.max.y) {
+                continue;
+            }
+            nearPlatforms[nearPlatformCount++] = platformIndices[pi];
+        }
+        int nearBoards[MAX_MAP_ENTITIES];
+        int nearBoardCount = 0;
+        for (int bi = 0; bi < boardCount; ++bi) {
+            const RotatingBoardCollisionFrame& frame = boardFrames[bi];
+            if (cache.maxX < frame.aabbMin.x || cache.minX > frame.aabbMax.x ||
+                cache.maxY < frame.aabbMin.y || cache.minY > frame.aabbMax.y) {
+                continue;
+            }
+            nearBoards[nearBoardCount++] = bi;
+        }
+        const Vec2 poseDelta = actor.pos - poseAnchor;
 
         bool found = false;
         float bestDepth = 0.0f;
@@ -746,6 +842,8 @@ static BodyTileResult ResolveAliveBodyTilesInternal(World& world, Actor& actor, 
             const int tx1 = static_cast<int>(std::floor((n.center.x + r) / TILE_SIZE));
             const int ty0 = static_cast<int>(std::floor((n.center.y - r) / TILE_SIZE));
             const int ty1 = static_cast<int>(std::floor((n.center.y + r) / TILE_SIZE));
+            const Vec2 prevCenter = useRootAsPrev ? poseAnchor : n.center - poseDelta;
+            if (NodeMayHitSolidTile(world.map, tx0, tx1, ty0, ty1)) {
             for (int ty = ty0; ty <= ty1; ++ty) {
                 for (int tx = tx0; tx <= tx1; ++tx) {
                     if (!IsSolidTile(world, tx, ty)) {
@@ -753,7 +851,6 @@ static BodyTileResult ResolveAliveBodyTilesInternal(World& world, Actor& actor, 
                     }
                     Vec2 normal{};
                     float depth = 0.0f;
-                    const Vec2 prevCenter = useRootAsPrev ? poseAnchor : n.center - (actor.pos - poseAnchor);
                     if (!CircleTileContact(n.center, r, tx, ty, normal, depth, prevCenter, true,
                                            actor.prevPos, true)) {
                         continue;
@@ -773,9 +870,10 @@ static BodyTileResult ResolveAliveBodyTilesInternal(World& world, Actor& actor, 
                     }
                 }
             }
+            }
             // D10：移动平台按完整实体 AABB 与身体节点碰撞。
-            for (int pi = 0; pi < platformCount; ++pi) {
-                const MapEntity& entity = world.map.entities[platformIndices[pi]];
+            for (int pi = 0; pi < nearPlatformCount; ++pi) {
+                const MapEntity& entity = world.map.entities[nearPlatforms[pi]];
                 if (n.center.x + r < entity.min.x || n.center.x - r > entity.max.x ||
                     n.center.y + r < entity.min.y || n.center.y - r > entity.max.y) {
                     continue;
@@ -800,8 +898,8 @@ static BodyTileResult ResolveAliveBodyTilesInternal(World& world, Actor& actor, 
                 }
             }
             // 旋转板：对角色按完整实体处理，不可穿过。
-            for (int bi = 0; bi < boardCount; ++bi) {
-                const RotatingBoardCollisionFrame& frame = boardFrames[bi];
+            for (int bi = 0; bi < nearBoardCount; ++bi) {
+                const RotatingBoardCollisionFrame& frame = boardFrames[nearBoards[bi]];
                 if (n.center.x + r < frame.aabbMin.x || n.center.x - r > frame.aabbMax.x ||
                     n.center.y + r < frame.aabbMin.y || n.center.y - r > frame.aabbMax.y) {
                     continue;
@@ -827,6 +925,9 @@ static BodyTileResult ResolveAliveBodyTilesInternal(World& world, Actor& actor, 
             }
         }
         if (!found) {
+            // 本轮已无穿透：记录首轮是否干净以及迭代是否已完全解算。
+            result.settled = (iter == 0);
+            result.clean = true;
             break;
         }
         const float impactVn = Dot(actor.vel, bestNormal);
@@ -945,18 +1046,25 @@ static BodyTileResult ResolveAliveBodyTilesInternal(World& world, Actor& actor, 
     return result;
 }
 
-BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
+BodyTileResult ResolveActorBodyTilesWithCache(World& world, Actor& actor, StickBodyCache& cache) {
     BodyTileResult result{};
     if (actor.active == 0) {
+        result.settled = true;
         return result;
     }
     if (actor.dead != 0) {
         ResolveRagdollTiles(world, actor);
+        cache.valid = false;
         result.grounded = (actor.onGround != 0);
         return result;
     }
-    StickBodyCache cache{};
     return ResolveAliveBodyTilesInternal(world, actor, actor.prevPos, cache);
+}
+
+BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor) {
+    StickBodyCache cache;
+    cache.valid = false;
+    return ResolveActorBodyTilesWithCache(world, actor, cache);
 }
 
 // StepStickPose 之后姿态已经是当前世界坐标：把被躯干弹簧/四肢甩进地形的
@@ -967,7 +1075,8 @@ Vec2 ResolveActorBodyTilesCurrentPose(World& world, Actor& actor) {
         return {};
     }
     const Vec2 startPos = actor.pos;
-    StickBodyCache cache{};
+    StickBodyCache cache;
+    cache.valid = false;
     const BodyTileResult result =
         ResolveAliveBodyTilesInternal(world, actor, startPos, cache, true);
     if (result.grounded) {
@@ -1033,6 +1142,7 @@ Vec2 TranslateActorWithBodyCache(World& world, Actor& actor, StickBodyCache& cac
                 const int tx1 = static_cast<int>(std::floor((n.center.x + r) / TILE_SIZE));
                 const int ty0 = static_cast<int>(std::floor((n.center.y - r) / TILE_SIZE));
                 const int ty1 = static_cast<int>(std::floor((n.center.y + r) / TILE_SIZE));
+                if (NodeMayHitSolidTile(world.map, tx0, tx1, ty0, ty1)) {
                 for (int ty = ty0; ty <= ty1; ++ty) {
                     for (int tx = tx0; tx <= tx1; ++tx) {
                         if (!IsSolidTile(world, tx, ty)) {
@@ -1051,6 +1161,7 @@ Vec2 TranslateActorWithBodyCache(World& world, Actor& actor, StickBodyCache& cac
                             bestNormal = normal;
                         }
                     }
+                }
                 }
                 for (int pi = 0; pi < platformCount; ++pi) {
                     const MapEntity& entity = world.map.entities[platformIndices[pi]];
@@ -1124,7 +1235,8 @@ static Vec2 TranslateAliveActorCurrentPose(World& world, Actor& actor, Vec2 delt
     const Vec2 poseAnchor = actor.pos;
     for (int i = 0; i < steps; ++i) {
         actor.pos += step;
-        StickBodyCache stepCache{};
+        StickBodyCache stepCache;
+        stepCache.valid = false;
         ResolveAliveBodyTilesInternal(world, actor, poseAnchor, stepCache);
     }
     const Vec2 applied = actor.pos - startPos;
@@ -1139,9 +1251,12 @@ static Vec2 TranslateAliveActorCurrentPose(World& world, Actor& actor, Vec2 delt
     return applied;
 }
 
-void ResolveActorBodyCollisions(World& world) {
+void ResolveActorBodyCollisions(World& world, bool* needsTile) {
     constexpr int kIterations = 6;
-    StickBodyCache bodyCache[MAX_ACTORS] = {};
+    StickBodyCache bodyCache[MAX_ACTORS];
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        bodyCache[i].valid = false;
+    }
     for (int iter = 0; iter < kIterations; ++iter) {
         bool anyContact = false;
         for (int i = 0; i < MAX_ACTORS; ++i) {
@@ -1214,6 +1329,10 @@ void ResolveActorBodyCollisions(World& world) {
                 }
 
                 anyContact = true;
+                if (needsTile != nullptr) {
+                    needsTile[i] = true;
+                    needsTile[j] = true;
+                }
 
                 // D9 打刀高速冲击：记录本次角色碰撞中的冲击目标，稍后在 StepSkillEntities
                 // 中按“同一连续接触每目标只结算一次伤害、断开后可再次命中”结算。
@@ -1309,6 +1428,9 @@ void ResolveActorBodyCollisions(World& world) {
     for (int i = 0; i < MAX_ACTORS; ++i) {
         Actor& a = world.actors[i];
         if (a.active == 0) {
+            continue;
+        }
+        if (needsTile != nullptr && !needsTile[i]) {
             continue;
         }
         const BodyTileResult r = ResolveActorBodyTiles(world, a);
