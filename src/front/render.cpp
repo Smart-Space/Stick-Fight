@@ -793,9 +793,14 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
         }
 
         // Stickman body (IK legs / ragdoll after death).
-        if (style != nullptr && style->overrideActorColor[i]) {
+        if (style != nullptr && (style->overrideActorColor[i] || style->overrideActorHeadgear[i])) {
             StickmanLook look = MatchStickmanLook(world, i);
-            look.body = style->actorColors[i];
+            if (style->overrideActorColor[i]) {
+                look.body = style->actorColors[i];
+            }
+            if (style->overrideActorHeadgear[i]) {
+                look.headgear = style->actorHeadgear[i];
+            }
             DrawStickmanWithLook(world, actor, a, cam, look);
         } else {
             DrawStickman(world, actor, i, a, cam);

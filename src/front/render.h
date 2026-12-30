@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "front/camera.h"
+#include "front/stickman/stickman_render.h"
 #include "sim/types.h"
 
 namespace sf::front {
@@ -29,6 +30,9 @@ struct HudInfo {
 struct WorldRenderStyle {
     bool overrideActorColor[MAX_ACTORS] = {};
     Color actorColors[MAX_ACTORS] = {};
+    // 头部装饰覆盖（仅渲染层；联机从 roster、人机从本地设置填充）。
+    bool overrideActorHeadgear[MAX_ACTORS] = {};
+    StickHeadgear actorHeadgear[MAX_ACTORS] = {};
     // 联机开局本地玩家高亮（仅渲染层，不参与模拟）。
     int highlightActor = -1;
     Color highlightColor{255, 255, 255, 255};

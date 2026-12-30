@@ -120,7 +120,7 @@ bool ParseIpv4(const char* text, uint32_t& out) {
 }
 
 constexpr uint16_t kMagic = 0x5346; // 'SF' little-endian
-constexpr uint8_t kVersion = 4;
+constexpr uint8_t kVersion = 5;
 constexpr size_t kSnapshotChunkPayload = 1180;
 constexpr int kMaxSnapshotChunks = 80;
 constexpr int kSnapshotHistory = 32;

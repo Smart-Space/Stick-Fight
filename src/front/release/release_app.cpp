@@ -73,6 +73,7 @@ using release_ui::TrFormat;
 struct ReleaseSettings {
     std::string name = "Player";
     int colorIndex = 0;
+    int headgearIndex = 0; // StickHeadgear index (0 = None)
     std::string weaponId = "katana";
     bool botWeaponRandom = true;
     std::string botWeaponId = "katana";
@@ -93,6 +94,15 @@ struct ReleaseAppInfo {
     std::string author = "Smart-Space";
     std::string repository;
 };
+
+StickmanLook MakePlayerLook(const ReleaseSettings& settings) {
+    StickmanLook look{};
+    look.body = release_ui::PlayerColor(settings.colorIndex);
+    look.accent = {255, 255, 255, 255};
+    look.headgear = StickHeadgearFromIndex(settings.headgearIndex);
+    look.whiten = 0.0f;
+    return look;
+}
 
 struct ReleaseSessionStats {
     int playerKills = 0;
@@ -432,6 +442,10 @@ bool LoadReleaseSettings(const std::string& path, ReleaseSettings& out) {
         if (j.contains("colorIndex") && j["colorIndex"].is_number_integer()) {
             out.colorIndex = std::clamp(j["colorIndex"].get<int>(), 0, kColorCount - 1);
         }
+        if (j.contains("headgearIndex") && j["headgearIndex"].is_number_integer()) {
+            out.headgearIndex = std::clamp(j["headgearIndex"].get<int>(), 0,
+                                           kSelectableHeadgearCount - 1);
+        }
         if (j.contains("weaponId") && j["weaponId"].is_string()) {
             out.weaponId = j["weaponId"].get<std::string>();
         }
@@ -486,6 +500,7 @@ bool SaveReleaseSettings(const std::string& path, const ReleaseSettings& setting
         Json j;
         j["name"] = settings.name;
         j["colorIndex"] = settings.colorIndex;
+        j["headgearIndex"] = settings.headgearIndex;
         j["weaponId"] = settings.weaponId;
         j["botWeaponRandom"] = settings.botWeaponRandom;
         j["botWeaponId"] = settings.botWeaponId;
@@ -860,8 +875,14 @@ void DrawButton(Rectangle logical, const char* label, bool hover, bool primary, 
     }
     DrawRectangleRounded(r, 0.22f, 12, fill);
     DrawRectangleRoundedLinesEx(r, 0.22f, 12, std::max(1.0f, 1.5f * s), border);
-    const int fs = std::max(1, static_cast<int>(std::lround(fontSize * s)));
-    const int tw = MeasureLocalizedText(label, fs);
+    int fs = std::max(1, static_cast<int>(std::lround(fontSize * s)));
+    int tw = MeasureLocalizedText(label, fs);
+    const int maxTextW = std::max(1, static_cast<int>(r.width - 10.0f * s));
+    const int minFs = std::max(1, static_cast<int>(std::lround(9.0f * s)));
+    while (fs > minFs && tw > maxTextW) {
+        --fs;
+        tw = MeasureLocalizedText(label, fs);
+    }
     DrawLocalizedText(
         label, static_cast<int>(std::lround(r.x + r.width * 0.5f - static_cast<float>(tw) * 0.5f)),
         static_cast<int>(std::lround(r.y + r.height * 0.5f - static_cast<float>(fs) * 0.52f)), fs,
@@ -909,6 +930,74 @@ void DrawSegmentButton(Rectangle control, const char* const* labels, int count, 
     }
 }
 
+constexpr int kHeadgearColumns = 3;
+constexpr int kHeadgearRows = 2;
+constexpr float kHeadgearPopupPad = 10.0f;
+constexpr float kHeadgearPopupHeaderH = 30.0f;
+constexpr float kHeadgearPopupViewportPad = 4.0f;
+constexpr float kHeadgearPopupCellH = 62.0f;
+constexpr float kHeadgearPopupGap = 6.0f;
+constexpr float kHeadgearPopupW = 224.0f;
+constexpr float kHeadgearPopupH = kHeadgearPopupHeaderH + 2.0f * kHeadgearPopupViewportPad +
+                                   static_cast<float>(kHeadgearRows) * kHeadgearPopupCellH +
+                                   static_cast<float>(kHeadgearRows - 1) * kHeadgearPopupGap +
+                                   kHeadgearPopupPad;
+constexpr float kPreviewHaloScale = 2.0f;
+
+Rectangle ComputeHeadgearPopup(Rectangle preview) {
+    return {preview.x + preview.width + 12.0f, preview.y, kHeadgearPopupW, kHeadgearPopupH};
+}
+
+Rectangle HeadgearPopupCell(Rectangle popup, int index) {
+    const float innerX = popup.x + kHeadgearPopupPad + kHeadgearPopupViewportPad;
+    const float innerW = popup.width - 2.0f * (kHeadgearPopupPad + kHeadgearPopupViewportPad);
+    const float cellW =
+        (innerW - static_cast<float>(kHeadgearColumns - 1) * kHeadgearPopupGap) /
+        static_cast<float>(kHeadgearColumns);
+    const int row = index / kHeadgearColumns;
+    const int col = index % kHeadgearColumns;
+    return {innerX + static_cast<float>(col) * (cellW + kHeadgearPopupGap),
+            popup.y + kHeadgearPopupHeaderH + kHeadgearPopupViewportPad +
+                static_cast<float>(row) * (kHeadgearPopupCellH + kHeadgearPopupGap),
+            cellW, kHeadgearPopupCellH};
+}
+
+int HitHeadgearPopupCell(Rectangle popup, Vector2 mouse) {
+    for (int i = 0; i < kSelectableHeadgearCount; ++i) {
+        if (PointInRect(mouse, HeadgearPopupCell(popup, i))) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+Camera MakePreviewCamera(const World& previewWorld, Rectangle previewLogical, float s) {
+    const Rectangle px = Px(previewLogical, s);
+    const Actor& actor = previewWorld.actors[0];
+    Camera cam{};
+    cam.screenW = GetScreenWidth();
+    cam.screenH = GetScreenHeight();
+    cam.zoom = std::max(0.5f, px.height / 96.0f);
+    const float targetX = px.x + px.width * 0.5f;
+    const float targetY = px.y + px.height * 0.58f;
+    cam.centerX = actor.pos.x - (targetX - static_cast<float>(cam.screenW) * 0.5f) / cam.zoom;
+    cam.centerY = actor.pos.y + (targetY - static_cast<float>(cam.screenH) * 0.5f) / cam.zoom;
+    return cam;
+}
+
+bool PointInPreviewHeadHalo(const World& previewWorld, Rectangle previewLogical, float s,
+                            Vector2 mouse) {
+    const Camera cam = MakePreviewCamera(previewWorld, previewLogical, s);
+    StickSkeleton skel{};
+    SolveInterpolatedStickSkeleton(previewWorld, previewWorld.actors[0], 1.0f, skel);
+    const Vector2 headPx = cam.ToScreen(skel.head);
+    const float headR = std::max(2.0f, previewWorld.tune.headRadius * cam.zoom);
+    const float haloR = headR * kPreviewHaloScale;
+    const float dx = mouse.x * s - headPx.x;
+    const float dy = mouse.y * s - headPx.y;
+    return dx * dx + dy * dy <= haloR * haloR;
+}
+
 constexpr float kLanguageItemH = 28.0f;
 constexpr float kLanguagePopupPad = 4.0f;
 constexpr float kLanguageItemGap = 4.0f;
@@ -922,6 +1011,7 @@ struct ReleaseMenuLayout {
     Rectangle preview{};
     float colorLabelY = 0.0f;
     Rectangle colors[kColorCount]{};
+    Rectangle headgearPopup{};
     float weaponLabelY = 0.0f;
     Rectangle weaponButton{};
     Rectangle weaponPopup{};
@@ -966,28 +1056,32 @@ ReleaseMenuLayout ComputeMenuLayout(float lw, float lh, int weaponCount, bool bo
     L.nameBox = {contentX, L.leftCard.y + 40.0f, contentW, 36.0f};
 
     const float previewY = L.nameBox.y + L.nameBox.height + 14.0f;
-    constexpr float colorArea = 214.0f;
-    constexpr float weaponArea = 96.0f;
-    const float previewAvail =
-        L.leftCard.y + L.leftCard.height - pad - colorArea - weaponArea - previewY;
-    const float previewH = std::clamp(previewAvail, 170.0f, 356.0f);
-    L.preview = {contentX, previewY, contentW, previewH};
-
-    const float colorLabelY = L.preview.y + L.preview.height + 12.0f;
+    constexpr float colorLabelGap = 10.0f;
     constexpr float swatchSize = 30.0f;
     constexpr float gapX = 10.0f;
     constexpr float gapY = 8.0f;
     constexpr float paletteH = 2.0f * release_ui::kColorPalettePad +
                                 static_cast<float>(release_ui::kColorRows) * swatchSize +
                                 static_cast<float>(release_ui::kColorRows - 1) * gapY;
+    constexpr float weaponLabelGap = 10.0f;
+    constexpr float weaponLabelToButton = 20.0f;
+    constexpr float weaponButtonH = 44.0f;
+    constexpr float trailingH = colorLabelGap + 24.0f + paletteH + weaponLabelGap +
+                                weaponLabelToButton + weaponButtonH;
+    const float previewAvail = L.leftCard.y + L.leftCard.height - pad - previewY - trailingH;
+    const float previewH = std::clamp(previewAvail, 170.0f, 356.0f);
+    L.preview = {contentX, previewY, contentW, previewH};
+    L.headgearPopup = ComputeHeadgearPopup(L.preview);
+
+    const float colorLabelY = L.preview.y + L.preview.height + colorLabelGap;
     const float swatchY = colorLabelY + 24.0f;
     const Rectangle swatchArea{contentX, swatchY + release_ui::kColorPalettePad, contentW,
                                paletteH - 2.0f * release_ui::kColorPalettePad};
     release_ui::LayoutColorSwatches(swatchArea, L.colors, swatchSize, gapX, gapY);
-    const float weaponLabelY = swatchY + paletteH + 14.0f;
     L.colorLabelY = colorLabelY;
+    const float weaponLabelY = swatchY + paletteH + weaponLabelGap;
     L.weaponLabelY = weaponLabelY;
-    L.weaponButton = {contentX, weaponLabelY + 22.0f, contentW, 46.0f};
+    L.weaponButton = {contentX, weaponLabelY + weaponLabelToButton, contentW, weaponButtonH};
     L.weaponPopup = release_ui::ComputeWeaponPopup(L.weaponButton, weaponCount);
 
     const float rightX = L.rightCard.x + pad;
@@ -1167,11 +1261,17 @@ void DrawBlurredBackground(const RenderTexture2D& rt, int screenW, int screenH) 
                            Color{196, 220, 248, 55});
 }
 
-void DrawStickmanBust(Vector2 centerPx, float radiusPx, Color color) {
+void DrawStickmanBust(Vector2 centerPx, float radiusPx, Color color,
+                      StickHeadgear headgear = StickHeadgear::None) {
     DrawFilledCircle(centerPx, radiusPx, Color{255, 255, 255, 36});
     const float headR = radiusPx * 0.24f;
     const Vector2 head{centerPx.x, centerPx.y - radiusPx * 0.30f};
     DrawFilledCircle(head, headR, color);
+    StickmanLook headLook{};
+    headLook.body = color;
+    headLook.accent = {255, 255, 255, 255};
+    headLook.headgear = headgear;
+    DrawStickmanHeadgear(head, headR, 1.0f, headLook);
     const Vector2 neck{head.x, head.y + headR * 0.92f};
     const Vector2 hip{centerPx.x, centerPx.y + radiusPx * 0.90f};
     DrawLineEx(neck, hip, radiusPx * 0.16f, color);
@@ -1187,7 +1287,7 @@ void DrawStickmanBust(Vector2 centerPx, float radiusPx, Color color) {
 }
 
 void DrawPreview(const World& previewWorld, const StickmanLook& look, Rectangle previewLogical,
-                 float s) {
+                 float s, bool headgearHot) {
     const Rectangle px = Px(previewLogical, s);
     DrawRectangleRounded(px, 0.07f, 12, Color{226, 240, 255, 185});
     DrawRectangleRoundedLinesEx(px, 0.07f, 12, std::max(1.0f, 1.5f * s), Color{170, 202, 236, 255});
@@ -1195,20 +1295,66 @@ void DrawPreview(const World& previewWorld, const StickmanLook& look, Rectangle 
     BeginScissorMode(static_cast<int>(std::lround(px.x)), static_cast<int>(std::lround(px.y)),
                      static_cast<int>(std::lround(px.width)), static_cast<int>(std::lround(px.height)));
     const Actor& actor = previewWorld.actors[0];
-    Camera cam{};
-    cam.screenW = GetScreenWidth();
-    cam.screenH = GetScreenHeight();
-    cam.zoom = std::max(0.5f, px.height / 96.0f);
-    const float targetX = px.x + px.width * 0.5f;
-    const float targetY = px.y + px.height * 0.58f;
-    cam.centerX = actor.pos.x - (targetX - static_cast<float>(cam.screenW) * 0.5f) / cam.zoom;
-    cam.centerY = actor.pos.y + (targetY - static_cast<float>(cam.screenH) * 0.5f) / cam.zoom;
+    const Camera cam = MakePreviewCamera(previewWorld, previewLogical, s);
     const Vector2 feet = cam.ToScreen({actor.pos.x, actor.pos.y - ACTOR_HALF_H});
     DrawEllipse(static_cast<int>(std::lround(feet.x)), static_cast<int>(std::lround(feet.y)),
                 std::max(8.0f, 30.0f * cam.zoom), std::max(3.0f, 7.0f * cam.zoom),
                 Color{70, 110, 160, 42});
+
+    StickSkeleton skel{};
+    SolveInterpolatedStickSkeleton(previewWorld, actor, 1.0f, skel);
+    const Vector2 headPx = cam.ToScreen(skel.head);
+    const float headR = std::max(2.0f, previewWorld.tune.headRadius * cam.zoom);
+    const float haloR = headR * kPreviewHaloScale;
+    const unsigned char haloAlpha = headgearHot ? 165 : 115;
+    const Color haloInner{look.body.r, look.body.g, look.body.b, haloAlpha};
+    const Color haloOuter{look.body.r, look.body.g, look.body.b, 0};
+    DrawCircleGradient(static_cast<int>(std::lround(headPx.x)),
+                       static_cast<int>(std::lround(headPx.y)), haloR, haloInner, haloOuter);
+
     DrawStickmanWithLook(previewWorld, actor, 1.0f, cam, look);
     EndScissorMode();
+}
+
+void DrawHeadgearPreview(Vector2 centerPx, float cellH, Color color, StickHeadgear headgear) {
+    const float r = cellH * 0.25f;
+    DrawFilledCircle(centerPx, r, color);
+    StickmanLook headLook{};
+    headLook.body = color;
+    headLook.accent = {255, 255, 255, 255};
+    headLook.headgear = headgear;
+    DrawStickmanHeadgear(centerPx, r, 1.0f, headLook);
+}
+
+void DrawHeadgearPopup(Rectangle popup, int selected, Color actorColor, Vector2 mouse, float s) {
+    const Rectangle popPx = Px(popup, s);
+    DrawRectangleRounded({popPx.x + 4.0f * s, popPx.y + 5.0f * s, popPx.width, popPx.height}, 0.08f,
+                         12, Color{20, 40, 74, 55});
+    DrawGlassPanel(popup, s, Color{251, 254, 255, 250}, Color{96, 148, 220, 255}, 0.08f, 2.0f);
+    DrawTextLeft(Tr("headgear.select"), popup.x + kHeadgearPopupPad, popup.y + 8.5f, 12.5f,
+                 kUiTextSecondary, s);
+
+    for (int i = 0; i < kSelectableHeadgearCount; ++i) {
+        const Rectangle cell = HeadgearPopupCell(popup, i);
+        const bool isSelected = (i == selected);
+        const bool hover = PointInRect(mouse, cell);
+        Color fill = Color{240, 247, 255, 238};
+        if (isSelected) {
+            fill = Color{210, 231, 255, 255};
+        } else if (hover) {
+            fill = Color{222, 238, 255, 250};
+        }
+        const Rectangle cellPx = Px(cell, s);
+        DrawRectangleRounded(cellPx, 0.22f, 10, fill);
+        if (isSelected) {
+            DrawRectangleRoundedLinesEx(cellPx, 0.22f, 10, std::max(1.0f, 2.0f * s), kAccentBlue);
+        } else if (hover) {
+            DrawRectangleRoundedLinesEx(cellPx, 0.22f, 10, std::max(1.0f, 1.0f * s),
+                                        Color{142, 182, 236, 255});
+        }
+        const Vector2 center{(cell.x + cell.width * 0.5f) * s, (cell.y + cell.height * 0.5f) * s};
+        DrawHeadgearPreview(center, cell.height * s, actorColor, StickHeadgearFromIndex(i));
+    }
 }
 
 void DrawMatchStats(const ReleaseSessionStats& stats, const ReleaseSettings& settings, float lw,
@@ -1224,7 +1370,8 @@ void DrawMatchStats(const ReleaseSessionStats& stats, const ReleaseSettings& set
 
     const float innerPad = 8.0f;
     const float entryW = (panelW - 2.0f * innerPad - 7.0f) * 0.5f;
-    auto DrawEntry = [&](int entry, const char* label, Color color, int kills, int wins) {
+    auto DrawEntry = [&](int entry, const char* label, Color color, StickHeadgear headgear,
+                         int kills, int wins) {
         const float ex = panelX + innerPad + static_cast<float>(entry) * (entryW + 7.0f);
         const float ey = panelY;
         if (entry == 1) {
@@ -1232,7 +1379,7 @@ void DrawMatchStats(const ReleaseSessionStats& stats, const ReleaseSettings& set
                              Color{130, 160, 198, 95});
         }
         const Vector2 bustCenter{(ex + 19.0f) * s, (ey + panelH * 0.5f) * s};
-        DrawStickmanBust(bustCenter, 16.0f * s, color);
+        DrawStickmanBust(bustCenter, 16.0f * s, color, headgear);
 
         DrawTextLeft(label, ex + 39.0f, ey + 5.0f, 11.0f, color, s);
         const std::string killsLine = TrFormat("stats.kills", kills);
@@ -1241,9 +1388,9 @@ void DrawMatchStats(const ReleaseSessionStats& stats, const ReleaseSettings& set
         DrawTextLeft(winsLine.c_str(), ex + 39.0f, ey + 36.0f, 12.0f, kGold, s);
     };
 
-    DrawEntry(0, settings.name.c_str(), PlayerColor(settings.colorIndex), stats.playerKills,
-              stats.playerWins);
-    DrawEntry(1, Tr("stats.bots"), kEnemyRed, stats.botKills, stats.botWins);
+    DrawEntry(0, settings.name.c_str(), PlayerColor(settings.colorIndex),
+              StickHeadgearFromIndex(settings.headgearIndex), stats.playerKills, stats.playerWins);
+    DrawEntry(1, Tr("stats.bots"), kEnemyRed, StickHeadgear::None, stats.botKills, stats.botWins);
 }
 
 void DrawCountdownOverlay(int countdownTicks, int screenH, float lw, float lh, float s) {
@@ -1294,6 +1441,7 @@ struct ReleasePauseLayout {
     float colorLabelY = 0.0f;
     float weaponLabelY = 0.0f;
     float hintY = 0.0f;
+    Rectangle headgearPopup{};
     Rectangle weaponButton{};
     Rectangle weaponPopup{};
     Rectangle continueBtn{};
@@ -1316,6 +1464,7 @@ ReleasePauseLayout ComputePauseLayout(float lw, float lh, int weaponCount) {
         static_cast<float>(release_ui::kColorRows) * swatchSize +
             static_cast<float>(release_ui::kColorRows - 1) * gapY};
     release_ui::LayoutColorSwatches(swatchArea, P.swatches, swatchSize, 10.0f, gapY);
+    P.headgearPopup = ComputeHeadgearPopup(P.preview);
     P.weaponLabelY = P.card.y + 256.0f;
     P.weaponButton = {P.rightX, P.card.y + 278.0f, P.rightW, 44.0f};
     P.weaponPopup = release_ui::ComputeWeaponPopup(P.weaponButton, weaponCount);
@@ -1335,7 +1484,9 @@ void DrawPauseModal(const ReleasePauseLayout& P, const release_ui::CustomizeUiSt
     const float cx = P.card.x + P.card.width * 0.5f;
     DrawTextCentered(Tr("pause.title"), cx, P.card.y + 14.0f, 30.0f, kUiTextPrimary, s);
 
-    DrawPreview(previewWorld, previewLook, P.preview, s);
+    const bool headgearHot = customizeUi.headgearPopupOpen ||
+                             PointInPreviewHeadHalo(previewWorld, P.preview, s, mouse);
+    DrawPreview(previewWorld, previewLook, P.preview, s, headgearHot);
 
     DrawTextLeft(Tr("pause.color"), P.rightX, P.colorLabelY, 13.0f, kUiTextSecondary, s);
     release_ui::DrawColorSwatches(P.swatches, settings.colorIndex, mouse, s);
@@ -1353,7 +1504,9 @@ void DrawPauseModal(const ReleasePauseLayout& P, const release_ui::CustomizeUiSt
     DrawButton(P.exitBtn, exitLabel != nullptr ? exitLabel : Tr("pause.exit"),
                PointInRect(mouse, P.exitBtn), false, false, s, 17.0f);
 
-    if (customizeUi.weaponPopupOpen && !weapons.weapons.empty()) {
+    if (customizeUi.headgearPopupOpen) {
+        DrawHeadgearPopup(P.headgearPopup, settings.headgearIndex, actorColor, mouse, s);
+    } else if (customizeUi.weaponPopupOpen && !weapons.weapons.empty()) {
         release_ui::DrawWeaponPopup(customizeUi, P.weaponPopup, weapons, selectedWeapon, actorColor,
                                     mouse, s);
     }
@@ -1597,6 +1750,8 @@ int FindWeaponIndexById(const WeaponDB& weapons, const char* id) {
 lan::Profile MakeLanProfile(const ReleaseSettings& settings) {
     lan::Profile p{};
     p.colorIndex = static_cast<uint8_t>(std::clamp(settings.colorIndex, 0, kColorCount - 1));
+    p.headgear = static_cast<uint8_t>(
+        std::clamp(settings.headgearIndex, 0, kSelectableHeadgearCount - 1));
     std::snprintf(p.name, sizeof(p.name), "%s", settings.name.c_str());
     std::snprintf(p.weaponId, sizeof(p.weaponId), "%s", settings.weaponId.c_str());
     return p;
@@ -1642,7 +1797,8 @@ void DrawLanRoomScene(const LanRoomLayout& L, const lan::Roster& roster, bool is
         const Color color = PlayerColor(e.colorIndex);
         DrawRectangleRec(Px({r.x + 10.0f, r.y + 30.0f, r.width - 20.0f, 3.0f}, s),
                          Color{color.r, color.g, color.b, 180});
-        DrawStickmanBust({(r.x + r.width * 0.5f) * s, (r.y + 108.0f) * s}, 42.0f * s, color);
+        DrawStickmanBust({(r.x + r.width * 0.5f) * s, (r.y + 108.0f) * s}, 42.0f * s, color,
+                         StickHeadgearFromIndex(e.headgear));
         DrawTextCentered(e.name, r.x + r.width * 0.5f, r.y + 160.0f, 18.0f, kUiTextPrimary, s);
         if (slot == static_cast<int>(localSlot)) {
             DrawTextCentered(Tr("common.you"), r.x + r.width * 0.5f, r.y + 185.0f, 11.0f,
@@ -1718,7 +1874,8 @@ void DrawLanStats(const lan::Roster& roster, const int32_t* kills, const int32_t
                                  0.16f, 8, Color{80, 140, 240, 62});
         }
         const Color color = PlayerColor(e.colorIndex);
-        DrawStickmanBust({(ex + 18.0f) * s, (panelY + panelH * 0.5f) * s}, 15.0f * s, color);
+        DrawStickmanBust({(ex + 18.0f) * s, (panelY + panelH * 0.5f) * s}, 15.0f * s, color,
+                         StickHeadgearFromIndex(e.headgear));
         DrawTextLeft(e.name, ex + 36.0f, panelY + 5.0f, 11.0f, color, s);
         const std::string killsLine = TrFormat("stats.kills", static_cast<int>(kills[slot]));
         DrawTextLeft(killsLine.c_str(), ex + 36.0f, panelY + 20.0f, 12.0f, kHudText, s);
@@ -1779,6 +1936,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     LoadReleaseSettings(settingsPath, settings);
     SetLanguage(settings.language);
     settings.colorIndex = std::clamp(settings.colorIndex, 0, kColorCount - 1);
+    settings.headgearIndex =
+        std::clamp(settings.headgearIndex, 0, kSelectableHeadgearCount - 1);
     settings.name = SanitizeName(settings.name);
     settings.botCount = std::clamp(settings.botCount, 1, 3);
     settings.botDifficulty = std::clamp(settings.botDifficulty, 0, 2);
@@ -1942,8 +2101,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     std::string toastText;
 
     auto CloseMenuWeaponPopups = [&]() {
-        release_ui::CloseWeaponPopup(menuCustomize);
-        release_ui::CloseWeaponPopup(botWeaponCustomize);
+        release_ui::CloseCustomizePopups(menuCustomize);
+        release_ui::CloseCustomizePopups(botWeaponCustomize);
     };
 
     // LAN session state.
@@ -1975,6 +2134,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         e.connected = 1;
         e.actorIndex = actorIndex;
         e.colorIndex = static_cast<uint8_t>(p.colorIndex % kColorCount);
+        e.headgear = static_cast<uint8_t>(
+            std::clamp(static_cast<int>(p.headgear), 0, kSelectableHeadgearCount - 1));
         std::snprintf(e.name, sizeof(e.name), "%s", p.name);
         std::snprintf(e.weaponId, sizeof(e.weaponId), "%s", p.weaponId);
     };
@@ -2069,6 +2230,23 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         }
     };
 
+    auto ApplyHeadgearChoice = [&](int index) {
+        index = std::clamp(index, 0, kSelectableHeadgearCount - 1);
+        if (settings.headgearIndex == index) {
+            return;
+        }
+        settings.headgearIndex = index;
+        SaveSettings();
+        if (sessionMode == SessionMode::LanHost && lanRoster.entries[0].connected != 0) {
+            lanRoster.entries[0].headgear = static_cast<uint8_t>(index);
+            if (phase != ReleasePhase::Menu && phase != ReleasePhase::LanRoom) {
+                lan.HostSendRoster(lanRoster);
+            }
+        } else if (sessionMode == SessionMode::LanClient && lan.ClientConnected()) {
+            lan.ClientSendProfile(MakeLanProfile(settings));
+        }
+    };
+
     auto SelectWeapon = [&](int index, bool applyToMatchActor) {
         if (weapons.weapons.empty()) {
             return;
@@ -2114,11 +2292,11 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         if (value) {
             clientPauseDismissed = false;
             clientLocalPanelOpen = false;
-            release_ui::CloseWeaponPopup(pauseCustomize);
+            release_ui::CloseCustomizePopups(pauseCustomize);
         } else {
             clientPauseDismissed = false;
             clientLocalPanelOpen = false;
-            release_ui::CloseWeaponPopup(pauseCustomize);
+            release_ui::CloseCustomizePopups(pauseCustomize);
             ResetInputState();
         }
     };
@@ -2362,7 +2540,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         }
         hostIps.clear();
         CloseMenuWeaponPopups();
-        release_ui::CloseWeaponPopup(pauseCustomize);
+        release_ui::CloseCustomizePopups(pauseCustomize);
         ClearHitEffects();
         ResetInputState();
         toastTimer = 0.0f;
@@ -2414,7 +2592,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             dialogStatus.clear();
             nameEdit = false;
             CloseMenuWeaponPopups();
-            release_ui::CloseWeaponPopup(pauseCustomize);
+            release_ui::CloseCustomizePopups(pauseCustomize);
             ResetInputState();
             return;
         }
@@ -2552,6 +2730,9 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 }
                 lan::Profile accepted = he.profile;
                 accepted.colorIndex = static_cast<uint8_t>(he.profile.colorIndex % kColorCount);
+                accepted.headgear = static_cast<uint8_t>(
+                    std::clamp(static_cast<int>(he.profile.headgear), 0,
+                               kSelectableHeadgearCount - 1));
                 std::snprintf(accepted.name, sizeof(accepted.name), "%s", name.c_str());
                 std::snprintf(accepted.weaponId, sizeof(accepted.weaponId), "%s",
                               weaponId.c_str());
@@ -2577,7 +2758,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                     roundOverTicks = 0;
                     aliveCount = 0;
                     acc = 0.0;
-                    release_ui::CloseWeaponPopup(pauseCustomize);
+                    release_ui::CloseCustomizePopups(pauseCustomize);
                     ClearHitEffects();
                     ResetInputState();
                     lan.HostSendRoster(lanRoster);
@@ -2605,6 +2786,9 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 }
                 lan::RosterEntry& e = lanRoster.entries[he.slot];
                 e.colorIndex = static_cast<uint8_t>(he.profile.colorIndex % kColorCount);
+                e.headgear = static_cast<uint8_t>(
+                    std::clamp(static_cast<int>(he.profile.headgear), 0,
+                               kSelectableHeadgearCount - 1));
                 const int wi = FindWeaponIndexById(weapons, he.profile.weaponId);
                 if (wi >= 0) {
                     std::snprintf(e.weaponId, sizeof(e.weaponId), "%s", he.profile.weaponId);
@@ -2645,7 +2829,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                     clientRoundSerial = 0;
                     hostIps.clear();
                     CloseMenuWeaponPopups();
-                    release_ui::CloseWeaponPopup(pauseCustomize);
+                    release_ui::CloseCustomizePopups(pauseCustomize);
                     ResetInputState();
                 }
                 break;
@@ -2686,7 +2870,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                     processedHitSerial = 0;
                     ClearHitEffects();
                     ResetInputState();
-                    release_ui::CloseWeaponPopup(pauseCustomize);
+                    release_ui::CloseCustomizePopups(pauseCustomize);
                     clientLocalPanelOpen = false;
                     clientPauseDismissed = false;
                     lanHostPaused = false;
@@ -2859,7 +3043,10 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 repoHovered ||
                 (!dialogOpen &&
                  (PointInRect(mouse, menuLayout.settingsButton) ||
-                  PointInRect(mouse, menuLayout.quitButton) || settingsControlHover));
+                  PointInRect(mouse, menuLayout.quitButton) || settingsControlHover ||
+                  (menuCustomize.headgearPopupOpen
+                       ? HitHeadgearPopupCell(menuLayout.headgearPopup, mouse) >= 0
+                       : PointInPreviewHeadHalo(previewWorld, menuLayout.preview, s, mouse))));
             if (menuModal == MenuModal::Controls) {
                 const ControlsDialogLayout D = ComputeControlsDialogLayout(lw, lh);
                 if (bindingCapture >= 0) {
@@ -2980,7 +3167,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                         } else {
                             settingsPanelOpen = false;
                         }
-                    } else if (menuCustomize.weaponPopupOpen || botWeaponCustomize.weaponPopupOpen) {
+                    } else if (menuCustomize.weaponPopupOpen || botWeaponCustomize.weaponPopupOpen ||
+                               menuCustomize.headgearPopupOpen) {
                         CloseMenuWeaponPopups();
                     } else if (nameEdit) {
                         nameEdit = false;
@@ -3061,6 +3249,16 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                             }
                         }
                     }
+                } else if (menuCustomize.headgearPopupOpen) {
+                    if (leftClick) {
+                        const int headgearHit = HitHeadgearPopupCell(menuLayout.headgearPopup, mouse);
+                        if (headgearHit >= 0) {
+                            ApplyHeadgearChoice(headgearHit);
+                            CloseMenuWeaponPopups();
+                        } else if (!PointInRect(mouse, menuLayout.headgearPopup)) {
+                            CloseMenuWeaponPopups();
+                        }
+                    }
                 } else if (menuCustomize.weaponPopupOpen || botWeaponCustomize.weaponPopupOpen) {
                     const bool botWeaponPopup = botWeaponCustomize.weaponPopupOpen;
                     release_ui::CustomizeUiState& popupState =
@@ -3104,8 +3302,14 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                             ApplyColorChoice(colorHit);
                             handled = true;
                         }
+                        if (!handled &&
+                            PointInPreviewHeadHalo(previewWorld, menuLayout.preview, s, mouse)) {
+                            CloseMenuWeaponPopups();
+                            release_ui::OpenHeadgearPopup(menuCustomize);
+                            handled = true;
+                        }
                         if (!handled && PointInRect(mouse, menuLayout.weaponButton)) {
-                            release_ui::CloseWeaponPopup(botWeaponCustomize);
+                            release_ui::CloseCustomizePopups(botWeaponCustomize);
                             release_ui::OpenWeaponPopup(menuCustomize, menuLayout.weaponPopup,
                                                         weaponCount, selectedWeapon);
                             handled = true;
@@ -3143,7 +3347,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                         }
                         if (!handled && !settings.botWeaponRandom &&
                             PointInRect(mouse, menuLayout.botWeaponButton)) {
-                            release_ui::CloseWeaponPopup(menuCustomize);
+                            release_ui::CloseCustomizePopups(menuCustomize);
                             release_ui::OpenWeaponPopup(botWeaponCustomize,
                                                         menuLayout.botWeaponPopup, weaponCount,
                                                         selectedBotWeapon);
@@ -3223,20 +3427,30 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 if (!PanelVisible()) {
                     clientLocalPanelOpen = true;
                     clientPauseDismissed = false;
-                    release_ui::CloseWeaponPopup(pauseCustomize);
-                } else if (pauseCustomize.weaponPopupOpen) {
-                    release_ui::CloseWeaponPopup(pauseCustomize);
+                    release_ui::CloseCustomizePopups(pauseCustomize);
+                } else if (pauseCustomize.weaponPopupOpen || pauseCustomize.headgearPopupOpen) {
+                    release_ui::CloseCustomizePopups(pauseCustomize);
                 } else {
                     clientLocalPanelOpen = false;
                     clientPauseDismissed = true;
-                    release_ui::CloseWeaponPopup(pauseCustomize);
+                    release_ui::CloseCustomizePopups(pauseCustomize);
                 }
                 ResetInputState();
             }
 
             if (PanelVisible()) {
                 const ReleasePauseLayout pl = ComputePauseLayout(lw, lh, weaponCount);
-                if (pauseCustomize.weaponPopupOpen) {
+                if (pauseCustomize.headgearPopupOpen) {
+                    if (leftClick) {
+                        const int headgearHit = HitHeadgearPopupCell(pl.headgearPopup, mouse);
+                        if (headgearHit >= 0) {
+                            ApplyHeadgearChoice(headgearHit);
+                            release_ui::CloseCustomizePopups(pauseCustomize);
+                        } else if (!PointInRect(mouse, pl.headgearPopup)) {
+                            release_ui::CloseCustomizePopups(pauseCustomize);
+                        }
+                    }
+                } else if (pauseCustomize.weaponPopupOpen) {
                     const release_ui::WeaponPopupUpdate ev = release_ui::UpdateWeaponPopup(
                         pauseCustomize, pl.weaponPopup, weaponCount, mouse, wheelMove, leftClick,
                         leftDown);
@@ -3245,22 +3459,24 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                             if (ev.clickedWeapon != selectedWeapon) {
                                 SelectWeapon(ev.clickedWeapon, true);
                             }
-                            release_ui::CloseWeaponPopup(pauseCustomize);
+                            release_ui::CloseCustomizePopups(pauseCustomize);
                         } else if (!ev.keepOpen) {
-                            release_ui::CloseWeaponPopup(pauseCustomize);
+                            release_ui::CloseCustomizePopups(pauseCustomize);
                         }
                     }
                 } else if (leftClick) {
                     const int colorHit = release_ui::HitColorSwatch(pl.swatches, mouse);
                     if (colorHit >= 0) {
                         ApplyColorChoice(colorHit);
+                    } else if (PointInPreviewHeadHalo(previewWorld, pl.preview, s, mouse)) {
+                        release_ui::OpenHeadgearPopup(pauseCustomize);
                     } else if (PointInRect(mouse, pl.weaponButton)) {
                         release_ui::OpenWeaponPopup(pauseCustomize, pl.weaponPopup, weaponCount,
                                                     selectedWeapon);
                     } else if (PointInRect(mouse, pl.continueBtn)) {
                         clientLocalPanelOpen = false;
                         clientPauseDismissed = true;
-                        release_ui::CloseWeaponPopup(pauseCustomize);
+                        release_ui::CloseCustomizePopups(pauseCustomize);
                         ResetInputState();
                     } else if (PointInRect(mouse, pl.exitBtn)) {
                         LeaveLanToMenu(Tr("lan.msg.left_match"));
@@ -3292,8 +3508,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             // Bot match or LAN host match.
             if (IsKeyPressed(KEY_ESCAPE)) {
                 if (paused) {
-                    if (pauseCustomize.weaponPopupOpen) {
-                        release_ui::CloseWeaponPopup(pauseCustomize);
+                    if (pauseCustomize.weaponPopupOpen || pauseCustomize.headgearPopupOpen) {
+                        release_ui::CloseCustomizePopups(pauseCustomize);
                     } else {
                         paused = false;
                         if (sessionMode == SessionMode::LanHost) {
@@ -3308,14 +3524,24 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                         lan.HostSendPause(true);
                         lan.HostClearInputs();
                     }
-                    release_ui::CloseWeaponPopup(pauseCustomize);
+                    release_ui::CloseCustomizePopups(pauseCustomize);
                     ResetInputState();
                 }
             }
 
             if (paused) {
                 const ReleasePauseLayout pl = ComputePauseLayout(lw, lh, weaponCount);
-                if (pauseCustomize.weaponPopupOpen) {
+                if (pauseCustomize.headgearPopupOpen) {
+                    if (leftClick) {
+                        const int headgearHit = HitHeadgearPopupCell(pl.headgearPopup, mouse);
+                        if (headgearHit >= 0) {
+                            ApplyHeadgearChoice(headgearHit);
+                            release_ui::CloseCustomizePopups(pauseCustomize);
+                        } else if (!PointInRect(mouse, pl.headgearPopup)) {
+                            release_ui::CloseCustomizePopups(pauseCustomize);
+                        }
+                    }
+                } else if (pauseCustomize.weaponPopupOpen) {
                     const release_ui::WeaponPopupUpdate ev = release_ui::UpdateWeaponPopup(
                         pauseCustomize, pl.weaponPopup, weaponCount, mouse, wheelMove, leftClick,
                         leftDown);
@@ -3324,15 +3550,17 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                             if (ev.clickedWeapon != selectedWeapon) {
                                 SelectWeapon(ev.clickedWeapon, true);
                             }
-                            release_ui::CloseWeaponPopup(pauseCustomize);
+                            release_ui::CloseCustomizePopups(pauseCustomize);
                         } else if (!ev.keepOpen) {
-                            release_ui::CloseWeaponPopup(pauseCustomize);
+                            release_ui::CloseCustomizePopups(pauseCustomize);
                         }
                     }
                 } else if (leftClick) {
                     const int colorHit = release_ui::HitColorSwatch(pl.swatches, mouse);
                     if (colorHit >= 0) {
                         ApplyColorChoice(colorHit);
+                    } else if (PointInPreviewHeadHalo(previewWorld, pl.preview, s, mouse)) {
+                        release_ui::OpenHeadgearPopup(pauseCustomize);
                     } else if (PointInRect(mouse, pl.weaponButton)) {
                         release_ui::OpenWeaponPopup(pauseCustomize, pl.weaponPopup, weaponCount,
                                                     selectedWeapon);
@@ -3342,7 +3570,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                             lan.HostSendPause(false);
                             lan.HostClearInputs();
                         }
-                        release_ui::CloseWeaponPopup(pauseCustomize);
+                        release_ui::CloseCustomizePopups(pauseCustomize);
                         ResetInputState();
                     } else if (PointInRect(mouse, pl.exitBtn)) {
                         if (sessionMode == SessionMode::LanHost) {
@@ -3549,11 +3777,11 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                                  kUiTextPrimary);
             }
 
-            StickmanLook previewLook{};
-            previewLook.body = PlayerColor(settings.colorIndex);
-            previewLook.accent = {255, 255, 255, 255};
-            previewLook.headgear = StickHeadgear::None;
-            DrawPreview(previewWorld, previewLook, menuLayout.preview, s);
+            const bool menuHeadgearHot =
+                menuCustomize.headgearPopupOpen ||
+                PointInPreviewHeadHalo(previewWorld, menuLayout.preview, s, mouse);
+            DrawPreview(previewWorld, MakePlayerLook(settings), menuLayout.preview, s,
+                        menuHeadgearHot);
 
             DrawTextLeft(Tr("menu.color"), menuLayout.leftCard.x + 18.0f, menuLayout.colorLabelY,
                          14.0f, kUiTextSecondary, s);
@@ -3618,6 +3846,10 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             DrawDangerButton(menuLayout.quitButton, Tr("menu.quit"),
                              PointInRect(mouse, menuLayout.quitButton), s, 15.0f);
 
+            if (menuCustomize.headgearPopupOpen && !dialogOpen) {
+                DrawHeadgearPopup(menuLayout.headgearPopup, settings.headgearIndex,
+                                  PlayerColor(settings.colorIndex), mouse, s);
+            }
             if (menuCustomize.weaponPopupOpen && weaponCount > 0 && !dialogOpen) {
                 release_ui::DrawWeaponPopup(menuCustomize, menuLayout.weaponPopup, weapons,
                                             selectedWeapon, PlayerColor(settings.colorIndex), mouse,
@@ -3802,6 +4034,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             if (sessionMode == SessionMode::Bot) {
                 style.overrideActorColor[0] = true;
                 style.actorColors[0] = PlayerColor(settings.colorIndex);
+                style.overrideActorHeadgear[0] = true;
+                style.actorHeadgear[0] = StickHeadgearFromIndex(settings.headgearIndex);
             } else if (sessionMode == SessionMode::LanHost) {
                 for (int slot = 0; slot < lan::kMaxPlayers; ++slot) {
                     const lan::RosterEntry& entry = lanRoster.entries[slot];
@@ -3809,6 +4043,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                     if (entry.connected != 0 && actorIndex >= 0 && actorIndex < MAX_ACTORS) {
                         style.overrideActorColor[actorIndex] = true;
                         style.actorColors[actorIndex] = PlayerColor(entry.colorIndex);
+                        style.overrideActorHeadgear[actorIndex] = true;
+                        style.actorHeadgear[actorIndex] = StickHeadgearFromIndex(entry.headgear);
                     }
                 }
             } else if (sessionMode == SessionMode::LanClient && clientHasSnapshot) {
@@ -3818,6 +4054,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                     if (entry.connected != 0 && actorIndex >= 0 && actorIndex < MAX_ACTORS) {
                         style.overrideActorColor[actorIndex] = true;
                         style.actorColors[actorIndex] = PlayerColor(entry.colorIndex);
+                        style.overrideActorHeadgear[actorIndex] = true;
+                        style.actorHeadgear[actorIndex] = StickHeadgearFromIndex(entry.headgear);
                     }
                 }
             }
@@ -3913,13 +4151,9 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 }
             }
             if (showPausePanel) {
-                StickmanLook pauseLook{};
-                pauseLook.body = PlayerColor(settings.colorIndex);
-                pauseLook.accent = {255, 255, 255, 255};
-                pauseLook.headgear = StickHeadgear::None;
                 DrawPauseModal(ComputePauseLayout(lw, lh, weaponCount), pauseCustomize,
-                               previewWorld, pauseLook, weapons, selectedWeapon, settings, mouse,
-                               screenW, screenH, s, pauseHint, exitLabel);
+                               previewWorld, MakePlayerLook(settings), weapons, selectedWeapon,
+                               settings, mouse, screenW, screenH, s, pauseHint, exitLabel);
             }
         }
 

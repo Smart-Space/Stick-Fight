@@ -17,6 +17,7 @@ constexpr int kMapNameBytes = 32;   // map display name (UTF-8 bytes) + NUL
 #pragma pack(push, 1)
 struct Profile {
     uint8_t colorIndex = 0;
+    uint8_t headgear = 0; // StickHeadgear index; host/client clamp on apply
     char name[kNameBytes] = {};
     char weaponId[kWeaponIdBytes] = {};
 };
@@ -25,7 +26,7 @@ struct RosterEntry {
     uint8_t connected = 0;
     uint8_t actorIndex = 0xFF;
     uint8_t colorIndex = 0;
-    uint8_t reserved = 0;
+    uint8_t headgear = 0; // replaces former reserved byte; bump protocol version
     char name[kNameBytes] = {};
     char weaponId[kWeaponIdBytes] = {};
 };

@@ -175,6 +175,7 @@ void DrawColorSwatches(const Rectangle* rects, int selected, Vector2 mouse, floa
 
 void OpenWeaponPopup(CustomizeUiState& state, Rectangle popup, int weaponCount, int selected) {
     state.weaponPopupOpen = true;
+    state.headgearPopupOpen = false;
     state.weaponScrollDragging = false;
     state.weaponScrollGrab = 0.0f;
     const int count = std::max(0, weaponCount);
@@ -190,10 +191,20 @@ void OpenWeaponPopup(CustomizeUiState& state, Rectangle popup, int weaponCount, 
     state.weaponScroll = std::clamp(reveal, 0.0f, PopupMaxScroll(popup, count));
 }
 
+void OpenHeadgearPopup(CustomizeUiState& state) {
+    CloseWeaponPopup(state);
+    state.headgearPopupOpen = true;
+}
+
 void CloseWeaponPopup(CustomizeUiState& state) {
     state.weaponPopupOpen = false;
     state.weaponScrollDragging = false;
     state.weaponScrollGrab = 0.0f;
+}
+
+void CloseCustomizePopups(CustomizeUiState& state) {
+    CloseWeaponPopup(state);
+    state.headgearPopupOpen = false;
 }
 
 void DrawWeaponSelector(Rectangle button, const WeaponDB& weapons, int selected, Color actorColor,

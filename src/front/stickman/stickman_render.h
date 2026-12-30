@@ -13,14 +13,30 @@ namespace sf::front {
 // not care about colors or headgear.
 enum class StickHeadgear : uint8_t {
     None = 0,
-    Band,
+    Goatee,
+    SantaHat,
+    MedievalHelmet,
+    Sunglasses,
+    SpikyHair,
+    Band, // legacy/reserved render hook, not exposed in the Release selector
     Count,
 };
 
+// Selectable options are contiguous from None through SpikyHair.
+constexpr int kSelectableHeadgearCount = static_cast<int>(StickHeadgear::Band);
+
+inline StickHeadgear StickHeadgearFromIndex(int index) {
+    if (index < 0 || index >= kSelectableHeadgearCount) {
+        return StickHeadgear::None;
+    }
+    return static_cast<StickHeadgear>(index);
+}
+
 struct StickmanLook {
     Color body{255, 150, 60, 255};
-    Color accent{255, 255, 255, 255}; // future headgear / accessories
+    Color accent{255, 255, 255, 255}; // Band / highlight color
     StickHeadgear headgear = StickHeadgear::None;
+    float whiten = 0.0f; // render-only death fade applied to headgear colors
 };
 
 StickmanLook DefaultStickmanLook(int actorIndex);
@@ -38,5 +54,10 @@ void DrawStickman(const World& world, const Actor& actor, int actorIndex, float 
 // Same drawing routine with an explicit render-only look (menu preview / local player color).
 void DrawStickmanWithLook(const World& world, const Actor& actor, float alpha, const Camera& cam,
                           StickmanLook look);
+
+// Draws only the headgear overlay in screen pixels (shared by in-match stickmen,
+// menu previews and HUD/lobby busts). `headRadiusPx` is the on-screen head radius.
+void DrawStickmanHeadgear(Vector2 headCenterPx, float headRadiusPx, float facing,
+                          const StickmanLook& look);
 
 } // namespace sf::front

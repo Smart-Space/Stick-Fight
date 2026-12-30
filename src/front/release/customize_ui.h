@@ -28,10 +28,13 @@ struct CustomizeUiState {
     float weaponScroll = 0.0f;
     bool weaponScrollDragging = false;
     float weaponScrollGrab = 0.0f;
+    bool headgearPopupOpen = false;
 };
 
 void OpenWeaponPopup(CustomizeUiState& state, Rectangle popup, int weaponCount, int selected);
+void OpenHeadgearPopup(CustomizeUiState& state);
 void CloseWeaponPopup(CustomizeUiState& state);
+void CloseCustomizePopups(CustomizeUiState& state);
 
 void DrawWeaponSelector(Rectangle button, const WeaponDB& weapons, int selected, Color actorColor,
                         bool hover, bool open, float s);
