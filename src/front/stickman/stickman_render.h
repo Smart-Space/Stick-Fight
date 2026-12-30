@@ -18,11 +18,18 @@ enum class StickHeadgear : uint8_t {
     MedievalHelmet,
     Sunglasses,
     SpikyHair,
+    PumpkinHead,
+    SoldierHelmet,
+    GoddessCrown,
+    CowboyHat,
+    AstronautHelmet,
+    Clown,
+    ThiefMask,
     Band, // legacy/reserved render hook, not exposed in the Release selector
     Count,
 };
 
-// Selectable options are contiguous from None through SpikyHair.
+// Selectable options are contiguous from None through ThiefMask.
 constexpr int kSelectableHeadgearCount = static_cast<int>(StickHeadgear::Band);
 
 inline StickHeadgear StickHeadgearFromIndex(int index) {
@@ -36,7 +43,6 @@ struct StickmanLook {
     Color body{255, 150, 60, 255};
     Color accent{255, 255, 255, 255}; // Band / highlight color
     StickHeadgear headgear = StickHeadgear::None;
-    float whiten = 0.0f; // render-only death fade applied to headgear colors
 };
 
 StickmanLook DefaultStickmanLook(int actorIndex);

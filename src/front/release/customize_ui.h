@@ -29,6 +29,9 @@ struct CustomizeUiState {
     bool weaponScrollDragging = false;
     float weaponScrollGrab = 0.0f;
     bool headgearPopupOpen = false;
+    float headgearScroll = 0.0f;
+    bool headgearScrollDragging = false;
+    float headgearScrollGrab = 0.0f;
 };
 
 void OpenWeaponPopup(CustomizeUiState& state, Rectangle popup, int weaponCount, int selected);

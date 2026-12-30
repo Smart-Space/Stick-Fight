@@ -52,12 +52,7 @@ void DrawStickmanHeadgear(Vector2 c, float r, float facing, const StickmanLook& 
     }
     r = std::max(1.5f, r);
     const float f = (facing >= 0.0f) ? 1.0f : -1.0f;
-    const float whiten = Clamp(look.whiten, 0.0f, 1.0f);
     const Color body = look.body;
-
-    auto Tone = [whiten](Color color) {
-        return LerpColor(color, Color{255, 255, 255, 255}, whiten);
-    };
     auto Thick = [r](float ratio) { return std::max(1.0f, r * ratio); };
     // Local coordinates: +X is forward (facing direction), +Y is screen-down.
     auto F = [&](float x, float y) -> Vector2 { return {c.x + f * x * r, c.y + y * r}; };
@@ -73,8 +68,8 @@ void DrawStickmanHeadgear(Vector2 c, float r, float facing, const StickmanLook& 
 
     switch (look.headgear) {
     case StickHeadgear::Goatee: {
-        const Color beard = Tone(Color{62, 38, 26, 255});
-        const Color beardHi = Tone(Color{96, 62, 42, 255});
+        const Color beard{62, 38, 26, 255};
+        const Color beardHi{96, 62, 42, 255};
         // Bold symmetric moustache arms meeting at the center below the nose.
         DrawLineEx(P(-0.56f, 0.30f), P(-0.04f, 0.44f), Thick(0.14f), beard);
         DrawLineEx(P(0.56f, 0.30f), P(0.04f, 0.44f), Thick(0.14f), beard);
@@ -91,9 +86,9 @@ void DrawStickmanHeadgear(Vector2 c, float r, float facing, const StickmanLook& 
         break;
     }
     case StickHeadgear::SantaHat: {
-        const Color red = Tone(Color{218, 48, 58, 255});
-        const Color white = Tone(Color{250, 250, 250, 255});
-        const Color whiteShade = Tone(Color{212, 220, 232, 255});
+        constexpr Color red{218, 48, 58, 255};
+        constexpr Color white{250, 250, 250, 255};
+        constexpr Color whiteShade{212, 220, 232, 255};
         // Cone base is wider than the head and sits low enough that the head
         // never pokes through the hat sides.
         const Vector2 a = P(-1.08f, -0.34f);
@@ -114,10 +109,10 @@ void DrawStickmanHeadgear(Vector2 c, float r, float facing, const StickmanLook& 
         break;
     }
     case StickHeadgear::MedievalHelmet: {
-        const Color steelDark = Tone(Color{58, 66, 80, 255});
-        const Color steel = Tone(Color{152, 164, 180, 255});
-        const Color steelHi = Tone(Color{196, 206, 220, 255});
-        const Color visorPlate = Tone(Color{82, 94, 110, 255});
+        constexpr Color steelDark{58, 66, 80, 255};
+        constexpr Color steel{152, 164, 180, 255};
+        constexpr Color steelHi{196, 206, 220, 255};
+        constexpr Color visorPlate{82, 94, 110, 255};
         // Outer rim + steel dome (slightly wider than the head).
         DrawFilledCircle(c, r * 1.14f, steelDark);
         DrawFilledCircle(c, r * 1.05f, steel);
@@ -147,8 +142,8 @@ void DrawStickmanHeadgear(Vector2 c, float r, float facing, const StickmanLook& 
         break;
     }
     case StickHeadgear::Sunglasses: {
-        const Color frame = Tone(Color{20, 22, 28, 255});
-        const Color glint = Tone(Color{255, 255, 255, 170});
+        constexpr Color frame{20, 22, 28, 255};
+        constexpr Color glint{255, 255, 255, 170};
         constexpr float kLensW = 0.56f;
         constexpr float kLensH = 0.38f;
         constexpr float kLensX = 0.36f;
@@ -170,8 +165,8 @@ void DrawStickmanHeadgear(Vector2 c, float r, float facing, const StickmanLook& 
         break;
     }
     case StickHeadgear::SpikyHair: {
-        const Color hair = Tone(Color{42, 44, 58, 255});
-        const Color hairHi = Tone(Color{68, 72, 94, 255});
+        constexpr Color hair{42, 44, 58, 255};
+        constexpr Color hairHi{68, 72, 94, 255};
         // Five symmetric spikes around the upper arc.
         constexpr float kSpikeAngles[5] = {198.0f, 234.0f, 270.0f, 306.0f, 342.0f};
         constexpr float kHalfSpan = 0.19f;
@@ -196,6 +191,134 @@ void DrawStickmanHeadgear(Vector2 c, float r, float facing, const StickmanLook& 
         DrawTriangleFan(cap, kArcSegments + 2, hair);
         DrawLineEx(P(-0.32f, -0.64f), P(-0.14f, -0.86f), Thick(0.08f), hairHi);
         DrawLineEx(P(0.32f, -0.64f), P(0.14f, -0.86f), Thick(0.08f), hairHi);
+        break;
+    }
+    case StickHeadgear::PumpkinHead: {
+        constexpr Color rindDark{154, 74, 16, 255};
+        constexpr Color rind{238, 132, 32, 255};
+        constexpr Color stem{72, 104, 44, 255};
+        // Squat pumpkin shell wider than the head, with symmetric ridges.
+        DrawEllipse(static_cast<int>(std::lround(c.x)), static_cast<int>(std::lround(c.y)),
+                    r * 1.18f, r * 1.06f, rindDark);
+        DrawEllipse(static_cast<int>(std::lround(c.x)), static_cast<int>(std::lround(c.y)),
+                    r * 1.10f, r * 0.98f, rind);
+        DrawLineEx(P(-0.42f, -0.78f), P(-0.42f, 0.78f), Thick(0.065f), rindDark);
+        DrawLineEx(P(0.42f, -0.78f), P(0.42f, 0.78f), Thick(0.065f), rindDark);
+        DrawLineEx(P(0.0f, -1.00f), P(0.0f, -1.34f), Thick(0.14f), stem);
+        // Evil eye cutouts: dark rim plus body-color opening.
+        for (int s = -1; s <= 1; s += 2) {
+            const float side = static_cast<float>(s);
+            Tri(P(side * 0.80f, -0.40f), P(side * 0.14f, -0.12f), P(side * 0.32f, 0.24f),
+                rindDark);
+            Tri(P(side * 0.72f, -0.34f), P(side * 0.18f, -0.10f), P(side * 0.30f, 0.18f),
+                body);
+        }
+        break;
+    }
+    case StickHeadgear::SoldierHelmet: {
+        constexpr Color oliveDark{58, 72, 46, 255};
+        constexpr Color olive{96, 116, 74, 255};
+        // Steel pot dome covers the top half of the head; brim sits below it.
+        DrawCircleSector(c, r * 1.14f, 180.0f, 360.0f, 20, oliveDark);
+        DrawCircleSector(c, r * 1.06f, 180.0f, 360.0f, 20, olive);
+        const Vector2 brimL = P(-1.14f, 0.02f);
+        const Vector2 brimR = P(1.14f, 0.02f);
+        const float brimW = Thick(0.22f);
+        DrawLineEx(brimL, brimR, brimW, oliveDark);
+        DrawFilledCircle(brimL, brimW * 0.5f, oliveDark);
+        DrawFilledCircle(brimR, brimW * 0.5f, oliveDark);
+        DrawLineEx(P(-0.86f, -0.62f), P(0.86f, -0.62f), Thick(0.055f), oliveDark);
+        break;
+    }
+    case StickHeadgear::GoddessCrown: {
+        constexpr Color gold{244, 198, 76, 255};
+        constexpr Color goldHi{255, 232, 146, 255};
+        constexpr Color goldDark{174, 122, 34, 255};
+        constexpr Color gem{186, 240, 255, 255};
+        constexpr Color feather{242, 238, 220, 255};
+        constexpr Color featherShade{214, 206, 180, 255};
+        // Gold circlet with a centered tiara peak and gem.
+        DrawLineEx(P(-0.92f, -0.24f), P(0.92f, -0.24f), Thick(0.16f), goldDark);
+        DrawLineEx(P(-0.84f, -0.26f), P(0.84f, -0.26f), Thick(0.095f), gold);
+        Tri(P(-0.24f, -0.32f), P(0.24f, -0.32f), P(0.0f, -0.94f), gold);
+        DrawFilledCircle(P(0.0f, -0.44f), r * 0.105f, gem);
+        // One upright elegant feather on each side (two triangles + quill each).
+        for (int s = -1; s <= 1; s += 2) {
+            const float side = static_cast<float>(s);
+            const Vector2 baseIn = P(side * 0.62f, -0.20f);
+            const Vector2 baseOut = P(side * 0.86f, -0.22f);
+            const Vector2 midOut = P(side * 1.02f, -0.78f);
+            const Vector2 tip = P(side * 0.98f, -1.50f);
+            Tri(baseIn, baseOut, midOut, featherShade);
+            Tri(baseIn, midOut, tip, feather);
+            DrawLineEx(P(side * 0.76f, -0.26f), P(side * 0.96f, -1.42f), Thick(0.04f), gold);
+            DrawFilledCircle(P(side * 0.74f, -0.22f), r * 0.075f, goldHi);
+        }
+        break;
+    }
+    case StickHeadgear::CowboyHat: {
+        constexpr Color straw{156, 108, 62, 255};
+        constexpr Color strawDark{98, 62, 34, 255};
+        // Wide rounded brim.
+        const Vector2 brimL = P(-1.34f, -0.22f);
+        const Vector2 brimR = P(1.34f, -0.22f);
+        const float brimW = Thick(0.20f);
+        DrawLineEx(brimL, brimR, brimW, strawDark);
+        DrawFilledCircle(brimL, brimW * 0.5f, strawDark);
+        DrawFilledCircle(brimR, brimW * 0.5f, strawDark);
+        // Crown wide enough to cover the head, with a band and top crease.
+        DrawRectangleRounded({c.x - r * 0.95f, c.y - r * 1.22f, r * 1.90f, r * 0.98f}, 0.42f, 10,
+                             straw);
+        DrawLineEx(P(-0.95f, -0.38f), P(0.95f, -0.38f), Thick(0.16f), strawDark);
+        DrawEllipse(static_cast<int>(std::lround(c.x)),
+                    static_cast<int>(std::lround(c.y - r * 1.06f)), r * 0.26f, r * 0.09f,
+                    strawDark);
+        break;
+    }
+    case StickHeadgear::AstronautHelmet: {
+        constexpr Color shellShade{164, 178, 196, 255};
+        constexpr Color shell{238, 244, 250, 255};
+        constexpr Color visor{16, 22, 32, 255};
+        constexpr Color glint{220, 238, 255, 170};
+        // White frame ring around black glossy visor.
+        DrawFilledCircle(c, r * 1.26f, shellShade);
+        DrawFilledCircle(c, r * 1.20f, shell);
+        DrawFilledCircle(P(0.0f, 0.04f), r * 0.90f, visor);
+        DrawLineEx(P(-0.60f, -0.30f), P(-0.34f, -0.56f), Thick(0.11f), glint);
+        DrawLineEx(P(0.60f, -0.30f), P(0.34f, -0.56f), Thick(0.11f), glint);
+        break;
+    }
+    case StickHeadgear::Clown: {
+        constexpr Color hair{238, 92, 42, 255};
+        constexpr Color nose{222, 44, 48, 255};
+        constexpr Color noseHi{255, 132, 120, 255};
+        // Symmetric puffs of clown hair framing the top and sides.
+        const Vector2 puffs[7] = {
+            P(0.0f, -1.04f),  P(-0.62f, -0.86f), P(0.62f, -0.86f), P(-1.06f, -0.44f),
+            P(1.06f, -0.44f), P(-1.10f, 0.04f),  P(1.10f, 0.04f),
+        };
+        for (const Vector2& p : puffs) {
+            DrawFilledCircle(p, r * 0.36f, hair);
+        }
+        DrawFilledCircle(P(0.0f, 0.14f), r * 0.28f, nose);
+        DrawFilledCircle(P(0.0f, 0.14f), r * 0.11f, noseHi);
+        break;
+    }
+    case StickHeadgear::ThiefMask: {
+        constexpr Color cloth{26, 30, 42, 255};
+        constexpr Color clothHi{44, 50, 66, 255};
+        // Upper-face cloth cowl with an eye band and symmetric side ties.
+        DrawCircleSector(c, r * 1.04f, 180.0f, 360.0f, 20, cloth);
+        DrawRectangleRounded({c.x - r * 1.04f, c.y - r * 0.06f, r * 2.08f, r * 0.58f}, 0.35f, 8,
+                             cloth);
+        Tri(P(-0.92f, -0.10f), P(-0.98f, 0.22f), P(-1.38f, 0.02f), cloth);
+        Tri(P(0.92f, -0.10f), P(0.98f, 0.22f), P(1.38f, 0.02f), cloth);
+        DrawLineEx(P(-0.82f, -0.60f), P(0.82f, -0.60f), Thick(0.05f), clothHi);
+        // Evil eye cutouts reveal the character color.
+        for (int s = -1; s <= 1; s += 2) {
+            const float side = static_cast<float>(s);
+            Tri(P(side * 0.68f, -0.16f), P(side * 0.18f, -0.02f), P(side * 0.24f, 0.18f), body);
+        }
         break;
     }
     case StickHeadgear::Band: {
@@ -307,7 +430,7 @@ void DrawStickmanWithLook(const World& world, const Actor& actor, float alpha, c
     const float a = Clamp(alpha, 0.0f, 1.0f);
     const float facing = (actor.facing >= 0) ? 1.0f : -1.0f;
 
-    // D7 死亡：人物在约 0.2 秒内快速渐变为白，骨架改由布娃娃插值驱动。
+    // D7 死亡：人物本体快速渐变为白；骨架改由布娃娃插值驱动。
     float deathFade = 0.0f;
     if (actor.dead != 0) {
         const float sinceDeath =
@@ -317,7 +440,6 @@ void DrawStickmanWithLook(const World& world, const Actor& actor, float alpha, c
         constexpr Color kDeadWhite{255, 255, 255, 255};
         look.body = LerpColor(look.body, kDeadWhite, ease);
         look.accent = LerpColor(look.accent, kDeadWhite, ease);
-        look.whiten = ease;
         deathFade = ease;
     }
 

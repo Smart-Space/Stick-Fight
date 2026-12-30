@@ -100,7 +100,6 @@ StickmanLook MakePlayerLook(const ReleaseSettings& settings) {
     look.body = release_ui::PlayerColor(settings.colorIndex);
     look.accent = {255, 255, 255, 255};
     look.headgear = StickHeadgearFromIndex(settings.headgearIndex);
-    look.whiten = 0.0f;
     return look;
 }
 
@@ -931,44 +930,164 @@ void DrawSegmentButton(Rectangle control, const char* const* labels, int count, 
 }
 
 constexpr int kHeadgearColumns = 3;
-constexpr int kHeadgearRows = 2;
+constexpr int kHeadgearVisibleRows = 2;
+constexpr int kHeadgearTotalRows =
+    (kSelectableHeadgearCount + kHeadgearColumns - 1) / kHeadgearColumns;
 constexpr float kHeadgearPopupPad = 10.0f;
 constexpr float kHeadgearPopupHeaderH = 30.0f;
 constexpr float kHeadgearPopupViewportPad = 4.0f;
 constexpr float kHeadgearPopupCellH = 62.0f;
 constexpr float kHeadgearPopupGap = 6.0f;
-constexpr float kHeadgearPopupW = 224.0f;
-constexpr float kHeadgearPopupH = kHeadgearPopupHeaderH + 2.0f * kHeadgearPopupViewportPad +
-                                   static_cast<float>(kHeadgearRows) * kHeadgearPopupCellH +
-                                   static_cast<float>(kHeadgearRows - 1) * kHeadgearPopupGap +
-                                   kHeadgearPopupPad;
+constexpr float kHeadgearScrollbarW = 7.0f;
+constexpr float kHeadgearScrollbarGap = 7.0f;
+constexpr float kHeadgearWheelStep = 48.0f;
+constexpr float kHeadgearPopupW = 238.0f;
+constexpr float kHeadgearPopupH =
+    kHeadgearPopupHeaderH + 2.0f * kHeadgearPopupViewportPad +
+    static_cast<float>(kHeadgearVisibleRows) * kHeadgearPopupCellH +
+    static_cast<float>(kHeadgearVisibleRows - 1) * kHeadgearPopupGap + kHeadgearPopupPad;
 constexpr float kPreviewHaloScale = 2.0f;
 
 Rectangle ComputeHeadgearPopup(Rectangle preview) {
     return {preview.x + preview.width + 12.0f, preview.y, kHeadgearPopupW, kHeadgearPopupH};
 }
 
-Rectangle HeadgearPopupCell(Rectangle popup, int index) {
-    const float innerX = popup.x + kHeadgearPopupPad + kHeadgearPopupViewportPad;
-    const float innerW = popup.width - 2.0f * (kHeadgearPopupPad + kHeadgearPopupViewportPad);
+Rectangle HeadgearPopupViewport(Rectangle popup) {
+    const float rightGutter = kHeadgearScrollbarGap + kHeadgearScrollbarW;
+    return {popup.x + kHeadgearPopupPad, popup.y + kHeadgearPopupHeaderH,
+            std::max(1.0f, popup.width - 2.0f * kHeadgearPopupPad - rightGutter),
+            std::max(1.0f, popup.height - kHeadgearPopupHeaderH - kHeadgearPopupPad)};
+}
+
+float HeadgearContentHeight() {
+    return 2.0f * kHeadgearPopupViewportPad +
+           static_cast<float>(kHeadgearTotalRows) * kHeadgearPopupCellH +
+           static_cast<float>(kHeadgearTotalRows - 1) * kHeadgearPopupGap;
+}
+
+float HeadgearMaxScroll(Rectangle popup) {
+    return std::max(0.0f, HeadgearContentHeight() - HeadgearPopupViewport(popup).height);
+}
+
+Rectangle HeadgearPopupCell(Rectangle popup, int index, float scroll) {
+    const Rectangle vp = HeadgearPopupViewport(popup);
+    const float innerW = std::max(1.0f, vp.width - 2.0f * kHeadgearPopupViewportPad);
     const float cellW =
         (innerW - static_cast<float>(kHeadgearColumns - 1) * kHeadgearPopupGap) /
         static_cast<float>(kHeadgearColumns);
     const int row = index / kHeadgearColumns;
     const int col = index % kHeadgearColumns;
-    return {innerX + static_cast<float>(col) * (cellW + kHeadgearPopupGap),
-            popup.y + kHeadgearPopupHeaderH + kHeadgearPopupViewportPad +
-                static_cast<float>(row) * (kHeadgearPopupCellH + kHeadgearPopupGap),
+    return {vp.x + kHeadgearPopupViewportPad +
+                static_cast<float>(col) * (cellW + kHeadgearPopupGap),
+            vp.y + kHeadgearPopupViewportPad +
+                static_cast<float>(row) * (kHeadgearPopupCellH + kHeadgearPopupGap) - scroll,
             cellW, kHeadgearPopupCellH};
 }
 
-int HitHeadgearPopupCell(Rectangle popup, Vector2 mouse) {
+Rectangle HeadgearScrollbarTrack(Rectangle popup) {
+    const Rectangle vp = HeadgearPopupViewport(popup);
+    return {popup.x + popup.width - kHeadgearPopupPad - kHeadgearScrollbarW,
+            vp.y + kHeadgearPopupViewportPad, kHeadgearScrollbarW,
+            std::max(1.0f, vp.height - 2.0f * kHeadgearPopupViewportPad)};
+}
+
+Rectangle HeadgearScrollbarThumb(Rectangle popup, float scroll) {
+    const float maxScroll = HeadgearMaxScroll(popup);
+    if (maxScroll <= 0.0f) {
+        return {0.0f, 0.0f, 0.0f, 0.0f};
+    }
+    const Rectangle track = HeadgearScrollbarTrack(popup);
+    const float viewportH = HeadgearPopupViewport(popup).height;
+    const float contentH = HeadgearContentHeight();
+    const float thumbH = std::clamp(track.height * (viewportH / std::max(1.0f, contentH)),
+                                    std::min(28.0f, track.height), track.height);
+    const float t = std::clamp(scroll / maxScroll, 0.0f, 1.0f);
+    return {track.x, track.y + t * (track.height - thumbH), track.width, thumbH};
+}
+
+Rectangle HeadgearScrollbarHit(Rectangle popup) {
+    const Rectangle track = HeadgearScrollbarTrack(popup);
+    return {track.x - 5.0f, track.y, track.width + 10.0f, track.height};
+}
+
+int HitHeadgearPopupCell(Rectangle popup, Vector2 mouse, float scroll) {
+    if (!PointInRect(mouse, HeadgearPopupViewport(popup))) {
+        return -1;
+    }
     for (int i = 0; i < kSelectableHeadgearCount; ++i) {
-        if (PointInRect(mouse, HeadgearPopupCell(popup, i))) {
+        if (PointInRect(mouse, HeadgearPopupCell(popup, i, scroll))) {
             return i;
         }
     }
     return -1;
+}
+
+float HeadgearRevealScroll(Rectangle popup, int selected) {
+    const int clamped = std::clamp(selected, 0, kSelectableHeadgearCount - 1);
+    const Rectangle vp = HeadgearPopupViewport(popup);
+    const Rectangle cell = HeadgearPopupCell(popup, clamped, 0.0f);
+    const float reveal =
+        std::max(0.0f, (cell.y + cell.height) - (vp.y + vp.height - kHeadgearPopupViewportPad));
+    return std::clamp(reveal, 0.0f, HeadgearMaxScroll(popup));
+}
+
+void OpenHeadgearPopupAt(release_ui::CustomizeUiState& state, Rectangle popup, int selected) {
+    release_ui::OpenHeadgearPopup(state);
+    state.headgearScroll = HeadgearRevealScroll(popup, selected);
+}
+
+struct HeadgearPopupUpdate {
+    int clickedHeadgear = -1;
+    bool keepOpen = false; // click/drag belonged to the popup or its scrollbar
+};
+
+HeadgearPopupUpdate UpdateHeadgearPopup(release_ui::CustomizeUiState& state, Rectangle popup,
+                                        Vector2 mouse, float wheelDelta, bool clickPressed,
+                                        bool mouseDown) {
+    HeadgearPopupUpdate out{};
+    const float maxScroll = HeadgearMaxScroll(popup);
+    state.headgearScroll = std::clamp(state.headgearScroll, 0.0f, maxScroll);
+    if (maxScroll <= 0.0f) {
+        state.headgearScroll = 0.0f;
+        state.headgearScrollDragging = false;
+    }
+
+    const Rectangle vp = HeadgearPopupViewport(popup);
+    const Rectangle track = HeadgearScrollbarTrack(popup);
+    const Rectangle scrollHit = HeadgearScrollbarHit(popup);
+    if (wheelDelta != 0.0f && maxScroll > 0.0f) {
+        state.headgearScroll =
+            std::clamp(state.headgearScroll - wheelDelta * kHeadgearWheelStep, 0.0f, maxScroll);
+    }
+    if (maxScroll > 0.0f) {
+        const Rectangle thumb = HeadgearScrollbarThumb(popup, state.headgearScroll);
+        if (clickPressed && PointInRect(mouse, scrollHit)) {
+            state.headgearScrollDragging = true;
+            state.headgearScrollGrab =
+                PointInRect(mouse, thumb) ? (mouse.y - thumb.y) : (thumb.height * 0.5f);
+            out.keepOpen = true;
+        }
+        if (state.headgearScrollDragging) {
+            out.keepOpen = true;
+            if (mouseDown) {
+                const Rectangle currentThumb =
+                    HeadgearScrollbarThumb(popup, state.headgearScroll);
+                const float travel = std::max(1.0f, track.height - currentThumb.height);
+                const float t = std::clamp(
+                    (mouse.y - state.headgearScrollGrab - track.y) / travel, 0.0f, 1.0f);
+                state.headgearScroll = t * maxScroll;
+            } else {
+                state.headgearScrollDragging = false;
+            }
+        }
+    }
+    if (clickPressed && !out.keepOpen && PointInRect(mouse, popup)) {
+        out.keepOpen = true;
+        if (PointInRect(mouse, vp)) {
+            out.clickedHeadgear = HitHeadgearPopupCell(popup, mouse, state.headgearScroll);
+        }
+    }
+    return out;
 }
 
 Camera MakePreviewCamera(const World& previewWorld, Rectangle previewLogical, float s) {
@@ -1326,7 +1445,8 @@ void DrawHeadgearPreview(Vector2 centerPx, float cellH, Color color, StickHeadge
     DrawStickmanHeadgear(centerPx, r, 1.0f, headLook);
 }
 
-void DrawHeadgearPopup(Rectangle popup, int selected, Color actorColor, Vector2 mouse, float s) {
+void DrawHeadgearPopup(const release_ui::CustomizeUiState& ui, Rectangle popup, int selected,
+                       Color actorColor, Vector2 mouse, float s) {
     const Rectangle popPx = Px(popup, s);
     DrawRectangleRounded({popPx.x + 4.0f * s, popPx.y + 5.0f * s, popPx.width, popPx.height}, 0.08f,
                          12, Color{20, 40, 74, 55});
@@ -1334,10 +1454,20 @@ void DrawHeadgearPopup(Rectangle popup, int selected, Color actorColor, Vector2 
     DrawTextLeft(Tr("headgear.select"), popup.x + kHeadgearPopupPad, popup.y + 8.5f, 12.5f,
                  kUiTextSecondary, s);
 
+    const Rectangle vp = HeadgearPopupViewport(popup);
+    const Rectangle vpPx = Px(vp, s);
+    const int sx = static_cast<int>(std::floor(vpPx.x));
+    const int sy = static_cast<int>(std::floor(vpPx.y));
+    const int sw = static_cast<int>(std::ceil(vpPx.x + vpPx.width)) - sx;
+    const int sh = static_cast<int>(std::ceil(vpPx.y + vpPx.height)) - sy;
+    BeginScissorMode(sx, sy, std::max(0, sw), std::max(0, sh));
     for (int i = 0; i < kSelectableHeadgearCount; ++i) {
-        const Rectangle cell = HeadgearPopupCell(popup, i);
+        const Rectangle cell = HeadgearPopupCell(popup, i, ui.headgearScroll);
+        if (cell.y + cell.height <= vp.y || cell.y >= vp.y + vp.height) {
+            continue;
+        }
         const bool isSelected = (i == selected);
-        const bool hover = PointInRect(mouse, cell);
+        const bool hover = PointInRect(mouse, cell) && PointInRect(mouse, vp);
         Color fill = Color{240, 247, 255, 238};
         if (isSelected) {
             fill = Color{210, 231, 255, 255};
@@ -1354,6 +1484,16 @@ void DrawHeadgearPopup(Rectangle popup, int selected, Color actorColor, Vector2 
         }
         const Vector2 center{(cell.x + cell.width * 0.5f) * s, (cell.y + cell.height * 0.5f) * s};
         DrawHeadgearPreview(center, cell.height * s, actorColor, StickHeadgearFromIndex(i));
+    }
+    EndScissorMode();
+
+    if (HeadgearMaxScroll(popup) > 0.0f) {
+        const Rectangle track = HeadgearScrollbarTrack(popup);
+        const Rectangle thumb = HeadgearScrollbarThumb(popup, ui.headgearScroll);
+        DrawRectangleRounded(Px(track, s), 0.5f, 8, Color{186, 205, 232, 220});
+        const bool hot = ui.headgearScrollDragging || PointInRect(mouse, thumb);
+        DrawRectangleRounded(Px(thumb, s), 0.5f, 8,
+                             hot ? Color{42, 102, 214, 255} : Color{64, 132, 240, 235});
     }
 }
 
@@ -1505,7 +1645,8 @@ void DrawPauseModal(const ReleasePauseLayout& P, const release_ui::CustomizeUiSt
                PointInRect(mouse, P.exitBtn), false, false, s, 17.0f);
 
     if (customizeUi.headgearPopupOpen) {
-        DrawHeadgearPopup(P.headgearPopup, settings.headgearIndex, actorColor, mouse, s);
+        DrawHeadgearPopup(customizeUi, P.headgearPopup, settings.headgearIndex, actorColor, mouse,
+                          s);
     } else if (customizeUi.weaponPopupOpen && !weapons.weapons.empty()) {
         release_ui::DrawWeaponPopup(customizeUi, P.weaponPopup, weapons, selectedWeapon, actorColor,
                                     mouse, s);
@@ -3045,7 +3186,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                  (PointInRect(mouse, menuLayout.settingsButton) ||
                   PointInRect(mouse, menuLayout.quitButton) || settingsControlHover ||
                   (menuCustomize.headgearPopupOpen
-                       ? HitHeadgearPopupCell(menuLayout.headgearPopup, mouse) >= 0
+                       ? HitHeadgearPopupCell(menuLayout.headgearPopup, mouse,
+                                              menuCustomize.headgearScroll) >= 0
                        : PointInPreviewHeadHalo(previewWorld, menuLayout.preview, s, mouse))));
             if (menuModal == MenuModal::Controls) {
                 const ControlsDialogLayout D = ComputeControlsDialogLayout(lw, lh);
@@ -3250,12 +3392,14 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                         }
                     }
                 } else if (menuCustomize.headgearPopupOpen) {
+                    const HeadgearPopupUpdate ev = UpdateHeadgearPopup(
+                        menuCustomize, menuLayout.headgearPopup, mouse, wheelMove, leftClick,
+                        leftDown);
                     if (leftClick) {
-                        const int headgearHit = HitHeadgearPopupCell(menuLayout.headgearPopup, mouse);
-                        if (headgearHit >= 0) {
-                            ApplyHeadgearChoice(headgearHit);
+                        if (ev.clickedHeadgear >= 0) {
+                            ApplyHeadgearChoice(ev.clickedHeadgear);
                             CloseMenuWeaponPopups();
-                        } else if (!PointInRect(mouse, menuLayout.headgearPopup)) {
+                        } else if (!ev.keepOpen) {
                             CloseMenuWeaponPopups();
                         }
                     }
@@ -3305,7 +3449,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                         if (!handled &&
                             PointInPreviewHeadHalo(previewWorld, menuLayout.preview, s, mouse)) {
                             CloseMenuWeaponPopups();
-                            release_ui::OpenHeadgearPopup(menuCustomize);
+                            OpenHeadgearPopupAt(menuCustomize, menuLayout.headgearPopup,
+                                                settings.headgearIndex);
                             handled = true;
                         }
                         if (!handled && PointInRect(mouse, menuLayout.weaponButton)) {
@@ -3441,12 +3586,13 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             if (PanelVisible()) {
                 const ReleasePauseLayout pl = ComputePauseLayout(lw, lh, weaponCount);
                 if (pauseCustomize.headgearPopupOpen) {
+                    const HeadgearPopupUpdate ev = UpdateHeadgearPopup(
+                        pauseCustomize, pl.headgearPopup, mouse, wheelMove, leftClick, leftDown);
                     if (leftClick) {
-                        const int headgearHit = HitHeadgearPopupCell(pl.headgearPopup, mouse);
-                        if (headgearHit >= 0) {
-                            ApplyHeadgearChoice(headgearHit);
+                        if (ev.clickedHeadgear >= 0) {
+                            ApplyHeadgearChoice(ev.clickedHeadgear);
                             release_ui::CloseCustomizePopups(pauseCustomize);
-                        } else if (!PointInRect(mouse, pl.headgearPopup)) {
+                        } else if (!ev.keepOpen) {
                             release_ui::CloseCustomizePopups(pauseCustomize);
                         }
                     }
@@ -3469,7 +3615,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                     if (colorHit >= 0) {
                         ApplyColorChoice(colorHit);
                     } else if (PointInPreviewHeadHalo(previewWorld, pl.preview, s, mouse)) {
-                        release_ui::OpenHeadgearPopup(pauseCustomize);
+                        OpenHeadgearPopupAt(pauseCustomize, pl.headgearPopup,
+                                            settings.headgearIndex);
                     } else if (PointInRect(mouse, pl.weaponButton)) {
                         release_ui::OpenWeaponPopup(pauseCustomize, pl.weaponPopup, weaponCount,
                                                     selectedWeapon);
@@ -3532,12 +3679,13 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             if (paused) {
                 const ReleasePauseLayout pl = ComputePauseLayout(lw, lh, weaponCount);
                 if (pauseCustomize.headgearPopupOpen) {
+                    const HeadgearPopupUpdate ev = UpdateHeadgearPopup(
+                        pauseCustomize, pl.headgearPopup, mouse, wheelMove, leftClick, leftDown);
                     if (leftClick) {
-                        const int headgearHit = HitHeadgearPopupCell(pl.headgearPopup, mouse);
-                        if (headgearHit >= 0) {
-                            ApplyHeadgearChoice(headgearHit);
+                        if (ev.clickedHeadgear >= 0) {
+                            ApplyHeadgearChoice(ev.clickedHeadgear);
                             release_ui::CloseCustomizePopups(pauseCustomize);
-                        } else if (!PointInRect(mouse, pl.headgearPopup)) {
+                        } else if (!ev.keepOpen) {
                             release_ui::CloseCustomizePopups(pauseCustomize);
                         }
                     }
@@ -3560,7 +3708,8 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                     if (colorHit >= 0) {
                         ApplyColorChoice(colorHit);
                     } else if (PointInPreviewHeadHalo(previewWorld, pl.preview, s, mouse)) {
-                        release_ui::OpenHeadgearPopup(pauseCustomize);
+                        OpenHeadgearPopupAt(pauseCustomize, pl.headgearPopup,
+                                            settings.headgearIndex);
                     } else if (PointInRect(mouse, pl.weaponButton)) {
                         release_ui::OpenWeaponPopup(pauseCustomize, pl.weaponPopup, weaponCount,
                                                     selectedWeapon);
@@ -3847,8 +3996,9 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                              PointInRect(mouse, menuLayout.quitButton), s, 15.0f);
 
             if (menuCustomize.headgearPopupOpen && !dialogOpen) {
-                DrawHeadgearPopup(menuLayout.headgearPopup, settings.headgearIndex,
-                                  PlayerColor(settings.colorIndex), mouse, s);
+                DrawHeadgearPopup(menuCustomize, menuLayout.headgearPopup,
+                                  settings.headgearIndex, PlayerColor(settings.colorIndex), mouse,
+                                  s);
             }
             if (menuCustomize.weaponPopupOpen && weaponCount > 0 && !dialogOpen) {
                 release_ui::DrawWeaponPopup(menuCustomize, menuLayout.weaponPopup, weapons,
