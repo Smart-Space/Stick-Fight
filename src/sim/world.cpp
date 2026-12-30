@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 
 #include "sim/sim.h"
 #include "sim/skill/skill.h"
@@ -122,6 +123,89 @@ int NextAliveActorAfter(const World& world, int current) {
     return -1;
 }
 
+Vec2 DarkForestNormalizeOr(Vec2 value, Vec2 fallback) {
+    const float lenSq = LengthSq(value);
+    if (lenSq <= 1e-8f) {
+        return fallback;
+    }
+    const float invLen = 1.0f / std::sqrt(lenSq);
+    return {value.x * invLen, value.y * invLen};
+}
+
+float DarkForestDistSqPointSegment(Vec2 point, Vec2 a, Vec2 b) {
+    const Vec2 ab = b - a;
+    const float lenSq = LengthSq(ab);
+    if (lenSq <= 1e-8f) {
+        return LengthSq(point - a);
+    }
+    const float t = std::clamp(Dot(point - a, ab) / lenSq, 0.0f, 1.0f);
+    return LengthSq(point - (a + ab * t));
+}
+
+bool DarkForestSegmentTouchesVision(Vec2 a, Vec2 b, Vec2 center, float radius) {
+    return DarkForestDistSqPointSegment(center, a, b) <= radius * radius;
+}
+
+bool SkillEntityVisibleInDarkForest(const SkillEntity& entity, Vec2 center) {
+    const float visionRadius = DARK_FOREST_VISION_RADIUS;
+    switch (entity.collisionShape) {
+    case SCS_SPIN_CAPSULE: {
+        const Vec2 axis{std::cos(entity.angle), std::sin(entity.angle)};
+        const float halfLen = std::max(0.0f, entity.length) * 0.5f;
+        return DarkForestSegmentTouchesVision(
+            entity.pos - axis * halfLen, entity.pos + axis * halfLen, center,
+            visionRadius + std::max(0.5f, entity.bladeRadius));
+    }
+    case SCS_SHARD_CAPSULE: {
+        const Vec2 dir = DarkForestNormalizeOr(
+            entity.dir, DarkForestNormalizeOr(entity.vel, {1.0f, 0.0f}));
+        const float halfLen = std::max(0.0f, entity.length) * 0.5f;
+        return DarkForestSegmentTouchesVision(
+            entity.pos - dir * halfLen, entity.pos + dir * halfLen, center,
+            visionRadius + std::max(1.0f, entity.radius));
+    }
+    case SCS_POLYLINE: {
+        const int pointCount =
+            ClampInt(static_cast<int>(entity.pathPointCount), 0, MAX_SKILL_ENTITY_PATH_POINTS);
+        const float pad = std::max(0.5f, entity.radius);
+        if (pointCount <= 0) {
+            return LengthSq(entity.pos - center) <=
+                   (visionRadius + pad) * (visionRadius + pad);
+        }
+        if (pointCount == 1) {
+            return LengthSq(entity.pathPoints[0] - center) <=
+                   (visionRadius + pad) * (visionRadius + pad);
+        }
+        for (int i = 0; i + 1 < pointCount; ++i) {
+            if (DarkForestSegmentTouchesVision(entity.pathPoints[i], entity.pathPoints[i + 1],
+                                               center, visionRadius + pad)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    case SCS_LINE_BEAM: {
+        const Vec2 dir = DarkForestNormalizeOr(entity.dir, {1.0f, 0.0f});
+        const float len = std::max(0.0f, entity.length);
+        return DarkForestSegmentTouchesVision(
+            entity.origin, entity.origin + dir * len, center,
+            visionRadius + std::max(1.0f, entity.radius));
+    }
+    case SCS_LINE_BOLT: {
+        const Vec2 dir = DarkForestNormalizeOr(entity.dir, {1.0f, 0.0f});
+        const float len = std::max(0.0f, entity.maxDistance);
+        return DarkForestSegmentTouchesVision(
+            entity.origin, entity.origin + dir * len, center,
+            visionRadius + std::max(1.0f, std::min(entity.radius, 3.0f)));
+    }
+    case SCS_POLYGON_OUTLINE:
+    default: {
+        const float pad = std::max(std::max(0.5f, entity.radius), entity.bladeRadius);
+        return LengthSq(entity.pos - center) <= (visionRadius + pad) * (visionRadius + pad);
+    }
+    }
+}
+
 } // namespace
 
 int CurrentInvisibleActor(const World& world) {
@@ -144,6 +228,54 @@ bool IsActorInvisible(const World& world, int actorIndex) {
         return false;
     }
     return actorIndex == CurrentInvisibleActor(world);
+}
+
+void ApplyBotVisionRules(World& view, int actorIndex) {
+    if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
+        return;
+    }
+    if (view.match.gameRule == GAME_RULE_INVISIBLE) {
+        const int hiddenActor = CurrentInvisibleActor(view);
+        if (hiddenActor >= 0 && hiddenActor != actorIndex) {
+            view.actors[hiddenActor].active = 0;
+        }
+        return;
+    }
+    if (view.match.gameRule != GAME_RULE_DARK_FOREST || view.actors[actorIndex].active == 0) {
+        return;
+    }
+
+    const Vec2 center = view.actors[actorIndex].pos;
+    const float visionRadiusSq = DARK_FOREST_VISION_RADIUS * DARK_FOREST_VISION_RADIUS;
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        if (i == actorIndex || view.actors[i].active == 0) {
+            continue;
+        }
+        if (LengthSq(view.actors[i].pos - center) > visionRadiusSq) {
+            view.actors[i].active = 0;
+        }
+    }
+
+    // 技能实体同样只能看到视野光圈内的部分，并同步重建活跃位图。
+    uint64_t activeLo = 0;
+    uint64_t activeHi = 0;
+    for (int i = 0; i < MAX_SKILL_ENTITIES; ++i) {
+        SkillEntity& entity = view.skillEntities[i];
+        if (entity.active == 0) {
+            continue;
+        }
+        if (!SkillEntityVisibleInDarkForest(entity, center)) {
+            entity.active = 0;
+            continue;
+        }
+        if (i < 64) {
+            activeLo |= (uint64_t{1} << i);
+        } else {
+            activeHi |= (uint64_t{1} << (i - 64));
+        }
+    }
+    view.skillActiveLo = activeLo;
+    view.skillActiveHi = activeHi;
 }
 
 void StepGameRule(World& world) {

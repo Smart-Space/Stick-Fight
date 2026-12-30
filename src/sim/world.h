@@ -22,6 +22,8 @@ inline uint32_t NextRandom(uint32_t& state) {
 
 // 瞒天过海：每名存活角色轮流隐身的持续 tick（5 秒）。
 constexpr int INVISIBLE_TURN_TICKS = 5 * TICK_RATE;
+// 黑暗森林：视野光圈半径（世界单位），渲染与 Bot 视野共用。
+constexpr float DARK_FOREST_VISION_RADIUS = 190.0f;
 // 移花接木：攻击造成实际伤害后回复给攻击者的百分比（向下取整）。
 constexpr int LIFESTEAL_PERCENT = 80;
 
@@ -42,6 +44,10 @@ int CurrentInvisibleActor(const World& world);
 // 下一个将隐身的角色槽位（未启用或不足 2 名存活角色时返回 -1）。
 int NextInvisibleActor(const World& world);
 bool IsActorInvisible(const World& world, int actorIndex);
+// 按当前游戏规则裁剪传给 Bot 的观察世界副本：
+// - 瞒天过海：隐藏除自己外的当前隐身角色；
+// - 黑暗森林：仅保留自己视野光圈内的其他角色与技能实体。
+void ApplyBotVisionRules(World& view, int actorIndex);
 
 // Advance the simulation by exactly one fixed tick.
 void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS]);

@@ -1476,7 +1476,7 @@ void DrawDarkForestOverlay(const World& world, float alpha, const Camera& cam, i
     }
     const Vec2 worldPos = Lerp(actor.prevPos, actor.pos, Clamp(alpha, 0.0f, 1.0f));
     const Vector2 center = cam.ToScreen(worldPos);
-    const float radius = std::max(80.0f, 190.0f * cam.zoom);
+    const float radius = std::max(80.0f, DARK_FOREST_VISION_RADIUS * cam.zoom);
     constexpr Color kBlack{0, 0, 0, 255};
     const float coreRadius = radius * 0.24f;
     constexpr int kGradientBands = 64;
@@ -2914,15 +2914,17 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         if (!mapTestMode) {
             const SfBotParams botParams = MakeReleaseBotParams();
             const int hiddenActor = CurrentInvisibleActor(world);
+            const bool darkForest = world.match.gameRule == GAME_RULE_DARK_FOREST;
             for (int i = 1; i < MAX_ACTORS; ++i) {
                 if (world.actors[i].active == 0) {
                     continue;
                 }
-                // 瞒天过海：隐身角色对其他角色（包括 Bot）不可见；
-                // 以复制出的观察视图传给 Bot，不修改真实模拟状态。
-                if (hiddenActor >= 0 && hiddenActor != i) {
+                // 瞒天过海隐藏当前隐身角色；黑暗森林只保留 Bot 自身光圈内的
+                // 角色与技能实体。以复制出的观察视图传给 Bot，不修改真实模拟状态。
+                const bool hideInvisible = hiddenActor >= 0 && hiddenActor != i;
+                if (hideInvisible || darkForest) {
                     World botView = world;
-                    botView.actors[hiddenActor].active = 0;
+                    ApplyBotVisionRules(botView, i);
                     if (botHost.ModuleCount() > 0) {
                         cmds[i] = botHost.Think(activeBotModule, i, botView, botParams);
                     } else {
