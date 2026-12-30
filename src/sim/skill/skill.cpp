@@ -1302,6 +1302,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 if (skill::ActivateMagnetSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // U型磁铁小技能冷却（3 秒）
                 }
+            } else if (actor.weaponKind == WeaponKind::Shuriken && actor.skillCooldown == 0) {
+                if (skill::ActivateShurikenSmall(world, i, skel)) {
+                    actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 手里剑小技能冷却（4 秒）
+                }
             }
             actor.skillInputBufferTicks = 0; // 本次尝试后消费缓冲
         }
@@ -1380,6 +1384,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 } else if (actor.weaponKind == WeaponKind::Magnet) {
                     if (skill::ActivateMagnetUltimate(world, i, skel)) {
                         actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // U型磁铁专属大招冷却（13 秒）
+                    }
+                } else if (actor.weaponKind == WeaponKind::Shuriken) {
+                    if (skill::ActivateShurikenUltimate(world, i, skel)) {
+                        actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 手里剑专属大招冷却（15 秒）
                     }
                 }
             }
@@ -1526,6 +1534,14 @@ void StepSkillEntities(World& world) {
         if (entity.kind == SKILL_ENTITY_PLAYING_CARD_THROWN ||
             entity.kind == SKILL_ENTITY_PLAYING_CARD_MAGIC) {
             skill::UpdatePlayingCardSkillEntity(world, ei);
+            continue;
+        }
+
+        // 手里剑小技能/大招：扔出返回 / 变大定身旋转 / 三枚拟色手里剑。
+        if (entity.kind == SKILL_ENTITY_SHURIKEN_THROWN ||
+            entity.kind == SKILL_ENTITY_SHURIKEN_SPIN ||
+            entity.kind == SKILL_ENTITY_SHURIKEN_ULT) {
+            skill::UpdateShurikenSkillEntity(world, ei);
             continue;
         }
 

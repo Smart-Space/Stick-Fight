@@ -225,6 +225,26 @@ SkillCollisionDesc ResolveSkillCollisionDesc(uint8_t kind) {
         d.mass = 1.0f;
         break;
 
+    // --- 手里剑 ---
+    case SKILL_ENTITY_SHURIKEN_THROWN:
+        // 扔出返回的手里剑：投掷武器本体，考虑地形/角色/手持武器/技能实体碰撞，
+        // 被盾牌大招光圈弹开（与飞刀/回旋镖投掷一致）。
+        d.layer = kThrownWeaponLayer;
+        d.mask = SCOL_MASK_BOOMERANG_THROW;
+        d.flags = SCF_THROWN_WEAPON | SCF_RING_BOUNCE;
+        d.mass = 1.4f;
+        break;
+    case SKILL_ENTITY_SHURIKEN_SPIN:
+        // 渐变变大定身旋转的手里剑：普通弹道层，盾牌大招光圈直接消除。
+        d.layer = kProjectileLayer;
+        d.mass = 1.4f;
+        break;
+    case SKILL_ENTITY_SHURIKEN_ULT:
+        // 大招拟色手里剑：普通弹道层；无视地形，会被盾牌大招消除。
+        d.layer = kProjectileLayer;
+        d.mass = 1.2f;
+        break;
+
     default:
         break;
     }

@@ -1,0 +1,43 @@
+{
+  "id": "shuriken",
+  "name": "手里剑",
+  "class": "projectile",
+  "dmg": 9,
+  "range": 24,
+  "arc": 0.0,
+  "windup": 4,
+  "active": 1,
+  "recovery": 10,
+  "knock": 180,
+  "weight": 0.45,
+  "moveMul": 1.05,
+  "skills": [
+    {
+      "probability": 50.0,
+      "dmg": 18
+    },
+    {
+      "probability": 50.0,
+      "dmg": 16
+    }
+  ],
+  "ultimate_dmg": 18,
+  "skill_cooldown_sec": 4.0,
+  "ultimate_cooldown_sec": 15.0,
+  "projectile": {
+    "speed": 640,
+    "gravity": 0
+  },
+  "pendulum": {
+    "length": 24.0,
+    "weight": 0.45,
+    "force": 0.65,
+    "followStiffness": 120000.0,
+    "followDamping": 6000.0,
+    "aimFollowMul": 4.0,
+    "gravityScale": 1.0,
+    "accelCoupling": 1.0,
+    "collisionRadius": 4.5,
+    "restitution": 0.35
+  }
+}

@@ -235,6 +235,9 @@ WeaponKind WeaponKindFromId(std::string_view id) {
     if (id == "magnet" || id == "u_magnet") {
         return WeaponKind::Magnet;
     }
+    if (id == "shuriken") {
+        return WeaponKind::Shuriken;
+    }
     return WeaponKind::Generic;
 }
 

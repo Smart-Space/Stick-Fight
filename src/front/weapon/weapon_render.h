@@ -68,6 +68,10 @@ void DrawIceCone(const WeaponRenderContext& ctx);
 void DrawPlayingCard(const WeaponRenderContext& ctx);
 void DrawBrush(const WeaponRenderContext& ctx);
 void DrawMagnet(const WeaponRenderContext& ctx);
+void DrawShuriken(const WeaponRenderContext& ctx);
+// 手里剑四角星形轮廓（供手持、投掷技能与大招拟色共用）。
+void DrawShurikenShape(const Camera& cam, Vec2 center, float radius, float angle,
+                       Color actorColor, bool pureColor);
 // 流星锤球头（供手持、技能抛掷与纯拟色大招共用）。
 void DrawMeteorHammerBall(const Camera& cam, Vec2 center, float radius, float angle,
                           Color actorColor, bool pureColor);

@@ -99,6 +99,9 @@ void UpdateBrushSkillEntity(World& world, int entityIndex);
 bool ActivateMagnetSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivateMagnetUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
 void UpdateMagnetSkillEntity(World& world, int entityIndex);
+bool ActivateShurikenSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivateShurikenUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
+void UpdateShurikenSkillEntity(World& world, int entityIndex);
 
 // 回旋镖抛掷实体逐 tick 推进与碰撞结算（实现位于 sim/skill/飞刀/boomerang.cpp）。
 void UpdateBoomerangThrown(World& world, int entityIndex);

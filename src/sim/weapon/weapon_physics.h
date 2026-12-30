@@ -43,6 +43,7 @@ WeaponPhysicsProfile BowPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile PlayingCardPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile BrushPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile MagnetPhysics(const WeaponTuning& tuning);
+WeaponPhysicsProfile ShurikenPhysics(const WeaponTuning& tuning);
 
 } // namespace weapon_physics
 

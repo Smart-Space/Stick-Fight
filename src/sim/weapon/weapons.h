@@ -37,6 +37,7 @@ enum class WeaponKind : uint8_t {
     PlayingCard,
     Brush,
     Magnet,
+    Shuriken,
 };
 
 WeaponKind WeaponKindFromId(std::string_view id);

@@ -54,6 +54,9 @@ enum SkillEntityKind : uint8_t {
     SKILL_ENTITY_MAGNET_ORB_BOUNCE = 38,     // U型磁铁小技能1：持有者颜色小光球（极小抛物线，地形/实体反弹，有限射程）
     SKILL_ENTITY_MAGNET_ORB_HOMING = 39,     // U型磁铁小技能1第二颗/大招：追踪最近敌人的小光球（无视地形与实体）
     SKILL_ENTITY_MAGNET_FIELD = 40,          // U型磁铁小技能2：无限射程直线磁感线流（无视地形，贯穿）
+    SKILL_ENTITY_SHURIKEN_THROWN = 41,       // 手里剑小技能1：扔出去再飞回来（考虑地形与实体碰撞）
+    SKILL_ENTITY_SHURIKEN_SPIN = 42,         // 手里剑小技能2：扔出一段距离后渐变变大、定住高速旋转
+    SKILL_ENTITY_SHURIKEN_ULT = 43,          // 手里剑大招：三枚拟色手里剑平行同向飞行（上下三角波摆动）
 };
 
 // 激光枪专属技能实体：闪电 / 持续反射细小激光 / 三箭头预警后发射的粗激光。

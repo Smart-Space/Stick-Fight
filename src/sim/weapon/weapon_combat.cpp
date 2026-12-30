@@ -45,6 +45,8 @@ WeaponStrikeProfile ResolveWeaponStrike(WeaponKind kind, const WeaponTuning& tun
         return weapon_combat::BrushStrike(tuning);
     case WeaponKind::Magnet:
         return weapon_combat::MagnetStrike(tuning);
+    case WeaponKind::Shuriken:
+        return weapon_combat::ShurikenStrike(tuning);
     case WeaponKind::Pistol:
     case WeaponKind::AK47:
     case WeaponKind::Laser:

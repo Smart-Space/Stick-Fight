@@ -203,6 +203,10 @@ WeaponPreviewBounds PreviewBoundsFor(WeaponKind kind, float length) {
         const float sc = L / 40.0f;
         return {-2.0f * sc, -8.0f * sc, L + 2.2f * sc, 8.0f * sc};
     }
+    case WeaponKind::Shuriken: {
+        const float R = std::max(2.0f, L * 0.5f) * 1.22f;
+        return {-R, -R, R, R};
+    }
     case WeaponKind::Hammer: {
         const float sc = L / 42.0f;
         return {-5.5f * sc, -13.5f * sc, 42.5f * sc, 13.5f * sc};
@@ -262,6 +266,9 @@ void DispatchWeaponDraw(WeaponKind kind, const WeaponRenderContext& ctx) {
         break;
     case WeaponKind::Magnet:
         weapon::DrawMagnet(ctx);
+        break;
+    case WeaponKind::Shuriken:
+        weapon::DrawShuriken(ctx);
         break;
     case WeaponKind::MeteorHammer:
         weapon::DrawMeteorHammer(ctx);

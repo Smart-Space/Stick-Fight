@@ -100,6 +100,9 @@ void SpawnHitEffect(const HitEvent& event) {
     case WeaponKind::Magnet:
         hit_effect::SpawnMagnet(event); // U型磁铁所有技能命中复用血丝特效
         break;
+    case WeaponKind::Shuriken:
+        hit_effect::SpawnShuriken(event); // 手里剑普通攻击与所有技能命中复用血丝特效
+        break;
     case WeaponKind::Generic:
     default:
         break;

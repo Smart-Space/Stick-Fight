@@ -442,6 +442,7 @@ float PreferredRange(sf::WeaponKind kind) {
     case sf::WeaponKind::ThrowingKnife:
     case sf::WeaponKind::Boomerang:
     case sf::WeaponKind::PlayingCard:
+    case sf::WeaponKind::Shuriken:
         return 140.0f;
     case sf::WeaponKind::RuyiStaff:
         return 54.0f;
@@ -517,6 +518,8 @@ SkillRangeProfile GetSkillProfile(sf::WeaponKind kind, bool ultimate) {
             p.minAlong = 38.0f; p.maxAlong = 600.0f; p.tol = 34.0f; return p;
         case sf::WeaponKind::ThrowingKnife:
             p.minAlong = 42.0f; p.maxAlong = 500.0f; p.tol = 36.0f; return p;
+        case sf::WeaponKind::Shuriken:
+            p.minAlong = 42.0f; p.maxAlong = 500.0f; p.tol = 36.0f; return p;
         case sf::WeaponKind::PlayingCard:
             p.minAlong = 42.0f; p.maxAlong = 460.0f; p.tol = 36.0f; return p;
         case sf::WeaponKind::Brush:
@@ -557,6 +560,7 @@ SkillRangeProfile GetSkillProfile(sf::WeaponKind kind, bool ultimate) {
     case sf::WeaponKind::ThrowingKnife:
     case sf::WeaponKind::Boomerang:
     case sf::WeaponKind::PlayingCard:
+    case sf::WeaponKind::Shuriken:
     case sf::WeaponKind::MeteorHammer:
         p.minAlong = 50.0f; p.maxAlong = 650.0f; p.tol = 37.0f; p.spread = 0.25f; return p;
     case sf::WeaponKind::Magnet:
@@ -599,6 +603,9 @@ float SkillTravelTicks(sf::WeaponKind kind, bool ultimate, float dist) {
         return ultimate ? 26.0f : 2.0f;
     case sf::WeaponKind::ThrowingKnife:
         return std::max(3.0f, d / 640.0f * 60.0f);
+    case sf::WeaponKind::Shuriken:
+        return ultimate ? std::max(3.0f, d / 560.0f * 60.0f)
+                        : std::max(3.0f, d / 640.0f * 60.0f);
     case sf::WeaponKind::Boomerang:
         return std::max(3.0f, d / 620.0f * 60.0f);
     case sf::WeaponKind::PlayingCard:

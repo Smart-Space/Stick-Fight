@@ -1713,6 +1713,29 @@ void DrawMagnetField(const World& world, const SkillEntity& entity, const Camera
                            static_cast<unsigned char>(Clamp(220.0f * fade, 0.0f, 255.0f))});
 }
 
+// 手里剑技能实体：小技能使用银白蓝四角星配色，大招三枚使用持有者主题色拟色；
+// 小技能2高速旋转时额外绘制淡蓝色旋转光晕。
+void DrawShurikenEntity(const World& world, const SkillEntity& entity, Vec2 pos, float alpha,
+                        const Camera& cam, const WorldRenderStyle* style) {
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
+    const bool pureColor = entity.kind == SKILL_ENTITY_SHURIKEN_ULT;
+    const float radius = std::max(3.0f, entity.radius);
+    // 渲染插值后的旋转角（与投掷武器一致：在 prevAngle 与 angle 间做最短角插值）。
+    const float spinAngle =
+        WrapAngle(entity.prevAngle + WrapAngle(entity.angle - entity.prevAngle) * alpha);
+    if (entity.kind == SKILL_ENTITY_SHURIKEN_SPIN) {
+        const float zoom = cam.zoom;
+        const float glow = radius * zoom;
+        const Color ring = pureColor ? LerpColor(base, Color{255, 255, 255, 255}, 0.35f)
+                                     : Color{90, 160, 240, 255};
+        const float spinDeg = spinAngle * (180.0f / kPi);
+        DrawRing(cam.ToScreen(pos), std::max(0.5f, glow - std::max(1.0f, 2.2f * zoom)),
+                 glow * 1.04f, spinDeg, spinDeg + 230.0f, 20,
+                 Color{ring.r, ring.g, ring.b, 105});
+    }
+    weapon::DrawShurikenShape(cam, pos, radius, spinAngle, base, pureColor);
+}
+
 } // namespace
 
 void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
@@ -1864,6 +1887,11 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
             break;
         case SKILL_ENTITY_MAGNET_FIELD:
             DrawMagnetField(world, entity, cam, style);
+            break;
+        case SKILL_ENTITY_SHURIKEN_THROWN:
+        case SKILL_ENTITY_SHURIKEN_SPIN:
+        case SKILL_ENTITY_SHURIKEN_ULT:
+            DrawShurikenEntity(world, entity, pos, a, cam, style);
             break;
         case SKILL_ENTITY_NONE:
         default:

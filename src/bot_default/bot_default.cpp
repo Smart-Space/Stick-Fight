@@ -165,6 +165,7 @@ float PreferredRange(const sf::Actor& actor) {
     case sf::WeaponKind::ThrowingKnife:
     case sf::WeaponKind::Boomerang:
     case sf::WeaponKind::PlayingCard:
+    case sf::WeaponKind::Shuriken:
         return 140.0f;
     case sf::WeaponKind::RuyiStaff:
         return 62.0f;
@@ -198,6 +199,7 @@ bool IsRangedKind(sf::WeaponKind kind) {
     case sf::WeaponKind::Boomerang:
     case sf::WeaponKind::PlayingCard:
     case sf::WeaponKind::Magnet:
+    case sf::WeaponKind::Shuriken:
         return true;
     default:
         return false;
@@ -1485,6 +1487,13 @@ bool SkillSafeForTeammates(const sf::World& world, int selfIndex, const sf::Acto
             return !cone(560.0f, 30.0f, 0.08f) && !radius(self.pos, 225.0f);
         }
         return !forward(560.0f) && !radius(self.pos, 225.0f);
+    case sf::WeaponKind::Shuriken:
+        if (!ultimate) {
+            // 50% 扔出返回 480 射程；50% 定身旋转半径约 200 附近；队友需避开前向与身边。
+            return !cone(std::max(420.0f, targetDist + 80.0f), 32.0f, 0.06f) &&
+                   !radius(self.pos, 225.0f);
+        }
+        return !forward(900.0f) && !radius(self.pos, 225.0f);
     default:
         return true;
     }
@@ -1746,6 +1755,8 @@ bool SmallSkillConditionMet(const sf::World& world, int selfIndex, const sf::Act
         return cone(42.0f, 900.0f, 36.0f, 0.0f);
     case sf::WeaponKind::Boomerang:
         return cone(42.0f, 400.0f, 36.0f, 0.0f);
+    case sf::WeaponKind::Shuriken:
+        return cone(42.0f, 480.0f, 36.0f, 0.0f);
     case sf::WeaponKind::Shield:
         return cone(36.0f, 360.0f, 38.0f, 0.0f);
     case sf::WeaponKind::Hammer:
@@ -1802,6 +1813,7 @@ bool UltimateSkillConditionMet(const sf::World& world, int selfIndex, const sf::
     case sf::WeaponKind::ThrowingKnife:
     case sf::WeaponKind::Boomerang:
     case sf::WeaponKind::PlayingCard:
+    case sf::WeaponKind::Shuriken:
     case sf::WeaponKind::MeteorHammer:
         return cone(50.0f, 420.0f, 37.0f, 0.25f);
     case sf::WeaponKind::Magnet:

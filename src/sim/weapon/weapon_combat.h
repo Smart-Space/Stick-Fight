@@ -58,6 +58,7 @@ WeaponStrikeProfile BowStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile PlayingCardStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile BrushStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile MagnetStrike(const WeaponTuning& tuning);
+WeaponStrikeProfile ShurikenStrike(const WeaponTuning& tuning);
 
 } // namespace weapon_combat
 
