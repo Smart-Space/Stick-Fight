@@ -79,6 +79,7 @@ struct ReleaseSettings {
     std::string botWeaponId = "katana";
     int botCount = 3;
     int botDifficulty = 0; // 0 = default_bot, 1 = bot_advance2, 2 = bot_master
+    int gameRule = GAME_RULE_NORMAL; // GameRule index (applies to bot and LAN matches)
     int jumpBinding = KEY_W;
     int skillBinding = KEY_M;
     int ultBinding = KEY_SPACE;
@@ -460,6 +461,9 @@ bool LoadReleaseSettings(const std::string& path, ReleaseSettings& out) {
         if (j.contains("botDifficulty") && j["botDifficulty"].is_number_integer()) {
             out.botDifficulty = std::clamp(j["botDifficulty"].get<int>(), 0, 2);
         }
+        if (j.contains("gameRule") && j["gameRule"].is_number_integer()) {
+            out.gameRule = std::clamp(j["gameRule"].get<int>(), 0, kGameRuleCount - 1);
+        }
         auto readBinding = [&](const char* key, int& target) {
             if (j.contains(key) && j[key].is_number_integer()) {
                 const int value = j[key].get<int>();
@@ -505,6 +509,7 @@ bool SaveReleaseSettings(const std::string& path, const ReleaseSettings& setting
         j["botWeaponId"] = settings.botWeaponId;
         j["botCount"] = settings.botCount;
         j["botDifficulty"] = settings.botDifficulty;
+        j["gameRule"] = settings.gameRule;
         j["jumpBinding"] = settings.jumpBinding;
         j["skillBinding"] = settings.skillBinding;
         j["ultBinding"] = settings.ultBinding;
@@ -1120,6 +1125,9 @@ bool PointInPreviewHeadHalo(const World& previewWorld, Rectangle previewLogical,
 constexpr float kLanguageItemH = 28.0f;
 constexpr float kLanguagePopupPad = 4.0f;
 constexpr float kLanguageItemGap = 4.0f;
+constexpr float kRuleItemH = 28.0f;
+constexpr float kRulePopupPad = 4.0f;
+constexpr float kRuleItemGap = 4.0f;
 
 struct ReleaseMenuLayout {
     float lw = 1280.0f;
@@ -1134,6 +1142,8 @@ struct ReleaseMenuLayout {
     float weaponLabelY = 0.0f;
     Rectangle weaponButton{};
     Rectangle weaponPopup{};
+    Rectangle ruleButton{};
+    Rectangle rulePopup{};
     float botCountLabelY = 0.0f;
     Rectangle botCountSegment{};
     float botDifficultyLabelY = 0.0f;
@@ -1205,7 +1215,13 @@ ReleaseMenuLayout ComputeMenuLayout(float lw, float lh, int weaponCount, bool bo
 
     const float rightX = L.rightCard.x + pad;
     const float rightW = sideW - 2.0f * pad;
-    L.botCountLabelY = L.rightCard.y + 56.0f;
+    // 对局规则选择：位于右侧面板标题下方的下拉框。
+    L.ruleButton = {rightX, L.rightCard.y + 56.0f, rightW, 38.0f};
+    const float rulePopupH = 2.0f * kRulePopupPad +
+                             static_cast<float>(kGameRuleCount) * kRuleItemH +
+                             static_cast<float>(kGameRuleCount - 1) * kRuleItemGap;
+    L.rulePopup = {rightX, L.ruleButton.y + L.ruleButton.height + 4.0f, rightW, rulePopupH};
+    L.botCountLabelY = L.ruleButton.y + L.ruleButton.height + 14.0f;
     L.botCountSegment = {rightX, L.botCountLabelY + 20.0f, rightW, 38.0f};
     L.botDifficultyLabelY = L.botCountSegment.y + L.botCountSegment.height + 14.0f;
     L.botDifficultySegment = {rightX, L.botDifficultyLabelY + 20.0f, rightW, 38.0f};
@@ -1335,6 +1351,74 @@ void DrawLanguagePopup(Rectangle popup, Language selected, Vector2 mouse, float 
     }
 }
 
+Rectangle RuleOptionRect(Rectangle popup, int index) {
+    return {popup.x + kRulePopupPad,
+            popup.y + kRulePopupPad +
+                static_cast<float>(index) * (kRuleItemH + kRuleItemGap),
+            popup.width - 2.0f * kRulePopupPad, kRuleItemH};
+}
+
+int HitRuleOption(Rectangle popup, Vector2 mouse) {
+    for (int i = 0; i < kGameRuleCount; ++i) {
+        if (PointInRect(mouse, RuleOptionRect(popup, i))) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void DrawRuleSelector(Rectangle button, const char* label, bool hover, bool open, float s) {
+    const Rectangle r = Px(button, s);
+    const Color fill = (hover || open) ? Color{224, 238, 255, 248} : Color{248, 252, 255, 226};
+    const Color border = (hover || open) ? Color{110, 158, 228, 255} : Color{160, 196, 234, 255};
+    DrawRectangleRounded(r, 0.22f, 12, fill);
+    DrawRectangleRoundedLinesEx(r, 0.22f, 12, std::max(1.0f, 1.5f * s), border);
+    const int fs = std::max(1, static_cast<int>(std::lround(14.0f * s)));
+    DrawLocalizedText(label, static_cast<int>(std::lround((button.x + 12.0f) * s)),
+                      static_cast<int>(std::lround((button.y + button.height * 0.5f) * s -
+                                                   static_cast<float>(fs) * 0.52f)),
+                      fs, kUiTextPrimary);
+    const char* arrow = open ? "^" : "v";
+    const int afs = std::max(1, static_cast<int>(std::lround(15.0f * s)));
+    DrawLocalizedText(
+        arrow, static_cast<int>(std::lround((button.x + button.width - 22.0f) * s)),
+        static_cast<int>(std::lround((button.y + button.height * 0.5f) * s -
+                                     static_cast<float>(afs) * 0.52f)),
+        afs, Color{84, 104, 134, 255});
+}
+
+void DrawRulePopup(Rectangle popup, int selected, const char* const* labels, Vector2 mouse,
+                   float s) {
+    const Rectangle popPx = Px(popup, s);
+    DrawRectangleRounded({popPx.x + 3.0f * s, popPx.y + 4.0f * s, popPx.width, popPx.height}, 0.16f,
+                         12, Color{20, 40, 74, 55});
+    DrawGlassPanel(popup, s, Color{251, 254, 255, 252}, Color{96, 148, 220, 255}, 0.16f, 2.0f);
+    const int fs = std::max(1, static_cast<int>(std::lround(14.0f * s)));
+    for (int i = 0; i < kGameRuleCount; ++i) {
+        const Rectangle cell = RuleOptionRect(popup, i);
+        const bool isSelected = (i == selected);
+        const bool hover = PointInRect(mouse, cell);
+        Color fill = Color{240, 247, 255, 238};
+        if (isSelected) {
+            fill = Color{210, 231, 255, 255};
+        } else if (hover) {
+            fill = Color{222, 238, 255, 250};
+        }
+        const Rectangle cellPx = Px(cell, s);
+        DrawRectangleRounded(cellPx, 0.22f, 10, fill);
+        if (isSelected) {
+            DrawRectangleRoundedLinesEx(cellPx, 0.22f, 10, std::max(1.0f, 2.0f * s), kAccentBlue);
+        } else if (hover) {
+            DrawRectangleRoundedLinesEx(cellPx, 0.22f, 10, std::max(1.0f, 1.0f * s),
+                                        Color{142, 182, 236, 255});
+        }
+        DrawLocalizedText(labels[i], static_cast<int>(std::lround((cell.x + 12.0f) * s)),
+                          static_cast<int>(std::lround((cell.y + cell.height * 0.5f) * s -
+                                                       static_cast<float>(fs) * 0.52f)),
+                          fs, kUiTextPrimary);
+    }
+}
+
 struct ReleaseTitleLayout {
     std::string versionAuthor;
     std::string repoLabel;
@@ -1378,6 +1462,40 @@ void DrawBlurredBackground(const RenderTexture2D& rt, int screenW, int screenH) 
     DrawRectangle(0, 0, screenW, screenH, Color{236, 245, 255, 158});
     DrawRectangleGradientV(0, 0, screenW, screenH, Color{255, 255, 255, 45},
                            Color{196, 220, 248, 55});
+}
+
+// 黑暗森林：以本地玩家为中心保留渐变光圈，光圈外覆盖深色阴影。
+// 仅 Release 渲染层使用，不修改任何模拟状态。
+void DrawDarkForestOverlay(const World& world, float alpha, const Camera& cam, int focusActor) {
+    if (focusActor < 0 || focusActor >= MAX_ACTORS) {
+        return;
+    }
+    const Actor& actor = world.actors[focusActor];
+    if (actor.active == 0) {
+        return;
+    }
+    const Vec2 worldPos = Lerp(actor.prevPos, actor.pos, Clamp(alpha, 0.0f, 1.0f));
+    const Vector2 center = cam.ToScreen(worldPos);
+    const float radius = std::max(80.0f, 190.0f * cam.zoom);
+    constexpr Color kBlack{0, 0, 0, 255};
+    const float coreRadius = radius * 0.24f;
+    constexpr int kGradientBands = 64;
+    for (int i = 0; i < kGradientBands; ++i) {
+        const float t0 = static_cast<float>(i) / static_cast<float>(kGradientBands);
+        const float t1 = static_cast<float>(i + 1) / static_cast<float>(kGradientBands);
+        const float eased = t1 * t1 * (3.0f - 2.0f * t1);
+        const float r0 = coreRadius + (radius - coreRadius) * t0;
+        const float r1 = coreRadius + (radius - coreRadius) * t1;
+        const auto bandAlpha =
+            static_cast<unsigned char>(std::lround(255.0f * eased));
+        DrawRing(center, r0, r1, 0.0f, 360.0f, 96, Color{0, 0, 0, bandAlpha});
+    }
+    const float farRadius =
+        std::sqrt(static_cast<float>(cam.screenW) * static_cast<float>(cam.screenW) +
+                  static_cast<float>(cam.screenH) * static_cast<float>(cam.screenH)) +
+        radius + 32.0f;
+    // 光圈外完全纯黑，不保留任何地图/角色/技能透出。
+    DrawRing(center, radius, farRadius, 0.0f, 360.0f, 96, kBlack);
 }
 
 void DrawStickmanBust(Vector2 centerPx, float radiusPx, Color color,
@@ -2082,6 +2200,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     settings.name = SanitizeName(settings.name);
     settings.botCount = std::clamp(settings.botCount, 1, 3);
     settings.botDifficulty = std::clamp(settings.botDifficulty, 0, 2);
+    settings.gameRule = std::clamp(settings.gameRule, 0, kGameRuleCount - 1);
     if (!IsValidBinding(settings.jumpBinding)) {
         settings.jumpBinding = KEY_W;
     }
@@ -2233,6 +2352,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     bool nameEdit = false;
     bool settingsPanelOpen = false;
     bool languagePopupOpen = false;
+    bool rulePopupOpen = false;
     bool quitRequested = false;
     release_ui::CustomizeUiState menuCustomize{};
     release_ui::CustomizeUiState botWeaponCustomize{};
@@ -2244,6 +2364,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     auto CloseMenuWeaponPopups = [&]() {
         release_ui::CloseCustomizePopups(menuCustomize);
         release_ui::CloseCustomizePopups(botWeaponCustomize);
+        rulePopupOpen = false;
     };
 
     // LAN session state.
@@ -2287,6 +2408,34 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             h = 0x9E3779B9u;
         }
         return h;
+    };
+
+    auto ActorDisplayName = [&](int actorIndex) -> std::string {
+        if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
+            return {};
+        }
+        if (sessionMode == SessionMode::LanHost) {
+            for (int slot = 0; slot < lan::kMaxPlayers; ++slot) {
+                const lan::RosterEntry& entry = lanRoster.entries[slot];
+                if (entry.connected != 0 && entry.actorIndex == actorIndex) {
+                    return std::string(entry.name);
+                }
+            }
+        } else if (sessionMode == SessionMode::LanClient) {
+            for (int slot = 0; slot < lan::kMaxPlayers; ++slot) {
+                const lan::RosterEntry& entry = lanRoster.entries[slot];
+                if (entry.connected != 0 && clientMeta.actorIndex[slot] == actorIndex) {
+                    return std::string(entry.name);
+                }
+            }
+        }
+        if (sessionMode == SessionMode::Bot && actorIndex == 0) {
+            return settings.name.empty() ? TrFormat("common.player_n", 1) : settings.name;
+        }
+        if (sessionMode == SessionMode::Bot) {
+            return TrFormat("common.bot_n", actorIndex);
+        }
+        return TrFormat("common.player_n", actorIndex + 1);
     };
 
     auto ResolveBotModuleIndex = [&]() -> int {
@@ -2454,6 +2603,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         setup.freeForAll = 0;
         setup.shuffleSeed = NextShuffleSeed();
         setup.shuffleBotSpawns = 1;
+        setup.gameRule = static_cast<uint8_t>(std::clamp(settings.gameRule, 0, kGameRuleCount - 1));
         WorldInit(world, 1337u, tune,
                   currentMapPath.empty() ? nullptr : currentMapPath.c_str(), &setup);
 
@@ -2582,6 +2732,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         setup.botCount = 0;
         setup.freeForAll = 0;
         setup.shuffleSeed = NextShuffleSeed();
+        setup.gameRule = static_cast<uint8_t>(std::clamp(settings.gameRule, 0, kGameRuleCount - 1));
         WorldInit(world, 1337u, tune,
                   currentMapPath.empty() ? nullptr : currentMapPath.c_str(), &setup);
 
@@ -2762,8 +2913,21 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         aims[0] = ConsumeAimInput();
         if (!mapTestMode) {
             const SfBotParams botParams = MakeReleaseBotParams();
+            const int hiddenActor = CurrentInvisibleActor(world);
             for (int i = 1; i < MAX_ACTORS; ++i) {
                 if (world.actors[i].active == 0) {
+                    continue;
+                }
+                // 瞒天过海：隐身角色对其他角色（包括 Bot）不可见；
+                // 以复制出的观察视图传给 Bot，不修改真实模拟状态。
+                if (hiddenActor >= 0 && hiddenActor != i) {
+                    World botView = world;
+                    botView.actors[hiddenActor].active = 0;
+                    if (botHost.ModuleCount() > 0) {
+                        cmds[i] = botHost.Think(activeBotModule, i, botView, botParams);
+                    } else {
+                        cmds[i] = ThinkBot(botView, i);
+                    }
                     continue;
                 }
                 if (botHost.ModuleCount() > 0) {
@@ -3180,15 +3344,20 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                    PointInRect(mouse, menuLayout.fullscreenButton) ||
                    PointInRect(mouse, menuLayout.keyBindingsButton) ||
                    PointInRect(mouse, menuLayout.languageButton))));
+            const bool ruleHover =
+                PointInRect(mouse, menuLayout.ruleButton) ||
+                (rulePopupOpen && HitRuleOption(menuLayout.rulePopup, mouse) >= 0);
             pointerHover =
                 repoHovered ||
                 (!dialogOpen &&
-                 (PointInRect(mouse, menuLayout.settingsButton) ||
-                  PointInRect(mouse, menuLayout.quitButton) || settingsControlHover ||
-                  (menuCustomize.headgearPopupOpen
-                       ? HitHeadgearPopupCell(menuLayout.headgearPopup, mouse,
-                                              menuCustomize.headgearScroll) >= 0
-                       : PointInPreviewHeadHalo(previewWorld, menuLayout.preview, s, mouse))));
+                 (ruleHover ||
+                  (!rulePopupOpen &&
+                   (PointInRect(mouse, menuLayout.settingsButton) ||
+                    PointInRect(mouse, menuLayout.quitButton) || settingsControlHover ||
+                    (menuCustomize.headgearPopupOpen
+                         ? HitHeadgearPopupCell(menuLayout.headgearPopup, mouse,
+                                                menuCustomize.headgearScroll) >= 0
+                         : PointInPreviewHeadHalo(previewWorld, menuLayout.preview, s, mouse))))));
             if (menuModal == MenuModal::Controls) {
                 const ControlsDialogLayout D = ComputeControlsDialogLayout(lw, lh);
                 if (bindingCapture >= 0) {
@@ -3303,7 +3472,9 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 }
             } else {
                 if (IsKeyPressed(KEY_ESCAPE)) {
-                    if (settingsPanelOpen) {
+                    if (rulePopupOpen) {
+                        rulePopupOpen = false;
+                    } else if (settingsPanelOpen) {
                         if (languagePopupOpen) {
                             languagePopupOpen = false;
                         } else {
@@ -3391,6 +3562,15 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                             }
                         }
                     }
+                } else if (rulePopupOpen) {
+                    if (leftClick) {
+                        const int ruleHit = HitRuleOption(menuLayout.rulePopup, mouse);
+                        if (ruleHit >= 0 && settings.gameRule != ruleHit) {
+                            settings.gameRule = ruleHit;
+                            SaveSettings();
+                        }
+                        rulePopupOpen = false;
+                    }
                 } else if (menuCustomize.headgearPopupOpen) {
                     const HeadgearPopupUpdate ev = UpdateHeadgearPopup(
                         menuCustomize, menuLayout.headgearPopup, mouse, wheelMove, leftClick,
@@ -3459,6 +3639,11 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                                                         weaponCount, selectedWeapon);
                             handled = true;
                         }
+                        if (!handled && PointInRect(mouse, menuLayout.ruleButton)) {
+                            CloseMenuWeaponPopups();
+                            rulePopupOpen = true;
+                            handled = true;
+                        }
                         if (!handled && PointInRect(mouse, menuLayout.botWeaponModeButton)) {
                             settings.botWeaponRandom = !settings.botWeaponRandom;
                             SaveSettings();
@@ -3521,6 +3706,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                         if (!handled && PointInRect(mouse, menuLayout.settingsButton)) {
                             settingsPanelOpen = true;
                             languagePopupOpen = false;
+                            rulePopupOpen = false;
                             handled = true;
                         }
                         if (!handled && PointInRect(mouse, menuLayout.quitButton)) {
@@ -3943,10 +4129,17 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 PointInRect(mouse, menuLayout.weaponButton) || menuCustomize.weaponPopupOpen,
                 menuCustomize.weaponPopupOpen, s);
 
-            // Right panel: mode selection.
+            // Right panel: rule selection, bot setup and LAN entry.
             DrawGlassPanel(menuLayout.rightCard, s, kPanelFill, kPanelBorder, 0.06f, 2.0f);
             DrawTextLeft(Tr("menu.mode"), menuLayout.rightCard.x + 18.0f,
                          menuLayout.rightCard.y + 20.0f, 20.0f, kUiTextPrimary, s);
+            const char* ruleLabels[kGameRuleCount] = {
+                Tr("rule.normal"), Tr("rule.dark_forest"), Tr("rule.invisible"),
+                Tr("rule.lifesteal")};
+            const int selectedRule = std::clamp(settings.gameRule, 0, kGameRuleCount - 1);
+            DrawRuleSelector(menuLayout.ruleButton, ruleLabels[selectedRule],
+                             PointInRect(mouse, menuLayout.ruleButton) && !dialogOpen,
+                             rulePopupOpen && !dialogOpen, s);
             DrawTextLeft(Tr("menu.bot_count"), menuLayout.rightCard.x + 18.0f,
                          menuLayout.botCountLabelY, 13.0f, kUiTextSecondary, s);
             {
@@ -3995,6 +4188,9 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             DrawDangerButton(menuLayout.quitButton, Tr("menu.quit"),
                              PointInRect(mouse, menuLayout.quitButton), s, 15.0f);
 
+            if (rulePopupOpen && !dialogOpen) {
+                DrawRulePopup(menuLayout.rulePopup, selectedRule, ruleLabels, mouse, s);
+            }
             if (menuCustomize.headgearPopupOpen && !dialogOpen) {
                 DrawHeadgearPopup(menuCustomize, menuLayout.headgearPopup,
                                   settings.headgearIndex, PlayerColor(settings.colorIndex), mouse,
@@ -4181,6 +4377,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             }
 
             WorldRenderStyle style{};
+            style.viewerActor = localActorIndex;
             if (sessionMode == SessionMode::Bot) {
                 style.overrideActorColor[0] = true;
                 style.actorColors[0] = PlayerColor(settings.colorIndex);
@@ -4229,6 +4426,9 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             if (phase == ReleasePhase::RoundOver && roundWinner >= 0) {
                 DrawCrownOverhead(world, roundWinner, alpha, cam);
             }
+            if (world.match.gameRule == GAME_RULE_DARK_FOREST) {
+                DrawDarkForestOverlay(world, alpha, cam, localActorIndex);
+            }
 
             HudInfo hud{};
             hud.fps = GetFPS();
@@ -4252,6 +4452,36 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             hud.smallSkillKeyLabel = smallKeyLabel.c_str();
             hud.ultimateKeyLabel = ultimateKeyLabel.c_str();
             DrawHud(hud, cam, s);
+            if (world.match.gameRule == GAME_RULE_INVISIBLE) {
+                const int nextInvisible = NextInvisibleActor(world);
+                if (nextInvisible >= 0) {
+                    const std::string nextName = ActorDisplayName(nextInvisible);
+                    if (!nextName.empty()) {
+                        std::string banner;
+                        if (CurrentInvisibleActor(world) >= 0) {
+                            const int secondsLeft =
+                                std::max(1, (std::max(1, world.invisTicksLeft) + TICK_RATE - 1) /
+                                                TICK_RATE);
+                            banner = TrFormat("hud.invisible_countdown", secondsLeft,
+                                              nextName.c_str());
+                        } else {
+                            banner = TrFormat("hud.invisible_next", nextName.c_str());
+                        }
+                        const float fs = 15.0f;
+                        const int fsPx = std::max(1, static_cast<int>(std::lround(fs * s)));
+                        const float twPx = static_cast<float>(MeasureLocalizedText(banner.c_str(), fsPx));
+                        const float panelW = twPx / s + 36.0f;
+                        const float panelH = 34.0f;
+                        const float panelX = lw * 0.5f - panelW * 0.5f;
+                        const float panelY = 12.0f;
+                        DrawGlassPanel({panelX, panelY, panelW, panelH}, s,
+                                       Color{22, 36, 58, 220}, Color{124, 170, 228, 230}, 0.24f,
+                                       1.5f);
+                        DrawTextCentered(banner.c_str(), lw * 0.5f, panelY + 9.0f, fs, kHudText,
+                                         s);
+                    }
+                }
+            }
             if (sessionMode == SessionMode::Bot) {
                 DrawMatchStats(stats, settings, lw, lh, s);
             } else if (sessionMode == SessionMode::LanHost) {

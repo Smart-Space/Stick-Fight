@@ -11,6 +11,7 @@
 #include "front/stickman/stickman_render.h"
 #include "sim/math.h"
 #include "sim/types.h"
+#include "sim/world.h"
 
 namespace sf::front {
 
@@ -781,9 +782,31 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
         }
     }
 
+    auto ActorHiddenForViewer = [&](int actorIndex) {
+        if (!sf::IsActorInvisible(world, actorIndex)) {
+            return false;
+        }
+        return style == nullptr || style->viewerActor != actorIndex;
+    };
+    auto ApplySelfInvisibilityFade = [&](int actorIndex, StickmanLook look) {
+        if (!sf::IsActorInvisible(world, actorIndex) || style == nullptr ||
+            style->viewerActor != actorIndex) {
+            return look;
+        }
+        // 自己隐身时角色身体半透明，提示本地操作者当前处于隐身状态。
+        look.body.a = static_cast<unsigned char>((static_cast<int>(look.body.a) * 120) / 255);
+        look.accent.a = static_cast<unsigned char>((static_cast<int>(look.accent.a) * 120) / 255);
+        return look;
+    };
+
     for (int i = 0; i < MAX_ACTORS; ++i) {
         const sf::Actor& actor = world.actors[i];
         if (actor.active == 0) {
+            continue;
+        }
+        // 瞒天过海：其他隐身角色的身体与手持武器不绘制，本地观察者始终可见；
+        // 技能实体仍由下方统一绘制。
+        if (ActorHiddenForViewer(i)) {
             continue;
         }
 
@@ -801,9 +824,11 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
             if (style->overrideActorHeadgear[i]) {
                 look.headgear = style->actorHeadgear[i];
             }
+            look = ApplySelfInvisibilityFade(i, look);
             DrawStickmanWithLook(world, actor, a, cam, look);
         } else {
-            DrawStickman(world, actor, i, a, cam);
+            StickmanLook look = ApplySelfInvisibilityFade(i, MatchStickmanLook(world, i));
+            DrawStickmanWithLook(world, actor, a, cam, look);
         }
     }
 
@@ -814,7 +839,7 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
     // 与起跳蓄力条上下错开（血条贴近头顶，蓄力条在血条上方）。
     for (int i = 0; i < MAX_ACTORS; ++i) {
         const sf::Actor& actor = world.actors[i];
-        if (actor.active == 0) {
+        if (actor.active == 0 || ActorHiddenForViewer(i)) {
             continue;
         }
 
@@ -887,7 +912,7 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
     if (style != nullptr && style->highlightActor >= 0 && style->highlightActor < MAX_ACTORS &&
         style->highlightStrength > 0.0f) {
         const Actor& actor = world.actors[style->highlightActor];
-        if (actor.active != 0 && actor.dead == 0) {
+        if (actor.active != 0 && actor.dead == 0 && !ActorHiddenForViewer(style->highlightActor)) {
             DrawHighlightMarker(world, actor, a, cam, style->highlightColor, style->highlightStrength);
         }
     }

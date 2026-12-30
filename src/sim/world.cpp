@@ -14,6 +14,7 @@ MatchInfo ResolveMatchInfo(uint32_t seed, const MatchSetup* setup) {
     MatchInfo info{};
     const MatchSetup req = setup != nullptr ? *setup : MatchSetup{};
     info.mode = (req.mode == MATCH_MULTIPLAYER) ? MATCH_MULTIPLAYER : MATCH_BOT_1V3;
+    info.gameRule = (req.gameRule < kGameRuleCount) ? req.gameRule : GAME_RULE_NORMAL;
     const uint32_t rollSeed = (req.shuffleSeed != 0u) ? req.shuffleSeed : ((seed != 0u) ? seed : 1u);
     info.rollSeed = rollSeed;
     uint32_t rng = rollSeed;
@@ -92,7 +93,104 @@ MatchInfo ResolveMatchInfo(uint32_t seed, const MatchSetup* setup) {
     return info;
 }
 
+bool IsAliveActor(const World& world, int actorIndex) {
+    if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
+        return false;
+    }
+    const Actor& actor = world.actors[actorIndex];
+    return actor.active != 0 && actor.dead == 0;
+}
+
+int AliveActorCount(const World& world) {
+    int count = 0;
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        if (IsAliveActor(world, i)) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+// 从 current 之后按角色槽位循环查找下一个存活角色；current < 0 表示从头开始。
+int NextAliveActorAfter(const World& world, int current) {
+    for (int step = 1; step <= MAX_ACTORS; ++step) {
+        const int idx = (current + step) % MAX_ACTORS;
+        if (IsAliveActor(world, idx)) {
+            return idx;
+        }
+    }
+    return -1;
+}
+
 } // namespace
+
+int CurrentInvisibleActor(const World& world) {
+    if (world.match.gameRule != GAME_RULE_INVISIBLE || world.invisActor >= MAX_ACTORS) {
+        return -1;
+    }
+    const int actorIndex = static_cast<int>(world.invisActor);
+    return IsAliveActor(world, actorIndex) ? actorIndex : -1;
+}
+
+int NextInvisibleActor(const World& world) {
+    if (world.match.gameRule != GAME_RULE_INVISIBLE || AliveActorCount(world) < 2) {
+        return -1;
+    }
+    return NextAliveActorAfter(world, CurrentInvisibleActor(world));
+}
+
+bool IsActorInvisible(const World& world, int actorIndex) {
+    if (world.match.gameRule != GAME_RULE_INVISIBLE) {
+        return false;
+    }
+    return actorIndex == CurrentInvisibleActor(world);
+}
+
+void StepGameRule(World& world) {
+    if (world.match.gameRule != GAME_RULE_INVISIBLE) {
+        world.invisActor = 0xFF;
+        world.invisTicksLeft = 0;
+        return;
+    }
+    if (AliveActorCount(world) <= 1) {
+        world.invisActor = 0xFF;
+        world.invisTicksLeft = 0;
+        return;
+    }
+    if (CurrentInvisibleActor(world) < 0 || world.invisTicksLeft <= 0) {
+        const int current = (world.invisActor < MAX_ACTORS) ? static_cast<int>(world.invisActor) : -1;
+        const int next = NextAliveActorAfter(world, current);
+        world.invisActor = (next >= 0) ? static_cast<uint8_t>(next) : 0xFF;
+        world.invisTicksLeft = INVISIBLE_TURN_TICKS;
+    }
+    if (world.invisTicksLeft > 0) {
+        --world.invisTicksLeft;
+    }
+}
+
+int ApplyGameRuleDamage(World& world, int attackerIndex, int targetIndex, int damage) {
+    if (targetIndex < 0 || targetIndex >= MAX_ACTORS || damage <= 0) {
+        return 0;
+    }
+    Actor& target = world.actors[targetIndex];
+    if (target.active == 0) {
+        return 0;
+    }
+    const int before = target.hp;
+    target.hp = std::max(0, before - damage);
+    const int dealt = before - target.hp;
+    if (world.match.gameRule == GAME_RULE_LIFESTEAL && dealt > 0 &&
+        attackerIndex >= 0 && attackerIndex < MAX_ACTORS && attackerIndex != targetIndex) {
+        Actor& attacker = world.actors[attackerIndex];
+        if (attacker.active != 0 && attacker.dead == 0 && attacker.hp > 0) {
+            const int heal = (dealt * LIFESTEAL_PERCENT) / 100;
+            if (heal > 0) {
+                attacker.hp = std::min(attacker.maxHp, attacker.hp + heal);
+            }
+        }
+    }
+    return dealt;
+}
 
 void WorldInit(World& world, uint32_t seed, const Tuning& tune, const char* mapPath,
                const MatchSetup* setup) {
@@ -211,6 +309,7 @@ void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS],
     }
     StepCombat(world);
     StepMapTriggers(world); // D10 弹簧板/尖刺触发（使用本 tick 更新后的姿态与位置）
+    StepGameRule(world);    // Release 规则推进：在伤害/死亡结算之后轮换隐身角色
     ++world.tick;
 }
 

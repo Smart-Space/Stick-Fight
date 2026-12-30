@@ -1052,7 +1052,7 @@ void ApplySkillDamage(World& world, int attackerIndex, int targetIndex, int dama
         return;
     }
 
-    target.hp = std::max(0, target.hp - damage);
+    ApplyGameRuleDamage(world, attackerIndex, targetIndex, damage);
     target.lastHurtTick = world.tick; // 受伤后血条显示 1 秒的计时起点
     target.lastAttacker = static_cast<uint8_t>(attackerIndex);
 

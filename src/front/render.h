@@ -37,6 +37,8 @@ struct WorldRenderStyle {
     int highlightActor = -1;
     Color highlightColor{255, 255, 255, 255};
     float highlightStrength = 0.0f;
+    // 本地观察者角色槽位：瞒天过海模式中始终显示自己，隐身仅对其他角色生效。
+    int viewerActor = -1;
 };
 
 // World-space drawing only (no ImGui, no simulation state mutation).

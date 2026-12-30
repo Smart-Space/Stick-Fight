@@ -37,6 +37,15 @@ enum MatchMode : uint8_t {
     MATCH_MULTIPLAYER = 1, // 正常多人：2~4 人，随机出生点与随机顺序
 };
 
+// Release 对局规则
+enum GameRule : uint8_t {
+    GAME_RULE_NORMAL = 0,      // 普通模式
+    GAME_RULE_DARK_FOREST = 1, // 黑暗森林：仅本地玩家周围可见
+    GAME_RULE_INVISIBLE = 2,   // 瞒天过海：轮流隐身，技能保持可见
+    GAME_RULE_LIFESTEAL = 3,   // 移花接木：造成伤害的 80% 回复自身
+};
+constexpr int kGameRuleCount = 4;
+
 // 每个角色槽位的控制来源（由前端/调试面板决定，模拟层只消费 InputCmd）。
 enum ActorControl : uint8_t {
     ACTOR_CONTROL_HUMAN = 0,
@@ -50,8 +59,9 @@ struct MatchSetup {
     uint8_t playerCount = 4; // 仅正常多人使用，范围 2..4
     uint8_t botCount = 3;    // 仅人机模式使用：1..3 个 Bot（Release 菜单可选）
     uint8_t freeForAll = 0;  // 人机模式是否各自独立阵营（Release 大乱斗）
-    uint32_t shuffleSeed = 0; // 0 表示使用 WorldInit 的 seed
     uint8_t shuffleBotSpawns = 0; // Release 人机模式随机分配已用出生点顺序
+    uint8_t gameRule = GAME_RULE_NORMAL; // Release 对局规则
+    uint32_t shuffleSeed = 0; // 0 表示使用 WorldInit 的 seed
 };
 static_assert(std::is_trivially_copyable_v<MatchSetup>, "MatchSetup must stay trivially copyable");
 
@@ -61,6 +71,7 @@ static_assert(std::is_trivially_copyable_v<MatchSetup>, "MatchSetup must stay tr
 //   在正常多人为各自独立阵营（等于角色下标）。
 struct MatchInfo {
     uint8_t mode = MATCH_BOT_1V3;
+    uint8_t gameRule = GAME_RULE_NORMAL;
     uint8_t playerCount = 4;
     uint8_t botCount = 3;
     uint8_t actorCount = MAX_ACTORS;
@@ -691,6 +702,10 @@ struct World {
     Tuning tune = {};
     TileMap map = {};
     MatchInfo match = {};
+    // 瞒天过海规则状态（POD，随 World 快照复制）：
+    // 当前隐身角色槽位（0xFF = 无）与当前回合剩余 tick。
+    uint8_t invisActor = 0xFF;
+    int invisTicksLeft = 0;
     Actor actors[MAX_ACTORS] = {};
     // 普通攻击命中事件：递增序号 + 固定环形缓冲，供渲染层生成各武器专属打击特效。
     uint32_t hitSerial = 0;

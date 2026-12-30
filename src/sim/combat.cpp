@@ -4,6 +4,7 @@
 #include "sim/sim.h"
 #include "sim/types.h"
 #include "sim/weapon/weapon_combat.h"
+#include "sim/world.h"
 
 namespace sf {
 
@@ -55,7 +56,7 @@ void StepCombat(World& world) {
 
             // 标记本次接触已命中：只要刃部持续贴着目标就不会每 tick 重复扣血。
             attacker.weaponHitMask = static_cast<uint8_t>(attacker.weaponHitMask | bit);
-            target.hp = std::max(0, target.hp - damage);
+            ApplyGameRuleDamage(world, attackerIndex, targetIndex, damage);
             target.lastHurtTick = world.tick;
             target.lastAttacker = static_cast<uint8_t>(attackerIndex);
 

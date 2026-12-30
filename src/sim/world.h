@@ -20,12 +20,28 @@ inline uint32_t NextRandom(uint32_t& state) {
     return x;
 }
 
+// 瞒天过海：每名存活角色轮流隐身的持续 tick（5 秒）。
+constexpr int INVISIBLE_TURN_TICKS = 5 * TICK_RATE;
+// 移花接木：攻击造成实际伤害后回复给攻击者的百分比（向下取整）。
+constexpr int LIFESTEAL_PERCENT = 80;
+
 // Reset the whole world (map + actors + tick counters) for a fresh run.
 // `tune` is copied into the world; the map is loaded from `mapPath`
 // (.tmj Tiled map or .txt ASCII map) when available, otherwise a built-in
 // fallback map is used.
 void WorldInit(World& world, uint32_t seed, const Tuning& tune, const char* mapPath,
                const MatchSetup* setup = nullptr);
+
+// Release 对局规则推进（当前仅推进瞒天过海隐身轮换）。
+void StepGameRule(World& world);
+// 统一的攻击扣血入口：扣血并返回目标实际减少的血量；移花接木模式下
+// 将实际伤害的 80%（向下取整）回复给攻击者（不超过最大生命值）。
+int ApplyGameRuleDamage(World& world, int attackerIndex, int targetIndex, int damage);
+// 当前隐身角色槽位（未启用/无有效角色时返回 -1）。
+int CurrentInvisibleActor(const World& world);
+// 下一个将隐身的角色槽位（未启用或不足 2 名存活角色时返回 -1）。
+int NextInvisibleActor(const World& world);
+bool IsActorInvisible(const World& world, int actorIndex);
 
 // Advance the simulation by exactly one fixed tick.
 void SimStep(World& world, const InputCmd (&cmds)[MAX_ACTORS]);
