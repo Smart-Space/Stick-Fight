@@ -436,6 +436,7 @@ float PreferredRange(sf::WeaponKind kind) {
     case sf::WeaponKind::Laser:
     case sf::WeaponKind::PoisonJar:
     case sf::WeaponKind::Magnet:
+    case sf::WeaponKind::Bomb:
         return 140.0f;
     case sf::WeaponKind::Bow:
         return 165.0f;
@@ -536,6 +537,8 @@ SkillRangeProfile GetSkillProfile(sf::WeaponKind kind, bool ultimate) {
             p.minAlong = 42.0f; p.maxAlong = 600.0f; p.tol = 37.0f; return p;
         case sf::WeaponKind::PoisonJar:
             p.minAlong = 42.0f; p.maxAlong = 420.0f; p.tol = 34.0f; return p;
+        case sf::WeaponKind::Bomb:
+            p.minAlong = 42.0f; p.maxAlong = 380.0f; p.tol = 36.0f; return p;
         default:
             p.valid = false;
             return p;
@@ -571,6 +574,8 @@ SkillRangeProfile GetSkillProfile(sf::WeaponKind kind, bool ultimate) {
         p.minAlong = 45.0f; p.maxAlong = 650.0f; p.tol = 38.0f; return p;
     case sf::WeaponKind::PoisonJar:
         p.minAlong = 48.0f; p.maxAlong = 420.0f; p.tol = 42.0f; return p;
+    case sf::WeaponKind::Bomb:
+        p.minAlong = 48.0f; p.maxAlong = 320.0f; p.tol = 42.0f; p.spread = 0.20f; return p;
     default:
         p.valid = false;
         return p;
@@ -625,6 +630,9 @@ float SkillTravelTicks(sf::WeaponKind kind, bool ultimate, float dist) {
     case sf::WeaponKind::PoisonJar:
         return ultimate ? std::max(5.0f, d / 500.0f * 60.0f)
                         : std::max(3.0f, d / 600.0f * 60.0f);
+    case sf::WeaponKind::Bomb:
+        return ultimate ? std::max(5.0f, d / 540.0f * 60.0f)
+                        : std::max(3.0f, d / 620.0f * 60.0f);
     default:
         return 4.0f;
     }

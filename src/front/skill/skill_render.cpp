@@ -1736,6 +1736,101 @@ void DrawShurikenEntity(const World& world, const SkillEntity& entity, Vec2 pos,
     weapon::DrawShurikenShape(cam, pos, radius, spinAngle, base, pureColor);
 }
 
+// 炸弹技能投掷物：与手持炸弹共用黑色球体 + 黄色引线口 + 灰色引线造型，飞行中缓慢自旋。
+void DrawBombProjectile(const SkillEntity& entity, Vec2 pos, float alpha, const Camera& cam) {
+    const float spinAngle =
+        WrapAngle(entity.prevAngle + WrapAngle(entity.angle - entity.prevAngle) * alpha);
+    weapon::DrawBombShape(cam, pos, std::max(4.0f, entity.radius), spinAngle);
+}
+
+// 炸弹小技能 2 火花：亮黄白核心 + 橙色拖尾 + 几颗沿路径摆动的火星。
+void DrawBombSparkEntity(const SkillEntity& entity, Vec2 pos, const Camera& cam) {
+    Vec2 dir = (LengthSq(entity.vel) > 1e-6f) ? Normalize(entity.vel) : entity.dir;
+    if (LengthSq(dir) < 1e-6f) {
+        dir = {1.0f, 0.0f};
+    }
+    const Vec2 side{-dir.y, dir.x};
+    const float zoom = std::max(0.01f, cam.zoom);
+    const float radius = std::max(2.2f, entity.radius * zoom);
+    constexpr float kSparkTrailLength = 36.0f; // 火花拖尾长度（世界单位）
+    const Vector2 head = cam.ToScreen(pos);
+    DrawLineEx(cam.ToScreen(pos - dir * kSparkTrailLength), head,
+               std::max(2.0f, radius * 1.9f), Color{255, 108, 22, 92});
+    DrawLineEx(cam.ToScreen(pos - dir * (kSparkTrailLength * 0.60f)), head,
+               std::max(1.6f, radius * 1.22f), Color{255, 176, 48, 190});
+    DrawFilledCircle(head, radius * 2.0f, Color{255, 164, 42, 88});
+    DrawFilledCircle(head, radius * 1.35f, Color{255, 210, 88, 220});
+    DrawFilledCircle(head, std::max(1.0f, radius * 0.78f), Color{255, 250, 215, 255});
+    for (int i = 0; i < 3; ++i) {
+        const float phase =
+            static_cast<float>(entity.ageTicks) * 0.7f + static_cast<float>(i) * 2.1f;
+        const float back = kSparkTrailLength * (0.22f + 0.20f * static_cast<float>(i));
+        const float offset = std::sin(phase) * radius * 1.6f;
+        DrawFilledCircle(cam.ToScreen(pos - dir * back + side * offset),
+                         std::max(0.7f, radius * 0.32f), Color{255, 168, 46, 185});
+    }
+}
+
+// 炸弹爆炸视觉：普通炸弹为橙黄火球；大招爆炸以持有者颜色为主色绘制外环/光晕/爆裂射线。
+void DrawBombExplosion(const World& world, const SkillEntity& entity, Vec2 pos,
+                       const Camera& cam, const WorldRenderStyle* style) {
+    const float life = static_cast<float>(std::max(1, entity.lifeTicks));
+    const float age = static_cast<float>(std::max(0, entity.ageTicks));
+    const float t = Clamp(age / life, 0.0f, 1.0f);
+    const float fade = 1.0f - t;
+    const float eased = 1.0f - (1.0f - t) * (1.0f - t); // 先快后慢地扩张
+    const float zoom = std::max(0.01f, cam.zoom);
+    const float maxPx = std::max(8.0f, entity.radius) * zoom;
+    const float currentPx = maxPx * (0.28f + 0.72f * eased);
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
+    Color outer{};
+    Color mid{};
+    Color core{};
+    if (entity.isUltimate != 0) {
+        // 大招爆炸带持有者颜色：外环使用主题色，内焰向白色提亮。
+        outer = Color{base.r, base.g, base.b,
+                      static_cast<unsigned char>(Clamp(205.0f * fade, 0.0f, 255.0f))};
+        const Color midBase = LerpColor(base, Color{255, 255, 255, 255}, 0.36f);
+        mid = Color{midBase.r, midBase.g, midBase.b,
+                    static_cast<unsigned char>(Clamp(175.0f * fade, 0.0f, 255.0f))};
+        const Color coreBase = LerpColor(base, Color{255, 255, 255, 255}, 0.80f);
+        core = Color{coreBase.r, coreBase.g, coreBase.b,
+                     static_cast<unsigned char>(Clamp(230.0f * fade, 0.0f, 255.0f))};
+    } else {
+        outer = Color{255, 112, 28,
+                      static_cast<unsigned char>(Clamp(195.0f * fade, 0.0f, 255.0f))};
+        mid = Color{255, 184, 58,
+                    static_cast<unsigned char>(Clamp(180.0f * fade, 0.0f, 255.0f))};
+        core = Color{255, 244, 190,
+                     static_cast<unsigned char>(Clamp(225.0f * fade, 0.0f, 255.0f))};
+    }
+
+    const Vector2 screen = cam.ToScreen(pos);
+    DrawFilledCircle(screen, currentPx, Color{outer.r, outer.g, outer.b,
+                                              static_cast<unsigned char>(Clamp(44.0f * fade, 0.0f, 255.0f))});
+    const float ringWidth = std::max(1.5f, maxPx * 0.12f * (0.35f + 0.65f * fade));
+    DrawRing(screen, std::max(0.1f, currentPx - ringWidth), currentPx, 0.0f, 360.0f, 32, outer);
+    const float midPx = currentPx * 0.68f;
+    DrawFilledCircle(screen, std::max(0.5f, midPx), mid);
+    const float corePx = std::min(midPx, maxPx * (0.18f + 0.34f * (1.0f - t)));
+    DrawFilledCircle(screen, std::max(0.5f, corePx), core);
+
+    if (entity.isUltimate != 0) {
+        constexpr int kExplosionRayCount = 8; // 大招爆炸向外放射的持有者色爆裂射线数量
+        const float rayInner = currentPx * 0.82f;
+        const float rayOuter = currentPx * (1.14f + 0.16f * fade);
+        const float rayWidth = std::max(1.0f, maxPx * 0.035f);
+        for (int i = 0; i < kExplosionRayCount; ++i) {
+            const float angle = static_cast<float>(i) * (kTwoPi / static_cast<float>(kExplosionRayCount)) +
+                                static_cast<float>(entity.ageTicks) * 0.04f;
+            const Vec2 d{std::cos(angle), std::sin(angle)};
+            const Vector2 a{screen.x + d.x * rayInner, screen.y + d.y * rayInner};
+            const Vector2 b{screen.x + d.x * rayOuter, screen.y + d.y * rayOuter};
+            DrawLineEx(a, b, rayWidth, outer);
+        }
+    }
+}
+
 } // namespace
 
 void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
@@ -1892,6 +1987,15 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
         case SKILL_ENTITY_SHURIKEN_SPIN:
         case SKILL_ENTITY_SHURIKEN_ULT:
             DrawShurikenEntity(world, entity, pos, a, cam, style);
+            break;
+        case SKILL_ENTITY_BOMB:
+            DrawBombProjectile(entity, pos, a, cam);
+            break;
+        case SKILL_ENTITY_BOMB_SPARK:
+            DrawBombSparkEntity(entity, pos, cam);
+            break;
+        case SKILL_ENTITY_BOMB_EXPLOSION:
+            DrawBombExplosion(world, entity, pos, cam, style);
             break;
         case SKILL_ENTITY_NONE:
         default:

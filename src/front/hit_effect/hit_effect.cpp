@@ -103,6 +103,9 @@ void SpawnHitEffect(const HitEvent& event) {
     case WeaponKind::Shuriken:
         hit_effect::SpawnShuriken(event); // 手里剑普通攻击与所有技能命中复用血丝特效
         break;
+    case WeaponKind::Bomb:
+        hit_effect::SpawnBomb(event); // 炸弹所有技能命中复用血丝特效
+        break;
     case WeaponKind::Generic:
     default:
         break;

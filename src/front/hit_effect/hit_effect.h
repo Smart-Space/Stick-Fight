@@ -81,6 +81,7 @@ void SpawnPlayingCard(const HitEvent& event);
 void SpawnBrush(const HitEvent& event);
 void SpawnMagnet(const HitEvent& event);
 void SpawnShuriken(const HitEvent& event);
+void SpawnBomb(const HitEvent& event);
 void SpawnGenericSmoke(const HitEvent& event);
 
 } // namespace hit_effect

@@ -57,6 +57,9 @@ enum SkillEntityKind : uint8_t {
     SKILL_ENTITY_SHURIKEN_THROWN = 41,       // 手里剑小技能1：扔出去再飞回来（考虑地形与实体碰撞）
     SKILL_ENTITY_SHURIKEN_SPIN = 42,         // 手里剑小技能2：扔出一段距离后渐变变大、定住高速旋转
     SKILL_ENTITY_SHURIKEN_ULT = 43,          // 手里剑大招：三枚拟色手里剑平行同向飞行（上下三角波摆动）
+    SKILL_ENTITY_BOMB = 44,                  // 炸弹小技能1/大招：可碰撞的抛物炸弹（碰到人或 3 秒后爆炸）
+    SKILL_ENTITY_BOMB_SPARK = 45,            // 炸弹小技能2：无视地形飞行，直接撞人造成伤害并继续飞行，飞满距离后爆炸
+    SKILL_ENTITY_BOMB_EXPLOSION = 46,        // 炸弹爆炸视觉实体（大招带持有者颜色）
 };
 
 // 激光枪专属技能实体：闪电 / 持续反射细小激光 / 三箭头预警后发射的粗激光。

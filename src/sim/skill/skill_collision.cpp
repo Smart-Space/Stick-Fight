@@ -245,6 +245,27 @@ SkillCollisionDesc ResolveSkillCollisionDesc(uint8_t kind) {
         d.mass = 1.2f;
         break;
 
+    // --- 炸弹 ---
+    case SKILL_ENTITY_BOMB:
+        // 可碰撞的抛物炸弹：普通弹道层 + 抛掷榴弹分类；自身查询全部技能实体层，
+        // 撞地形/角色/手持武器/技能实体均参与碰撞，盾牌大招光圈将它弹开。
+        d.layer = kProjectileLayer | SCOL_THROW_GRENADE;
+        d.mask = 0xFFFFu;
+        d.flags = SCF_RING_BOUNCE;
+        d.mass = 1.4f;
+        break;
+    case SKILL_ENTITY_BOMB_SPARK:
+        // 火花：普通弹道层；自身更新无视地形与其他阻挡，途中直接撞到的角色会受到伤害，
+        // 火花继续飞行固定距离后爆炸。
+        d.layer = kProjectileLayer;
+        d.mass = 0.5f;
+        break;
+    case SKILL_ENTITY_BOMB_EXPLOSION:
+        // 爆炸视觉实体：不参与任何碰撞，仅存活若干 tick 供渲染层绘制。
+        d.layer = SCOL_NONE;
+        d.mass = 1.0f;
+        break;
+
     default:
         break;
     }

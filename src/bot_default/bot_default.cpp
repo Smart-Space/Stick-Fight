@@ -159,6 +159,7 @@ float PreferredRange(const sf::Actor& actor) {
     case sf::WeaponKind::Laser:
     case sf::WeaponKind::PoisonJar:
     case sf::WeaponKind::Magnet:
+    case sf::WeaponKind::Bomb:
         return 140.0f;
     case sf::WeaponKind::Bow:
         return 165.0f;
@@ -200,6 +201,7 @@ bool IsRangedKind(sf::WeaponKind kind) {
     case sf::WeaponKind::PlayingCard:
     case sf::WeaponKind::Magnet:
     case sf::WeaponKind::Shuriken:
+    case sf::WeaponKind::Bomb:
         return true;
     default:
         return false;
@@ -1451,6 +1453,14 @@ bool SkillSafeForTeammates(const sf::World& world, int selfIndex, const sf::Acto
         }
         return !cone(targetDist + 140.0f, 56.0f, 0.18f) &&
                !radius(target.pos, 185.0f) && !radius(self.pos, 110.0f);
+    case sf::WeaponKind::Bomb:
+        if (!ultimate) {
+            // 炸弹抛物/火花直线爆炸范围约 48，队友需避开前向投掷锥与爆炸半径。
+            return !cone(std::max(360.0f, targetDist + 80.0f), 38.0f, 0.10f) &&
+                   !radius(target.pos, 95.0f) && !radius(self.pos, 100.0f);
+        }
+        return !cone(targetDist + 120.0f, 48.0f, 0.18f) &&
+               !radius(target.pos, 100.0f) && !radius(self.pos, 110.0f);
     case sf::WeaponKind::Shield:
         if (!ultimate) {
             return !cone(580.0f, 34.0f, 0.06f) && !radius(self.pos, 200.0f);
@@ -1765,6 +1775,8 @@ bool SmallSkillConditionMet(const sf::World& world, int selfIndex, const sf::Act
         return cone(42.0f, 380.0f, 37.0f, 0.0f);
     case sf::WeaponKind::PoisonJar:
         return cone(42.0f, 290.0f, 34.0f, 0.0f);
+    case sf::WeaponKind::Bomb:
+        return cone(38.0f, 360.0f, 34.0f, 0.04f);
     default:
         return false;
     }
@@ -1828,6 +1840,8 @@ bool UltimateSkillConditionMet(const sf::World& world, int selfIndex, const sf::
         return cone(45.0f, 420.0f, 38.0f, 0.0f);
     case sf::WeaponKind::PoisonJar:
         return cone(48.0f, 280.0f, 42.0f, 0.0f);
+    case sf::WeaponKind::Bomb:
+        return cone(48.0f, 320.0f, 42.0f, 0.20f);
     default:
         return false;
     }

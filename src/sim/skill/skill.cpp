@@ -1306,6 +1306,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 if (skill::ActivateShurikenSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 手里剑小技能冷却（4 秒）
                 }
+            } else if (actor.weaponKind == WeaponKind::Bomb && actor.skillCooldown == 0) {
+                if (skill::ActivateBombSmall(world, i, skel)) {
+                    actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 炸弹小技能冷却（3 秒）
+                }
             }
             actor.skillInputBufferTicks = 0; // 本次尝试后消费缓冲
         }
@@ -1388,6 +1392,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 } else if (actor.weaponKind == WeaponKind::Shuriken) {
                     if (skill::ActivateShurikenUltimate(world, i, skel)) {
                         actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 手里剑专属大招冷却（15 秒）
+                    }
+                } else if (actor.weaponKind == WeaponKind::Bomb) {
+                    if (skill::ActivateBombUltimate(world, i, skel)) {
+                        actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 炸弹专属大招冷却（15 秒）
                     }
                 }
             }
@@ -1542,6 +1550,13 @@ void StepSkillEntities(World& world) {
             entity.kind == SKILL_ENTITY_SHURIKEN_SPIN ||
             entity.kind == SKILL_ENTITY_SHURIKEN_ULT) {
             skill::UpdateShurikenSkillEntity(world, ei);
+            continue;
+        }
+
+        // 炸弹小技能/大招：可碰撞炸弹 / 无视地形的火花 / 爆炸视觉实体。
+        if (entity.kind == SKILL_ENTITY_BOMB || entity.kind == SKILL_ENTITY_BOMB_SPARK ||
+            entity.kind == SKILL_ENTITY_BOMB_EXPLOSION) {
+            skill::UpdateBombSkillEntity(world, ei, actorBodies);
             continue;
         }
 

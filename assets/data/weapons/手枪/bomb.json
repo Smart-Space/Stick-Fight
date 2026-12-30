@@ -1,0 +1,40 @@
+{
+  "id": "bomb",
+  "name": "炸弹",
+  "class": "hitscan",
+  "dmg": 0,
+  "range": 0,
+  "arc": 0.0,
+  "windup": 3,
+  "active": 1,
+  "recovery": 12,
+  "knock": 200,
+  "weight": 1.0,
+  "moveMul": 1.0,
+  "pierce": 0,
+  "skills": [
+    {
+      "probability": 50.0,
+      "dmg": 20
+    },
+    {
+      "probability": 50.0,
+      "dmg": 17
+    }
+  ],
+  "ultimate_dmg": 20,
+  "skill_cooldown_sec": 3.0,
+  "ultimate_cooldown_sec": 15.0,
+  "pendulum": {
+    "length": 24.0,
+    "weight": 1.0,
+    "force": 0.9,
+    "followStiffness": 120000.0,
+    "followDamping": 6000.0,
+    "aimFollowMul": 4.0,
+    "gravityScale": 1.0,
+    "accelCoupling": 1.0,
+    "collisionRadius": 5.0,
+    "restitution": 0.35
+  }
+}

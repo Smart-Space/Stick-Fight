@@ -238,6 +238,9 @@ WeaponKind WeaponKindFromId(std::string_view id) {
     if (id == "shuriken") {
         return WeaponKind::Shuriken;
     }
+    if (id == "bomb") {
+        return WeaponKind::Bomb;
+    }
     return WeaponKind::Generic;
 }
 
