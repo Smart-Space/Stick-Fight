@@ -306,6 +306,14 @@ void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p, bool ho
     const float mA = m1 + m2;
     const float A = mA * segLen * segLen;
     const float C = m2 * segLen * segLen;
+    const float mAseg = mA * segLen;
+    const float m2seg = m2 * segLen;
+    const float qgACoef = -g * mA * segLen;
+    const float qgBCoef = -g * m2 * segLen;
+    const bool aimGrounded = (actor.onGround != 0);
+    // 在肩部参考系下按等效重力补偿基础姿态（含肩部加速度带来的惯性力），
+    // 使目标姿态是精确平衡；运动的瞬态摆荡仍作为物理效果叠加。
+    const float gEff = g + shoulderAccel.y;
 
     for (int s = 0; s < 2; ++s) {
         float a = p.armUpperAngle[s];
@@ -316,81 +324,165 @@ void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p, bool ho
         const float restW = 1.0f - aw;
         const float restTargetA = targetUpper[s];
         const float restTargetB = targetFore[s];
-        // 在肩部参考系下按等效重力补偿基础姿态（含肩部加速度带来的惯性力），
-        // 使目标姿态是精确平衡；运动的瞬态摆荡仍作为物理效果叠加。
-        const float gEff = g + shoulderAccel.y;
-        float restSinA = 0.0f, restCosA = 0.0f, restSinB = 0.0f, restCosB = 0.0f;
-        CachedSinCos(restTargetA, restSinA, restCosA);
-        CachedSinCos(restTargetB, restSinB, restCosB);
-        const float compA = mA * segLen * (gEff * restCosA - shoulderAccel.x * restSinA);
-        const float compB = m2 * segLen * (gEff * restCosB - shoulderAccel.x * restSinB);
+        float compA = 0.0f;
+        float compB = 0.0f;
+        if (restW > 0.0f) {
+            float restSinA = 0.0f, restCosA = 0.0f, restSinB = 0.0f, restCosB = 0.0f;
+            CachedSinCos(restTargetA, restSinA, restCosA);
+            CachedSinCos(restTargetB, restSinB, restCosB);
+            compA = mAseg * (gEff * restCosA - shoulderAccel.x * restSinA);
+            compB = m2seg * (gEff * restCosB - shoulderAccel.x * restSinB);
+        }
         float sinA = 0.0f, cosA = 1.0f, sinB = 0.0f, cosB = 1.0f;
         CachedSinCos(a, sinA, cosA);
         CachedSinCos(b, sinB, cosB);
 
-        for (int step = 0; step < kSubSteps; ++step) {
-            const float sinRel = sinA * cosB - cosA * sinB;
-            const float cosRel = cosA * cosB + sinA * sinB;
-            const Vec2 tangA{-sinA, cosA};
-            const Vec2 tangB{-sinB, cosB};
-
-            const float qgA = -g * mA * segLen * cosA;
-            const float qgB = -g * m2 * segLen * cosB;
-            float qa = qgA - mA * segLen * Dot(shoulderAccel, tangA);
-            float qb = qgB - m2 * segLen * Dot(shoulderAccel, tangB);
-
-            // 基础姿态弹簧：上下臂都收敛到目标姿态（静止张开/竖直，或指向时的对称抬臂姿态），
-            // 双摆惯性与动量耦合作为物理效果叠加在其上。
-            if (restW > 0.0f) {
+        if (aw == 0.0f) {
+            // 常见静止模式：restW == 1，跳过指向弹簧分支。
+            for (int step = 0; step < kSubSteps; ++step) {
+                const float sinRel = sinA * cosB - cosA * sinB;
+                const float cosRel = cosA * cosB + sinA * sinB;
+                const Vec2 tangA{-sinA, cosA};
+                const Vec2 tangB{-sinB, cosB};
+                const float qgA = qgACoef * cosA;
+                const float qgB = qgBCoef * cosB;
+                float qa = qgA - mAseg * Dot(shoulderAccel, tangA);
+                float qb = qgB - m2seg * Dot(shoulderAccel, tangB);
                 const float restDeltaA = WrapAngle(a - restTargetA);
                 const float restDeltaB = WrapAngle(b - restTargetB);
-                qa += restW * (-kRest * restDeltaA + compA);
-                qb += restW * (-kRest * restDeltaB + compB);
-                // 倒立顶点不稳定平衡：给一点扰动让它落下。
-                if (std::fabs(WrapAngle(a - kPi * 0.5f)) < 0.25f) qa += restW * 40.0f;
-                if (std::fabs(WrapAngle(b - kPi * 0.5f)) < 0.25f) qb += restW * 40.0f;
+                qa += -kRest * restDeltaA + compA;
+                qb += -kRest * restDeltaB + compB;
+                if (std::fabs(WrapAngle(a - kPi * 0.5f)) < 0.25f) qa += 40.0f;
+                if (std::fabs(WrapAngle(b - kPi * 0.5f)) < 0.25f) qb += 40.0f;
+                qa -= cIdle * va;
+                qb -= cIdle * vb;
+                const float B = C * cosRel;
+                const float coriolis = C * sinRel;
+                const float rhsA = qa - coriolis * vb * vb;
+                const float rhsB = qb + coriolis * va * va;
+                const float det = A * C - B * B;
+                if (std::fabs(det) < 1e-6f) {
+                    break;
+                }
+                const float aAcc = (C * rhsA - B * rhsB) / det;
+                const float bAcc = (A * rhsB - B * rhsA) / det;
+                va += aAcc * subDt;
+                vb += bAcc * subDt;
+                const float da = va * subDt;
+                const float db = vb * subDt;
+                a += da;
+                b += db;
+                float sinDa = 0.0f, cosDa = 1.0f, sinDb = 0.0f, cosDb = 1.0f;
+                SmallAngleSinCos(da, sinDa, cosDa);
+                SmallAngleSinCos(db, sinDb, cosDb);
+                const float nextSinA = sinA * cosDa + cosA * sinDa;
+                const float nextCosA = cosA * cosDa - sinA * sinDa;
+                const float nextSinB = sinB * cosDb + cosB * sinDb;
+                const float nextCosB = cosB * cosDb - sinB * sinDb;
+                sinA = nextSinA;
+                cosA = nextCosA;
+                sinB = nextSinB;
+                cosB = nextCosB;
             }
-            qa -= cIdle * va;
-            qb -= cIdle * vb;
-
-            // WASD 指向弹簧（只作用于正在瞄准的手）。
-            // 站在地面时抵消重力；空中自由落体由肩部加速度耦合自然抵消重力，
-            // 因此保留方向键/移动造成的动量效果作为唯一扰动。
-            if (aw > 0.0f) {
-                const float gravFeedA = (actor.onGround != 0) ? qgA : 0.0f;
-                const float gravFeedB = (actor.onGround != 0) ? qgB : 0.0f;
-                qa += aw * (kAim * WrapAngle(targetUpper[s] - a) - cAim * va - gravFeedA);
-                qb += aw * (kAim * WrapAngle(targetFore[s] - b) - cAim * vb - gravFeedB);
+        } else if (aw == 1.0f) {
+            // 常见满瞄准模式：restW == 0，跳过静止弹簧分支。
+            for (int step = 0; step < kSubSteps; ++step) {
+                const float sinRel = sinA * cosB - cosA * sinB;
+                const float cosRel = cosA * cosB + sinA * sinB;
+                const Vec2 tangA{-sinA, cosA};
+                const Vec2 tangB{-sinB, cosB};
+                const float qgA = qgACoef * cosA;
+                const float qgB = qgBCoef * cosB;
+                float qa = qgA - mAseg * Dot(shoulderAccel, tangA);
+                float qb = qgB - m2seg * Dot(shoulderAccel, tangB);
+                qa -= cIdle * va;
+                qb -= cIdle * vb;
+                const float gravFeedA = aimGrounded ? qgA : 0.0f;
+                const float gravFeedB = aimGrounded ? qgB : 0.0f;
+                qa += kAim * WrapAngle(targetUpper[s] - a) - cAim * va - gravFeedA;
+                qb += kAim * WrapAngle(targetFore[s] - b) - cAim * vb - gravFeedB;
+                const float B = C * cosRel;
+                const float coriolis = C * sinRel;
+                const float rhsA = qa - coriolis * vb * vb;
+                const float rhsB = qb + coriolis * va * va;
+                const float det = A * C - B * B;
+                if (std::fabs(det) < 1e-6f) {
+                    break;
+                }
+                const float aAcc = (C * rhsA - B * rhsB) / det;
+                const float bAcc = (A * rhsB - B * rhsA) / det;
+                va += aAcc * subDt;
+                vb += bAcc * subDt;
+                const float da = va * subDt;
+                const float db = vb * subDt;
+                a += da;
+                b += db;
+                float sinDa = 0.0f, cosDa = 1.0f, sinDb = 0.0f, cosDb = 1.0f;
+                SmallAngleSinCos(da, sinDa, cosDa);
+                SmallAngleSinCos(db, sinDb, cosDb);
+                const float nextSinA = sinA * cosDa + cosA * sinDa;
+                const float nextCosA = cosA * cosDa - sinA * sinDa;
+                const float nextSinB = sinB * cosDb + cosB * sinDb;
+                const float nextCosB = cosB * cosDb - sinB * sinDb;
+                sinA = nextSinA;
+                cosA = nextCosA;
+                sinB = nextSinB;
+                cosB = nextCosB;
             }
-
-            // 双摆质量矩阵与科氏项。
-            const float B = m2 * segLen * segLen * cosRel;
-            const float coriolis = m2 * segLen * segLen * sinRel;
-            const float rhsA = qa - coriolis * vb * vb;
-            const float rhsB = qb + coriolis * va * va;
-            const float det = A * C - B * B;
-            if (std::fabs(det) < 1e-6f) {
-                break;
+        } else {
+            for (int step = 0; step < kSubSteps; ++step) {
+                const float sinRel = sinA * cosB - cosA * sinB;
+                const float cosRel = cosA * cosB + sinA * sinB;
+                const Vec2 tangA{-sinA, cosA};
+                const Vec2 tangB{-sinB, cosB};
+                const float qgA = qgACoef * cosA;
+                const float qgB = qgBCoef * cosB;
+                float qa = qgA - mAseg * Dot(shoulderAccel, tangA);
+                float qb = qgB - m2seg * Dot(shoulderAccel, tangB);
+                if (restW > 0.0f) {
+                    const float restDeltaA = WrapAngle(a - restTargetA);
+                    const float restDeltaB = WrapAngle(b - restTargetB);
+                    qa += restW * (-kRest * restDeltaA + compA);
+                    qb += restW * (-kRest * restDeltaB + compB);
+                    if (std::fabs(WrapAngle(a - kPi * 0.5f)) < 0.25f) qa += restW * 40.0f;
+                    if (std::fabs(WrapAngle(b - kPi * 0.5f)) < 0.25f) qb += restW * 40.0f;
+                }
+                qa -= cIdle * va;
+                qb -= cIdle * vb;
+                if (aw > 0.0f) {
+                    const float gravFeedA = aimGrounded ? qgA : 0.0f;
+                    const float gravFeedB = aimGrounded ? qgB : 0.0f;
+                    qa += aw * (kAim * WrapAngle(targetUpper[s] - a) - cAim * va - gravFeedA);
+                    qb += aw * (kAim * WrapAngle(targetFore[s] - b) - cAim * vb - gravFeedB);
+                }
+                const float B = C * cosRel;
+                const float coriolis = C * sinRel;
+                const float rhsA = qa - coriolis * vb * vb;
+                const float rhsB = qb + coriolis * va * va;
+                const float det = A * C - B * B;
+                if (std::fabs(det) < 1e-6f) {
+                    break;
+                }
+                const float aAcc = (C * rhsA - B * rhsB) / det;
+                const float bAcc = (A * rhsB - B * rhsA) / det;
+                va += aAcc * subDt;
+                vb += bAcc * subDt;
+                const float da = va * subDt;
+                const float db = vb * subDt;
+                a += da;
+                b += db;
+                float sinDa = 0.0f, cosDa = 1.0f, sinDb = 0.0f, cosDb = 1.0f;
+                SmallAngleSinCos(da, sinDa, cosDa);
+                SmallAngleSinCos(db, sinDb, cosDb);
+                const float nextSinA = sinA * cosDa + cosA * sinDa;
+                const float nextCosA = cosA * cosDa - sinA * sinDa;
+                const float nextSinB = sinB * cosDb + cosB * sinDb;
+                const float nextCosB = cosB * cosDb - sinB * sinDb;
+                sinA = nextSinA;
+                cosA = nextCosA;
+                sinB = nextSinB;
+                cosB = nextCosB;
             }
-            const float aAcc = (C * rhsA - B * rhsB) / det;
-            const float bAcc = (A * rhsB - B * rhsA) / det;
-            va += aAcc * subDt;
-            vb += bAcc * subDt;
-            const float da = va * subDt;
-            const float db = vb * subDt;
-            a += da;
-            b += db;
-            float sinDa = 0.0f, cosDa = 1.0f, sinDb = 0.0f, cosDb = 1.0f;
-            SmallAngleSinCos(da, sinDa, cosDa);
-            SmallAngleSinCos(db, sinDb, cosDb);
-            const float nextSinA = sinA * cosDa + cosA * sinDa;
-            const float nextCosA = cosA * cosDa - sinA * sinDa;
-            const float nextSinB = sinB * cosDb + cosB * sinDb;
-            const float nextCosB = cosB * cosDb - sinB * sinDb;
-            sinA = nextSinA;
-            cosA = nextCosA;
-            sinB = nextSinB;
-            cosB = nextCosB;
         }
 
         p.armUpperAngle[s] = WrapAngle(a);

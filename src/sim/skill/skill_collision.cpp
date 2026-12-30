@@ -618,14 +618,184 @@ bool ResolveCircleTerrainBounce(World& world, SkillEntity& entity, float radius,
     return true;
 }
 
+namespace {
+
+// 线段与扩张 AABB 的连续相交参数区间（保守用于地形扫掠宽相，不影响命中精度）。
+bool SegmentTouchesExpandedRect(Vec2 start, Vec2 end, double minX, double maxX, double minY,
+                                double maxY, double& outT0, double& outT1) {
+    const double x0 = static_cast<double>(start.x);
+    const double y0 = static_cast<double>(start.y);
+    const double dx = static_cast<double>(end.x) - x0;
+    const double dy = static_cast<double>(end.y) - y0;
+    double t0 = 0.0;
+    double t1 = 1.0;
+    auto slab = [&](double origin, double delta, double lo, double hi) {
+        if (std::fabs(delta) < 1e-12) {
+            return origin >= lo && origin <= hi;
+        }
+        double a = (lo - origin) / delta;
+        double b = (hi - origin) / delta;
+        if (a > b) {
+            std::swap(a, b);
+        }
+        if (a > t0) {
+            t0 = a;
+        }
+        if (b < t1) {
+            t1 = b;
+        }
+        return t0 <= t1;
+    };
+    if (!slab(x0, dx, minX, maxX) || !slab(y0, dy, minY, maxY)) {
+        return false;
+    }
+    if (t1 < 0.0 || t0 > 1.0) {
+        return false;
+    }
+    outT0 = t0;
+    outT1 = t1;
+    return true;
+}
+
+float WorldWidthOf(const World& world) {
+    return static_cast<float>(world.map.width * TILE_SIZE);
+}
+
+float WorldHeightOf(const World& world) {
+    return static_cast<float>(world.map.height * TILE_SIZE);
+}
+
+} // namespace
+
 bool FindSweptTerrainHit(const World& world, Vec2 start, Vec2 end, float radius, uint8_t mask,
                          float stepSize, bool includeStart, float& outFraction, Vec2& outPoint,
                          Vec2& outNormal, float& outDepth) {
-    const float distance = Length(end - start);
+    const Vec2 segment = end - start;
+    const float distance = Length(segment);
     const int steps = std::max(1, CeilToInt(distance / stepSize));
-    const Vec2 stepMotion = (end - start) / static_cast<float>(steps);
+    const Vec2 stepMotion = segment / static_cast<float>(steps);
     const int firstStep = includeStart ? 0 : 1;
-    for (int step = firstStep; step <= steps; ++step) {
+
+    // 宽相：长扫掠先求线段可能接触地形/旋转板/边界的采样步区间，避免逐 1.5px 空扫。
+    // 只跳过数学上不可能产生 TerrainPointContact 的采样点，命中的步与法向仍由原函数计算。
+    int candidateMin = firstStep;
+    int candidateMax = steps;
+    if (steps >= 64) {
+        const float minX = std::min(start.x, end.x);
+        const float maxX = std::max(start.x, end.x);
+        const float minY = std::min(start.y, end.y);
+        const float maxY = std::max(start.y, end.y);
+        const float worldW = WorldWidthOf(world);
+        const float worldH = WorldHeightOf(world);
+        bool boundsMayHit = false;
+        if ((mask & TCOL_BOUNDS_LEFT_RIGHT_BOTTOM) != 0) {
+            if (minX - radius < 0.0f || maxX + radius > worldW || minY - radius < 0.0f) {
+                boundsMayHit = true;
+            }
+        }
+        if ((mask & TCOL_BOUNDS_TOP) != 0 && maxY + radius > worldH) {
+            boundsMayHit = true;
+        }
+        if (!boundsMayHit) {
+            candidateMin = steps + 1;
+            candidateMax = firstStep - 1;
+            const bool checkTiles =
+                (mask & (TCOL_SOLID_TILE | TCOL_ONE_WAY_FULL)) != 0 && world.map.width > 0 &&
+                world.map.height > 0;
+            if (checkTiles) {
+                const bool needSolid = (mask & TCOL_SOLID_TILE) != 0;
+                const bool needOneWay = (mask & TCOL_ONE_WAY_FULL) != 0;
+                const double expand = static_cast<double>(radius) + 1.0;
+                const double boxMinX = static_cast<double>(minX) - expand;
+                const double boxMaxX = static_cast<double>(maxX) + expand;
+                const double boxMinY = static_cast<double>(minY) - expand;
+                const double boxMaxY = static_cast<double>(maxY) + expand;
+                int tx0 = static_cast<int>(std::floor(boxMinX / static_cast<double>(TILE_SIZE)));
+                int tx1 = static_cast<int>(std::floor(boxMaxX / static_cast<double>(TILE_SIZE)));
+                int ty0 = static_cast<int>(std::floor(boxMinY / static_cast<double>(TILE_SIZE)));
+                int ty1 = static_cast<int>(std::floor(boxMaxY / static_cast<double>(TILE_SIZE)));
+                tx0 = std::max(tx0, 0);
+                tx1 = std::min(tx1, world.map.width - 1);
+                ty0 = std::max(ty0, 0);
+                ty1 = std::min(ty1, world.map.height - 1);
+                if (tx0 <= tx1 && ty0 <= ty1) {
+                    const int rowCount = ty1 - ty0 + 1;
+                    const uint32_t rowRange =
+                        (rowCount >= 32) ? 0xFFFFFFFFu
+                                         : (((1u << static_cast<unsigned>(rowCount)) - 1u)
+                                            << static_cast<unsigned>(ty0));
+                    for (int tx = tx0; tx <= tx1; ++tx) {
+                        uint32_t colMask = 0u;
+                        if (needSolid) {
+                            colMask |= world.map.solidRowsByColumn[tx];
+                        }
+                        if (needOneWay) {
+                            colMask |= world.map.oneWayRowsByColumn[tx];
+                        }
+                        colMask &= rowRange;
+                        while (colMask != 0u) {
+                            const int ty = static_cast<int>(std::countr_zero(colMask));
+                            colMask &= colMask - 1u;
+                            const double tileMinX = static_cast<double>(tx * TILE_SIZE) - expand;
+                            const double tileMaxX =
+                                static_cast<double>((tx + 1) * TILE_SIZE) + expand;
+                            const double tileMinY = static_cast<double>(ty * TILE_SIZE) - expand;
+                            const double tileMaxY =
+                                static_cast<double>((ty + 1) * TILE_SIZE) + expand;
+                            double t0 = 0.0;
+                            double t1 = 0.0;
+                            if (!SegmentTouchesExpandedRect(start, end, tileMinX, tileMaxX,
+                                                            tileMinY, tileMaxY, t0, t1)) {
+                                continue;
+                            }
+                            const int s0 =
+                                static_cast<int>(std::floor(t0 * static_cast<double>(steps))) - 2;
+                            const int s1 =
+                                static_cast<int>(std::ceil(t1 * static_cast<double>(steps))) + 2;
+                            candidateMin = std::min(candidateMin, s0);
+                            candidateMax = std::max(candidateMax, s1);
+                        }
+                    }
+                }
+            }
+            if ((mask & (TCOL_BOARD_ONE_WAY | TCOL_BOARD_FULL)) != 0 &&
+                world.map.rotatingBoardMask != 0u) {
+                const bool oneWay = (mask & TCOL_BOARD_ONE_WAY) != 0;
+                const double broadRadius =
+                    static_cast<double>(oneWay ? radius * 1.4142136f : radius) + 1.0;
+                uint32_t boardMask = world.map.rotatingBoardMask;
+                while (boardMask != 0u) {
+                    const int i = std::countr_zero(boardMask);
+                    boardMask &= boardMask - 1u;
+                    const MapEntity& entity = world.map.entities[i];
+                    if (entity.active == 0) {
+                        continue;
+                    }
+                    double t0 = 0.0;
+                    double t1 = 0.0;
+                    if (!SegmentTouchesExpandedRect(
+                            start, end, static_cast<double>(entity.min.x) - broadRadius,
+                            static_cast<double>(entity.max.x) + broadRadius,
+                            static_cast<double>(entity.min.y) - broadRadius,
+                            static_cast<double>(entity.max.y) + broadRadius, t0, t1)) {
+                        continue;
+                    }
+                    const int s0 =
+                        static_cast<int>(std::floor(t0 * static_cast<double>(steps))) - 2;
+                    const int s1 =
+                        static_cast<int>(std::ceil(t1 * static_cast<double>(steps))) + 2;
+                    candidateMin = std::min(candidateMin, s0);
+                    candidateMax = std::max(candidateMax, s1);
+                }
+            }
+            candidateMin = std::max(candidateMin, firstStep);
+            candidateMax = std::min(candidateMax, steps);
+            if (candidateMin > candidateMax) {
+                return false;
+            }
+        }
+    }
+    for (int step = candidateMin; step <= candidateMax; ++step) {
         const float fraction = static_cast<float>(step) / static_cast<float>(steps);
         const Vec2 pos = start + (end - start) * fraction;
         Vec2 normal{};

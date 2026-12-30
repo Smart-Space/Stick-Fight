@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include "sim/math.h"
 #include "sim/stickman/body_collision.h"
@@ -46,25 +47,25 @@ void WeaponBladeSampleRange(const WeaponStrikeProfile& strike, float& outStart, 
 // 每个角色每 tick 固定的武器碰撞参数（调参/剖面/惯量/力道等）。
 // 武器子步循环内只解析一次，避免每个子步、每次迭代、每个对手都重复分派。
 struct WeaponContactProfile {
-    WeaponTuning tuning{};
-    WeaponPhysicsProfile physics{};
-    WeaponStrikeProfile strike{};
-    float sampleStart = 0.25f;
-    float sampleEnd = 1.0f;
-    float damageStart = 0.25f;
-    float damageEnd = 1.0f;
-    float inertia = 1.0f;
-    float rest = 0.0f;
-    float force = 0.0f;
+    WeaponTuning tuning;
+    WeaponPhysicsProfile physics;
+    WeaponStrikeProfile strike;
+    float sampleStart;
+    float sampleEnd;
+    float damageStart;
+    float damageEnd;
+    float inertia;
+    float rest;
+    float force;
     // 从握点到任意武器采样球表面的保守最大距离（宽相剔除用）。
-    float reach = 0.0f;
+    float reach;
 };
 
 // 其他角色身体节点相对 actor.pos 的保守包围半径：覆盖姿态拉伸/布娃娃伸展。
 constexpr float kWeaponOtherBodyBroadReach = 128.0f;
 
 WeaponContactProfile MakeWeaponContactProfile(WeaponKind kind, const WeaponTuning& wt) {
-    WeaponContactProfile profile{};
+    WeaponContactProfile profile;
     profile.tuning = wt;
     profile.physics = ResolveWeaponPhysics(kind, wt);
     profile.strike = ResolveWeaponStrike(kind, wt);
@@ -199,18 +200,42 @@ inline void EnsureWeaponSampleCache(const WeaponContactProfile& profile, const W
     RefreshWeaponSampleCache(profile, pose, cache);
 }
 
-// 用当前角色根位移修正姿势后求骨架，使武器握点紧跟当前帧位置（即使 StepStickPose 尚未运行）。
-void SolveActorSkeletonForWeapon(const World& world, const Actor& actor, StickSkeleton& out) {
-    if (actor.dead != 0) {
-        SolveRagdollSkeleton(actor.ragdoll, 1.0f, out);
-        return;
-    }
-    const Vec2 offset = actor.pos - actor.prevPos;
-    SolveStickSkeletonOffset(world.tune, actor.pose, offset, out);
-}
-
 int WeaponHandIndex(const Actor& actor) {
     return (actor.weaponHand != 0) ? 1 : 0;
+}
+
+// 仅解算持握武器的单手位置（与 SolveStickSkeletonInternal 的手部结果逐位一致），
+// 避免武器握点更新时构建整副骨架与双腿 IK。
+void SolveActorWeaponHand(const World& world, const Actor& actor, Vec2& outHand) {
+    const int hand = WeaponHandIndex(actor);
+    if (actor.dead != 0) {
+        const RagdollNode& n =
+            actor.ragdoll.nodes[(hand == 0) ? RAGDOLL_HAND_L : RAGDOLL_HAND_R];
+        outHand = Lerp(n.prevPos, n.pos, 1.0f);
+        return;
+    }
+    const Tuning& tune = world.tune;
+    const StickPose& pose = actor.pose;
+    const Vec2 offset = actor.pos - actor.prevPos;
+    const Vec2 hip = pose.hip + offset;
+    float rotS = 0.0f;
+    float rotC = 0.0f;
+    CachedSinCos(pose.bodyAngle, rotS, rotC);
+    float leanS = 0.0f;
+    float leanC = 0.0f;
+    CachedSinCos(pose.torsoLean, leanS, leanC);
+    const Vec2 up = {leanS, leanC};
+    const Vec2 shoulder = hip + up * (std::max(4.0f, tune.torsoLen) * 0.86f);
+    const float armSeg = std::max(4.0f, tune.armLen) * 0.5f;
+    float upperS = 0.0f, upperC = 0.0f, foreS = 0.0f, foreC = 0.0f;
+    CachedSinCos(pose.armUpperAngle[hand], upperS, upperC);
+    CachedSinCos(pose.armForeAngle[hand], foreS, foreC);
+    const Vec2 upper = {upperC, upperS};
+    const Vec2 fore = {foreC, foreS};
+    const Vec2 elbow = shoulder + upper * armSeg;
+    const Vec2 handPos = elbow + fore * armSeg;
+    const Vec2 d = handPos - hip;
+    outHand = {hip.x + d.x * rotC + d.y * rotS, hip.y - d.x * rotS + d.y * rotC};
 }
 
 // 武器追随的目标角度：默认跟随持握手的绝对角度；双手武器指向时对齐到双手中线方向。
@@ -713,10 +738,9 @@ void InitWeaponPose(const World& world, Actor& actor) {
     WeaponPose& wp = actor.weaponPose;
     wp = WeaponPose{};
 
-    StickSkeleton skel{};
-    SolveActorSkeletonForWeapon(world, actor, skel);
-    const int hand = WeaponHandIndex(actor);
-    wp.grip = (hand == 0) ? skel.handL : skel.handR;
+    Vec2 handPos{};
+    SolveActorWeaponHand(world, actor, handPos);
+    wp.grip = handPos;
     wp.prevGrip = wp.grip;
     wp.gripVel = {};
 
@@ -728,13 +752,31 @@ void InitWeaponPose(const World& world, Actor& actor) {
 
 static void FillWeaponProfiles(const World& world,
                                WeaponContactProfile (&profiles)[MAX_ACTORS]) {
+    struct CacheEntry {
+        bool valid = false;
+        WeaponKind kind = WeaponKind::Generic;
+        WeaponTuning tuning{};
+        WeaponContactProfile profile{};
+    };
+    // 纯函数记忆化：同一角色的武器种类/调参在绝大多数 tick 不变，避免每 tick 重算
+    // 武器物理/攻击剖面与惯量等固定参数。缓存只依赖 (kind, tuning)，不进模拟状态。
+    static CacheEntry cache[MAX_ACTORS];
     for (int i = 0; i < MAX_ACTORS; ++i) {
-        profiles[i] = WeaponContactProfile{};
         const Actor& other = world.actors[i];
         if (other.active == 0) {
             continue;
         }
-        profiles[i] = MakeWeaponContactProfile(other.weaponKind, EffectiveWeaponTuning(other));
+        const WeaponKind kind = other.weaponKind;
+        const WeaponTuning wt = EffectiveWeaponTuning(other);
+        CacheEntry& entry = cache[i];
+        if (!entry.valid || entry.kind != kind ||
+            std::memcmp(&entry.tuning, &wt, sizeof(WeaponTuning)) != 0) {
+            entry.profile = MakeWeaponContactProfile(kind, wt);
+            entry.kind = kind;
+            entry.tuning = wt;
+            entry.valid = true;
+        }
+        profiles[i] = entry.profile;
     }
 }
 
@@ -773,10 +815,8 @@ static void StepWeaponWithCache(World& world, int actorIndex,
     }
 
     // 更新握点世界位置与速度/加速度估计。
-    StickSkeleton skel{};
-    SolveActorSkeletonForWeapon(world, actor, skel);
-    const int hand = WeaponHandIndex(actor);
-    const Vec2 newGrip = (hand == 0) ? skel.handL : skel.handR;
+    Vec2 newGrip{};
+    SolveActorWeaponHand(world, actor, newGrip);
     const Vec2 newGripVel = (newGrip - wp.grip) / DT;
     Vec2 gripAccel = (newGripVel - wp.gripVel) / DT;
     const float accelLen = Length(gripAccel);
@@ -809,6 +849,29 @@ static void StepWeaponWithCache(World& world, int actorIndex,
 
     bool touched[MAX_ACTORS] = {};
     bool impulseDone[MAX_ACTORS] = {};
+    // 握点在整个子步循环中保持不变；若开始时附近没有任何目标，子步内也不会产生接触，
+    // 可直接跳过每个子步的宽相扫描。
+    const float bodyReach = reachA + kWeaponOtherBodyBroadReach;
+    const float bodyReachSq = bodyReach * bodyReach;
+    bool baseMayContact = false;
+    for (int otherIndex = 0; otherIndex < MAX_ACTORS; ++otherIndex) {
+        if (otherIndex == actorIndex) {
+            continue;
+        }
+        const Actor& other = world.actors[otherIndex];
+        if (other.active == 0) {
+            continue;
+        }
+        if (LengthSq(other.pos - wp.grip) <= bodyReachSq) {
+            baseMayContact = true;
+            break;
+        }
+        const float weaponReach = reachA + profiles[otherIndex].reach;
+        if (LengthSq(other.weaponPose.grip - wp.grip) <= weaponReach * weaponReach) {
+            baseMayContact = true;
+            break;
+        }
+    }
     const float subDt = DT / static_cast<float>(kWeaponSubSteps);
     float phi = wp.angle;
     float omega = wp.angularVel;
@@ -829,24 +892,26 @@ static void StepWeaponWithCache(World& world, int actorIndex,
         wp.angle = phi;
         wp.angularVel = omega;
         // 宽相剔除：附近没有任何角色身体/武器可能进入武器触及范围时跳过整个碰撞解算。
-        bool mayContact = false;
-        for (int otherIndex = 0; otherIndex < MAX_ACTORS; ++otherIndex) {
-            if (otherIndex == actorIndex) {
-                continue;
-            }
-            const Actor& other = world.actors[otherIndex];
-            if (other.active == 0) {
-                continue;
-            }
-            const float bodyReach = reachA + kWeaponOtherBodyBroadReach;
-            if (LengthSq(other.pos - wp.grip) <= bodyReach * bodyReach) {
-                mayContact = true;
-                break;
-            }
-            const float weaponReach = reachA + profiles[otherIndex].reach;
-            if (LengthSq(other.weaponPose.grip - wp.grip) <= weaponReach * weaponReach) {
-                mayContact = true;
-                break;
+        bool mayContact = baseMayContact;
+        if (baseMayContact) {
+            mayContact = false;
+            for (int otherIndex = 0; otherIndex < MAX_ACTORS; ++otherIndex) {
+                if (otherIndex == actorIndex) {
+                    continue;
+                }
+                const Actor& other = world.actors[otherIndex];
+                if (other.active == 0) {
+                    continue;
+                }
+                if (LengthSq(other.pos - wp.grip) <= bodyReachSq) {
+                    mayContact = true;
+                    break;
+                }
+                const float weaponReach = reachA + profiles[otherIndex].reach;
+                if (LengthSq(other.weaponPose.grip - wp.grip) <= weaponReach * weaponReach) {
+                    mayContact = true;
+                    break;
+                }
             }
         }
         bool phiChangedByContact = false;
@@ -898,9 +963,9 @@ void StepWeapon(World& world, int actorIndex) {
     for (int i = 0; i < MAX_ACTORS; ++i) {
         sharedBodyCache[i].valid = false;
     }
-    WeaponContactProfile profiles[MAX_ACTORS] = {};
+    WeaponContactProfile profiles[MAX_ACTORS];
     FillWeaponProfiles(world, profiles);
-    WeaponSampleCache sharedSampleCaches[MAX_ACTORS] = {};
+    WeaponSampleCache sharedSampleCaches[MAX_ACTORS];
     for (int i = 0; i < MAX_ACTORS; ++i) {
         if (world.actors[i].active != 0) {
             PrepareWeaponSampleCache(profiles[i], sharedSampleCaches[i]);
@@ -916,9 +981,9 @@ void StepWeapons(World& world) {
     for (int i = 0; i < MAX_ACTORS; ++i) {
         sharedBodyCache[i].valid = false;
     }
-    WeaponContactProfile profiles[MAX_ACTORS] = {};
+    WeaponContactProfile profiles[MAX_ACTORS];
     FillWeaponProfiles(world, profiles);
-    WeaponSampleCache sharedSampleCaches[MAX_ACTORS] = {};
+    WeaponSampleCache sharedSampleCaches[MAX_ACTORS];
     for (int i = 0; i < MAX_ACTORS; ++i) {
         if (world.actors[i].active != 0) {
             PrepareWeaponSampleCache(profiles[i], sharedSampleCaches[i]);

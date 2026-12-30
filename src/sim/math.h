@@ -134,15 +134,20 @@ inline void CachedSinCos(float x, float& outSin, float& outCos) {
 
 inline float WrapAngle(float a) {
     // 角度已在 [-pi, pi) 时无需 fmod：先加 pi 再减 pi 与 fmod 路径逐位一致；
-    // 越界角度才走 fmod，避免常见情况下的库函数调用。
+    // 越界角度先处理常见的一圈范围（[-3pi, 3pi)），此范围内 fmod 的余数可由
+    // 精确的 Sterbenz 减法得到相同位结果；更远的角度才回退库函数。
     if (a >= -kPi && a < kPi) {
         return (a + kPi) - kPi;
     }
-    a = std::fmod(a + kPi, kTwoPi);
-    if (a < 0.0f) {
-        a += kTwoPi;
+    const float x = a + kPi;
+    if (x > -kTwoPi && x < 0.0f) {
+        return (x + kTwoPi) - kPi;
     }
-    return a - kPi;
+    if (x >= kTwoPi && x < 2.0f * kTwoPi) {
+        return (x - kTwoPi) - kPi;
+    }
+    const float r = std::fmod(x, kTwoPi);
+    return ((r < 0.0f) ? (r + kTwoPi) : r) - kPi;
 }
 
 } // namespace sf

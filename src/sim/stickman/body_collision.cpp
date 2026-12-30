@@ -865,6 +865,47 @@ static BodyTileResult ResolveAliveBodyTilesInternal(World& world, Actor& actor, 
         }
         const Vec2 poseDelta = actor.pos - poseAnchor;
 
+        // 一次收集身体包围盒内的实体格子（按 ty/tx 升序），节点循环中直接测试候选，
+        // 避免每个节点重复 floor 与列位图扫描；顺序与原逐格遍历一致，保证最深层平局选择不变。
+        struct SolidTileRef {
+            int tx;
+            int ty;
+        };
+        SolidTileRef solidTiles[64];
+        int solidTileCount = 0;
+        bool useSolidTileList = false;
+        if (nearTiles) {
+            const int btx0 = TileFloor(cache.minX - 2.0f);
+            const int btx1 = TileFloor(cache.maxX + 2.0f);
+            const int bty0 = TileFloor(cache.minY - 2.0f);
+            const int bty1 = TileFloor(cache.maxY + 2.0f);
+            if (btx0 >= 0 && btx1 < world.map.width && bty0 >= 0) {
+                useSolidTileList = true;
+                if (bty0 < world.map.height) {
+                    const int hiTy = std::min(bty1, world.map.height - 1);
+                    const int colCount = btx1 - btx0 + 1;
+                    const uint64_t colRange =
+                        (colCount >= 64)
+                            ? 0xFFFFFFFFFFFFFFFFull
+                            : (((1ull << static_cast<unsigned>(colCount)) - 1ull)
+                               << static_cast<unsigned>(btx0));
+                    for (int ty = bty0; ty <= hiTy && useSolidTileList; ++ty) {
+                        uint64_t colMask = (world.map.solidColsByRow[ty] |
+                                            world.map.oneWayColsByRow[ty]) & colRange;
+                        while (colMask != 0ull) {
+                            const int tx = static_cast<int>(std::countr_zero(colMask));
+                            colMask &= colMask - 1ull;
+                            if (solidTileCount >= 64) {
+                                useSolidTileList = false;
+                                break;
+                            }
+                            solidTiles[solidTileCount++] = {tx, ty};
+                        }
+                    }
+                }
+            }
+        }
+
         bool found = false;
         float bestDepth = 0.0f;
         Vec2 bestNormal{};
@@ -879,35 +920,68 @@ static BodyTileResult ResolveAliveBodyTilesInternal(World& world, Actor& actor, 
             const BodyNode& n = body.nodes[i];
             const float r = n.radius;
             if (nearTiles) {
-                const int tx0 = TileFloor((n.center.x - r));
-                const int tx1 = TileFloor((n.center.x + r));
-                const int ty0 = TileFloor((n.center.y - r));
-                const int ty1 = TileFloor((n.center.y + r));
                 const Vec2 prevCenter = useRootAsPrev ? poseAnchor : n.center - poseDelta;
-                if (NodeMayHitSolidTile(world.map, tx0, tx1, ty0, ty1)) {
-                    for (int ty = ty0; ty <= ty1; ++ty) {
-                        for (int tx = tx0; tx <= tx1; ++tx) {
-                            if (!IsSolidTile(world, tx, ty)) {
-                                continue;
-                            }
-                            Vec2 normal{};
-                            float depth = 0.0f;
-                            if (!CircleTileContact(n.center, r, tx, ty, normal, depth, prevCenter,
-                                                   true, actor.prevPos, true)) {
-                                continue;
-                            }
-                            // 平台/实体对任何身体节点都不可穿透。
-                            if (!found || depth > bestDepth) {
-                                found = true;
-                                bestDepth = depth;
-                                bestNormal = normal;
-                                bestCenter = n.center;
-                                bestPart = n.part;
-                                bestLimb = n.limb;
-                                bestSide = n.side;
-                                bestAlong = n.along;
-                                bestMinX = static_cast<float>(tx * TILE_SIZE);
-                                bestMaxX = bestMinX + static_cast<float>(TILE_SIZE);
+                if (useSolidTileList) {
+                    const int tx0 = TileFloor((n.center.x - r));
+                    const int tx1 = TileFloor((n.center.x + r));
+                    const int ty0 = TileFloor((n.center.y - r));
+                    const int ty1 = TileFloor((n.center.y + r));
+                    for (int ti = 0; ti < solidTileCount; ++ti) {
+                        const int tx = solidTiles[ti].tx;
+                        const int ty = solidTiles[ti].ty;
+                        if (tx < tx0 || tx > tx1 || ty < ty0 || ty > ty1) {
+                            continue;
+                        }
+                        Vec2 normal{};
+                        float depth = 0.0f;
+                        if (!CircleTileContact(n.center, r, tx, ty, normal, depth, prevCenter,
+                                               true, actor.prevPos, true)) {
+                            continue;
+                        }
+                        // 平台/实体对任何身体节点都不可穿透。
+                        if (!found || depth > bestDepth) {
+                            found = true;
+                            bestDepth = depth;
+                            bestNormal = normal;
+                            bestCenter = n.center;
+                            bestPart = n.part;
+                            bestLimb = n.limb;
+                            bestSide = n.side;
+                            bestAlong = n.along;
+                            bestMinX = static_cast<float>(tx * TILE_SIZE);
+                            bestMaxX = bestMinX + static_cast<float>(TILE_SIZE);
+                        }
+                    }
+                } else {
+                    const int tx0 = TileFloor((n.center.x - r));
+                    const int tx1 = TileFloor((n.center.x + r));
+                    const int ty0 = TileFloor((n.center.y - r));
+                    const int ty1 = TileFloor((n.center.y + r));
+                    if (NodeMayHitSolidTile(world.map, tx0, tx1, ty0, ty1)) {
+                        for (int ty = ty0; ty <= ty1; ++ty) {
+                            for (int tx = tx0; tx <= tx1; ++tx) {
+                                if (!IsSolidTile(world, tx, ty)) {
+                                    continue;
+                                }
+                                Vec2 normal{};
+                                float depth = 0.0f;
+                                if (!CircleTileContact(n.center, r, tx, ty, normal, depth,
+                                                       prevCenter, true, actor.prevPos, true)) {
+                                    continue;
+                                }
+                                // 平台/实体对任何身体节点都不可穿透。
+                                if (!found || depth > bestDepth) {
+                                    found = true;
+                                    bestDepth = depth;
+                                    bestNormal = normal;
+                                    bestCenter = n.center;
+                                    bestPart = n.part;
+                                    bestLimb = n.limb;
+                                    bestSide = n.side;
+                                    bestAlong = n.along;
+                                    bestMinX = static_cast<float>(tx * TILE_SIZE);
+                                    bestMaxX = bestMinX + static_cast<float>(TILE_SIZE);
+                                }
                             }
                         }
                     }
