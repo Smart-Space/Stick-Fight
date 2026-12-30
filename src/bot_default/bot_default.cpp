@@ -174,6 +174,8 @@ float PreferredRange(const sf::Actor& actor) {
         return 58.0f;
     case sf::WeaponKind::IceCone:
         return 48.0f;
+    case sf::WeaponKind::Trident:
+        return 48.0f;
     case sf::WeaponKind::Brush:
         return 78.0f;
     case sf::WeaponKind::Shield:
@@ -1413,6 +1415,11 @@ bool SkillSafeForTeammates(const sf::World& world, int selfIndex, const sf::Acto
             return !forward(900.0f) && !radius(self.pos, 100.0f);
         }
         return !forward(900.0f) && !radius(self.pos, 90.0f);
+    case sf::WeaponKind::Trident:
+        if (!ultimate) {
+            return !forward(900.0f) && !radius(self.pos, 100.0f);
+        }
+        return !forward(900.0f) && !radius(self.pos, 90.0f);
     case sf::WeaponKind::Bow:
         if (!ultimate) {
             return !forward(760.0f) && !radius(self.pos, 210.0f);
@@ -1747,6 +1754,8 @@ bool SmallSkillConditionMet(const sf::World& world, int selfIndex, const sf::Act
         return cone(28.0f, 250.0f, 54.0f, 0.0f);
     case sf::WeaponKind::IceCone:
         return cone(42.0f, 420.0f, 40.0f, 0.0f);
+    case sf::WeaponKind::Trident:
+        return cone(42.0f, 560.0f, 40.0f, 0.0f);
     case sf::WeaponKind::Bow:
         return cone(52.0f, 520.0f, 36.0f, 0.0f);
     case sf::WeaponKind::Pistol:
@@ -1808,6 +1817,7 @@ bool UltimateSkillConditionMet(const sf::World& world, int selfIndex, const sf::
     case sf::WeaponKind::MagicWand:
     case sf::WeaponKind::IceCone:
     case sf::WeaponKind::Brush:
+    case sf::WeaponKind::Trident:
         // 新月冲击波：三道 ±20° 扩散，要求目标在波束覆盖锥内。
         return cone(55.0f, 430.0f, 44.0f, 0.34f);
     case sf::WeaponKind::Bow:

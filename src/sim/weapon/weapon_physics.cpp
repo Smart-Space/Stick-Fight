@@ -64,6 +64,8 @@ WeaponPhysicsProfile ResolveWeaponPhysics(WeaponKind kind, const WeaponTuning& t
         return weapon_physics::ShurikenPhysics(tuning);
     case WeaponKind::Bomb:
         return weapon_physics::BombPhysics(tuning);
+    case WeaponKind::Trident:
+        return weapon_physics::TridentPhysics(tuning);
     case WeaponKind::Generic:
     default:
         return GenericPhysics(tuning);

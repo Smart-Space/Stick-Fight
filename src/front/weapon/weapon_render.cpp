@@ -211,6 +211,10 @@ WeaponPreviewBounds PreviewBoundsFor(WeaponKind kind, float length) {
         const float R = std::max(3.0f, L * (10.0f / 24.0f));
         return {-R * 1.18f, -R * 1.18f, R * 1.28f, R * 1.98f};
     }
+    case WeaponKind::Trident: {
+        const float sc = L / 56.0f;
+        return {-8.8f * sc, -8.8f * sc, L + 1.2f * sc, 8.8f * sc};
+    }
     case WeaponKind::Hammer: {
         const float sc = L / 42.0f;
         return {-5.5f * sc, -13.5f * sc, 42.5f * sc, 13.5f * sc};
@@ -276,6 +280,9 @@ void DispatchWeaponDraw(WeaponKind kind, const WeaponRenderContext& ctx) {
         break;
     case WeaponKind::Bomb:
         weapon::DrawBomb(ctx);
+        break;
+    case WeaponKind::Trident:
+        weapon::DrawTrident(ctx);
         break;
     case WeaponKind::MeteorHammer:
         weapon::DrawMeteorHammer(ctx);

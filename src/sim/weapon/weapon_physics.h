@@ -45,6 +45,7 @@ WeaponPhysicsProfile BrushPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile MagnetPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile ShurikenPhysics(const WeaponTuning& tuning);
 WeaponPhysicsProfile BombPhysics(const WeaponTuning& tuning);
+WeaponPhysicsProfile TridentPhysics(const WeaponTuning& tuning);
 
 } // namespace weapon_physics
 

@@ -1831,6 +1831,144 @@ void DrawBombExplosion(const World& world, const SkillEntity& entity, Vec2 pos,
     }
 }
 
+// 三叉戟小技能 1：虚拟戟刃幻影，持有者颜色叠加透明，剑气拖尾，仅放大一号的戟刃。
+void DrawTridentPhantom(const World& world, const SkillEntity& entity, Vec2 pos,
+                        const Camera& cam, const WorldRenderStyle* style) {
+    const Color base = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
+    Vec2 dir = (LengthSq(entity.vel) > 1e-6f)
+                   ? Normalize(entity.vel)
+                   : LaserNormalizeOr(entity.dir, {1.0f, 0.0f});
+    if (LengthSq(dir) < 1e-6f) {
+        dir = {1.0f, 0.0f};
+    }
+    const Vec2 side{-dir.y, dir.x};
+    const float zoom = std::max(0.01f, cam.zoom);
+    const float age = static_cast<float>(entity.ageTicks) +
+                      static_cast<float>(entity.spawnTick % 97) * 0.37f;
+    const float pulse = 0.94f + 0.06f * std::sin(age * 0.55f);
+    const float headLen = std::max(12.0f, entity.length) * pulse;
+    const float half = headLen * 0.5f;
+    constexpr float kTridentPhantomTailLength = 54.0f; // 剑气拖尾长度（世界单位）
+    auto withAlpha = [](Color c, float a) {
+        c.a = static_cast<unsigned char>(Clamp(a, 0.0f, 255.0f));
+        return c;
+    };
+    const Color qi = withAlpha(base, 170.0f);
+    const Color qiSoft = withAlpha(base, 70.0f);
+    const Color qiCore = withAlpha(LerpColor(base, Color{255, 255, 255, 255}, 0.5f), 205.0f);
+
+    // 1) 剑气拖尾：从幻影后方拉出的半透明持有者色光带。
+    const Vec2 tailStart = pos - dir * (half * 0.35f);
+    const Vec2 tailEnd = pos - dir * (half + kTridentPhantomTailLength);
+    DrawLineEx(cam.ToScreen(tailEnd), cam.ToScreen(tailStart), std::max(2.4f, 10.0f * zoom), qiSoft);
+    DrawLineEx(cam.ToScreen(pos - dir * (half + kTridentPhantomTailLength * 0.55f)),
+               cam.ToScreen(tailStart), std::max(1.5f, 4.4f * zoom), qi);
+    DrawLineEx(cam.ToScreen(pos - dir * (half + kTridentPhantomTailLength * 0.28f)),
+               cam.ToScreen(pos - dir * (half * 0.10f)), std::max(1.0f, 1.8f * zoom), qiCore);
+
+    // 2) 两侧剑气流线与飘散光点。
+    for (int s = -1; s <= 1; s += 2) {
+        const float sign = static_cast<float>(s);
+        const Vec2 off = side * (sign * half * 0.55f);
+        const Vec2 a = pos + off - dir * (half + kTridentPhantomTailLength * 0.65f);
+        const Vec2 b = pos + off - dir * (half * 0.15f);
+        DrawLineEx(cam.ToScreen(a), cam.ToScreen(b), std::max(1.0f, 2.0f * zoom),
+                   withAlpha(base, 95.0f));
+        const float drift = std::fmod(age * 3.0f, 18.0f);
+        const Vec2 spark = pos + side * (sign * half * 0.75f) - dir * (half * 0.30f + drift);
+        DrawFilledCircle(cam.ToScreen(spark), std::max(0.8f, 1.8f * zoom), qiCore);
+    }
+
+    // 3) 戟刃幻影：外发光层 + 持有者颜色半透明戟刃（仅戟刃，较手持放大一号）。
+    const float angle = std::atan2(dir.y, dir.x);
+    weapon::DrawTridentHeadShape(cam, pos, headLen * 1.14f, angle, withAlpha(base, 55.0f));
+    weapon::DrawTridentHeadShape(cam, pos, headLen, angle, withAlpha(base, 190.0f));
+}
+
+// 三叉戟小技能 2：水龙卷冲向指向方向，锥形旋流水柱 + 持有者颜色旋涡水纹。
+void DrawTridentWaterTornado(const World& world, const SkillEntity& entity, Vec2 pos,
+                             const Camera& cam, const WorldRenderStyle* style) {
+    const Color holder = ActorBaseColor(world, static_cast<int>(entity.ownerIndex), style);
+    Vec2 dir = (LengthSq(entity.vel) > 1e-6f)
+                   ? Normalize(entity.vel)
+                   : LaserNormalizeOr(entity.dir, {1.0f, 0.0f});
+    if (LengthSq(dir) < 1e-6f) {
+        dir = {1.0f, 0.0f};
+    }
+    const Vec2 side{-dir.y, dir.x};
+    const float zoom = std::max(0.01f, cam.zoom);
+    const float radius = std::max(10.0f, entity.radius);
+    const float length = std::max(30.0f, entity.length);
+    const float phase = static_cast<float>(entity.ageTicks) * 0.45f +
+                        static_cast<float>(entity.spawnTick % 131) * 0.41f;
+    auto withAlpha = [](Color c, float a) {
+        c.a = static_cast<unsigned char>(Clamp(a, 0.0f, 255.0f));
+        return c;
+    };
+    constexpr Color kWater{72, 176, 236, 255};       // 水龙卷主体蓝
+    constexpr Color kWaterLight{206, 244, 255, 255}; // 水龙卷亮部
+    constexpr Color kWaterDeep{26, 102, 186, 255};   // 水龙卷暗部
+
+    // 1) 锥形旋流水柱：前端宽、尾部收窄。
+    const Vec2 nose = pos + dir * (radius * 0.12f);
+    const Vec2 tail = pos - dir * (length * 0.90f);
+    const Vec2 body[] = {
+        nose + side * (radius * 0.86f), nose - side * (radius * 0.86f),
+        tail - side * (radius * 0.26f), tail + side * (radius * 0.26f),
+    };
+    weapon::DrawPolygon(cam, body, 4, withAlpha(kWaterDeep, 165.0f));
+    const Vec2 inner[] = {
+        nose + side * (radius * 0.46f), nose - side * (radius * 0.46f),
+        tail - side * (radius * 0.10f), tail + side * (radius * 0.10f),
+    };
+    weapon::DrawPolygon(cam, inner, 4, withAlpha(kWater, 195.0f));
+
+    // 2) 旋涡水纹：沿锥身排列的旋转椭圆环，前大后小；持有者颜色为主。
+    constexpr int kTornadoRings = 4;         // 旋涡环数量
+    constexpr int kTornadoRingSegments = 12; // 每个旋涡环分段数
+    for (int ring = 0; ring < kTornadoRings; ++ring) {
+        const float u = static_cast<float>(ring) / static_cast<float>(kTornadoRings - 1);
+        const Vec2 center = Lerp(nose, tail, u);
+        const float ringR = radius * (0.80f - 0.54f * u);
+        const float spin = phase + static_cast<float>(ring) * 1.25f;
+        Vec2 pts[kTornadoRingSegments + 1];
+        for (int i = 0; i <= kTornadoRingSegments; ++i) {
+            const float theta = kTwoPi * static_cast<float>(i) /
+                                static_cast<float>(kTornadoRingSegments);
+            const float across = std::sin(theta) * ringR;
+            const float along = std::cos(theta + spin) * ringR * 0.30f;
+            pts[i] = center + side * across + dir * along;
+        }
+        const Color color = ((ring & 1) == 0) ? holder : kWaterLight;
+        const float alpha = 195.0f - 30.0f * static_cast<float>(ring);
+        weapon::DrawPolyline(cam, pts, kTornadoRingSegments + 1,
+                             std::max(1.1f, (2.4f - 0.25f * static_cast<float>(ring)) * zoom),
+                             withAlpha(color, alpha));
+    }
+
+    // 3) 前端涡口：两道反向旋转弧 + 白色水心。
+    const Vector2 centerScreen = cam.ToScreen(nose);
+    const float spinDeg = phase * (180.0f / kPi);
+    DrawRing(centerScreen, radius * 0.50f * zoom, radius * 0.86f * zoom, spinDeg,
+             spinDeg + 220.0f, 16, withAlpha(holder, 205.0f));
+    DrawRing(centerScreen, radius * 0.18f * zoom, radius * 0.48f * zoom, -spinDeg,
+             -spinDeg + 210.0f, 16, withAlpha(kWaterLight, 220.0f));
+    DrawFilledCircle(centerScreen, std::max(1.5f, radius * 0.18f * zoom),
+                     withAlpha(kWaterLight, 235.0f));
+
+    // 4) 尾部飞溅水珠：持有者颜色与水色交替。
+    for (int i = 0; i < 4; ++i) {
+        const float u = static_cast<float>(i) / 3.0f;
+        const float along = length * (0.62f + 0.34f * u);
+        const float across =
+            std::sin(phase + static_cast<float>(i) * 1.37f) * radius * (0.50f + 0.36f * u);
+        const Color color = ((i & 1) == 0) ? holder : kWaterLight;
+        DrawFilledCircle(cam.ToScreen(pos - dir * along + side * across),
+                         std::max(0.9f, (2.2f - 0.25f * static_cast<float>(i)) * zoom),
+                         withAlpha(color, 185.0f - 20.0f * static_cast<float>(i)));
+    }
+}
+
 } // namespace
 
 void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
@@ -1996,6 +2134,12 @@ void DrawSkillEntities(const World& world, float alpha, const Camera& cam,
             break;
         case SKILL_ENTITY_BOMB_EXPLOSION:
             DrawBombExplosion(world, entity, pos, cam, style);
+            break;
+        case SKILL_ENTITY_TRIDENT_PHANTOM:
+            DrawTridentPhantom(world, entity, pos, cam, style);
+            break;
+        case SKILL_ENTITY_TRIDENT_WATER_TORNADO:
+            DrawTridentWaterTornado(world, entity, pos, cam, style);
             break;
         case SKILL_ENTITY_NONE:
         default:

@@ -41,7 +41,7 @@ void ApplySkillDamage(World& world, int attackerIndex, int targetIndex, int dama
 // 返回是否至少生成了一个冲击波（技能池满时失败，不进入冷却）。
 // 打刀传持武器手位置与手方向；光剑传光剑剑尖与光剑指向（见 lightsaber.cpp）。
 bool SpawnCrescentUltimate(World& world, int actorIndex, Vec2 origin, Vec2 baseDir, int damage,
-                           uint8_t weaponKind);
+                           uint8_t weaponKind, bool spawnHitEffect = false);
 
 // 打刀 M 高速冲击：碰撞对记录接触点/法向（由 body_collision.cpp 在角色碰撞时调用），
 // 随后在 StepSkillEntities 中按“同一连续接触每目标一次、断开后可再次命中”结算伤害。
@@ -105,6 +105,9 @@ void UpdateShurikenSkillEntity(World& world, int entityIndex);
 bool ActivateBombSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
 bool ActivateBombUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
 void UpdateBombSkillEntity(World& world, int entityIndex, StickBodyCache* actorBodies = nullptr);
+bool ActivateTridentSmall(World& world, int actorIndex, const StickSkeleton& skeleton);
+bool ActivateTridentUltimate(World& world, int actorIndex, const StickSkeleton& skeleton);
+void UpdateTridentSkillEntity(World& world, int entityIndex);
 
 // 回旋镖抛掷实体逐 tick 推进与碰撞结算（实现位于 sim/skill/飞刀/boomerang.cpp）。
 void UpdateBoomerangThrown(World& world, int entityIndex);

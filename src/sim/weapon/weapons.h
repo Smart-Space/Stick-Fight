@@ -39,6 +39,7 @@ enum class WeaponKind : uint8_t {
     Magnet,
     Shuriken,
     Bomb,
+    Trident,
 };
 
 WeaponKind WeaponKindFromId(std::string_view id);

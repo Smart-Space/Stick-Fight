@@ -60,6 +60,8 @@ enum SkillEntityKind : uint8_t {
     SKILL_ENTITY_BOMB = 44,                  // 炸弹小技能1/大招：可碰撞的抛物炸弹（碰到人或 3 秒后爆炸）
     SKILL_ENTITY_BOMB_SPARK = 45,            // 炸弹小技能2：无视地形飞行，直接撞人造成伤害并继续飞行，飞满距离后爆炸
     SKILL_ENTITY_BOMB_EXPLOSION = 46,        // 炸弹爆炸视觉实体（大招带持有者颜色）
+    SKILL_ENTITY_TRIDENT_PHANTOM = 47,       // 三叉戟小技能1：持有者颜色半透明戟刃幻影（剑气，冲刺固定距离）
+    SKILL_ENTITY_TRIDENT_WATER_TORNADO = 48, // 三叉戟小技能2：水龙卷（无视地形、有限射程、水纹持有者颜色）
 };
 
 // 激光枪专属技能实体：闪电 / 持续反射细小激光 / 三箭头预警后发射的粗激光。

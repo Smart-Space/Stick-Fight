@@ -266,6 +266,18 @@ SkillCollisionDesc ResolveSkillCollisionDesc(uint8_t kind) {
         d.mass = 1.0f;
         break;
 
+    // --- 三叉戟 ---
+    case SKILL_ENTITY_TRIDENT_PHANTOM:
+        // 戟刃幻影：普通弹道层；自身更新无视地形与阻挡，沿冲刺路径结算伤害。
+        d.layer = kProjectileLayer;
+        d.mass = 1.2f;
+        break;
+    case SKILL_ENTITY_TRIDENT_WATER_TORNADO:
+        // 水龙卷：普通弹道层；自身更新无视地形与阻挡，有限射程内沿路径结算伤害。
+        d.layer = kProjectileLayer;
+        d.mass = 2.0f;
+        break;
+
     default:
         break;
     }

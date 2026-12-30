@@ -19,7 +19,7 @@ namespace {
 constexpr float kUltimateWaveSpeed = 300.0f;          // 新月冲击波飞行速度（世界单位/秒）
 constexpr float kUltimateWaveRadius = 38.0f;          // 新月冲击波碰撞半径（世界单位）
 constexpr float kUltimateWaveAngleStep = kPi / 9.0f;  // 相邻新月冲击波夹角 20°（π/9）
-constexpr uint8_t kUltimateWaveHitEffect = 0;         // 大招无额外打击特效
+// 大招是否写入 HitEvent 由各武器在 SpawnCrescentUltimate 中显式指定。
 
 // 投掷光剑刃部碰撞采样。
 constexpr int kThrownBladeSamples = 6; // 投掷光剑刃部碰撞采样点数量
@@ -1088,7 +1088,7 @@ void ApplySkillDamage(World& world, int attackerIndex, int targetIndex, int dama
 }
 
 bool SpawnCrescentUltimate(World& world, int actorIndex, Vec2 origin, Vec2 baseDir, int damage,
-                           uint8_t weaponKind) {
+                           uint8_t weaponKind, bool spawnHitEffect) {
     if (!IsValidActorIndex(actorIndex) || damage <= 0) {
         return false;
     }
@@ -1118,7 +1118,7 @@ bool SpawnCrescentUltimate(World& world, int actorIndex, Vec2 origin, Vec2 baseD
         entity->phase = 0;
         entity->hitMask = 0;
         entity->spawnTick = world.tick; // 同一大招批次的新月波组号（组内互不碰撞）
-        entity->spawnHitEffect = kUltimateWaveHitEffect; // 刀剑大招统一无额外打击特效
+        entity->spawnHitEffect = spawnHitEffect ? 1 : 0; // 由武器决定大招是否写入血丝等 HitEvent
         entity->damage = damage;
         entity->knockbackScale = 1.5f; // 刀剑类大招冲击波击退冲量
         entity->ageTicks = 0;
@@ -1306,6 +1306,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 if (skill::ActivateShurikenSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 手里剑小技能冷却（4 秒）
                 }
+            } else if (actor.weaponKind == WeaponKind::Trident && actor.skillCooldown == 0) {
+                if (skill::ActivateTridentSmall(world, i, skel)) {
+                    actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 三叉戟专属小技能冷却（4 秒）
+                }
             } else if (actor.weaponKind == WeaponKind::Bomb && actor.skillCooldown == 0) {
                 if (skill::ActivateBombSmall(world, i, skel)) {
                     actor.skillCooldown = actor.weaponSkills.skillCooldownTicks; // 炸弹小技能冷却（3 秒）
@@ -1392,6 +1396,10 @@ void StepSkillInput(World& world, const InputCmd (&cmds)[MAX_ACTORS]) {
                 } else if (actor.weaponKind == WeaponKind::Shuriken) {
                     if (skill::ActivateShurikenUltimate(world, i, skel)) {
                         actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 手里剑专属大招冷却（15 秒）
+                    }
+                } else if (actor.weaponKind == WeaponKind::Trident) {
+                    if (skill::ActivateTridentUltimate(world, i, skel)) {
+                        actor.ultimateCooldown = actor.weaponSkills.ultimateCooldownTicks; // 三叉戟专属大招冷却（14 秒）
                     }
                 } else if (actor.weaponKind == WeaponKind::Bomb) {
                     if (skill::ActivateBombUltimate(world, i, skel)) {
@@ -1557,6 +1565,13 @@ void StepSkillEntities(World& world) {
         if (entity.kind == SKILL_ENTITY_BOMB || entity.kind == SKILL_ENTITY_BOMB_SPARK ||
             entity.kind == SKILL_ENTITY_BOMB_EXPLOSION) {
             skill::UpdateBombSkillEntity(world, ei, actorBodies);
+            continue;
+        }
+
+        // 三叉戟小技能：戟刃幻影 / 水龙卷。
+        if (entity.kind == SKILL_ENTITY_TRIDENT_PHANTOM ||
+            entity.kind == SKILL_ENTITY_TRIDENT_WATER_TORNADO) {
+            skill::UpdateTridentSkillEntity(world, ei);
             continue;
         }
 

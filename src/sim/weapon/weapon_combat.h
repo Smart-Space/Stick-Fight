@@ -60,6 +60,7 @@ WeaponStrikeProfile BrushStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile MagnetStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile ShurikenStrike(const WeaponTuning& tuning);
 WeaponStrikeProfile BombStrike(const WeaponTuning& tuning);
+WeaponStrikeProfile TridentStrike(const WeaponTuning& tuning);
 
 } // namespace weapon_combat
 

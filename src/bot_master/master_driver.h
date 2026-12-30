@@ -563,6 +563,8 @@ float PreferredRange(sf::WeaponKind kind) {
         return 50.0f;
     case sf::WeaponKind::IceCone:
         return 42.0f;
+    case sf::WeaponKind::Trident:
+        return 46.0f;
     case sf::WeaponKind::Brush:
         return 64.0f;
     case sf::WeaponKind::Shield:
@@ -585,6 +587,7 @@ bool IsMeleeContactKind(sf::WeaponKind kind) {
     case sf::WeaponKind::RuyiStaff:
     case sf::WeaponKind::MagicWand:
     case sf::WeaponKind::IceCone:
+    case sf::WeaponKind::Trident:
     case sf::WeaponKind::Hammer:
     case sf::WeaponKind::MeteorHammer:
     case sf::WeaponKind::Shield:
@@ -631,6 +634,8 @@ SkillRangeProfile GetSkillProfile(sf::WeaponKind kind, bool ultimate) {
             p.minAlong = 28.0f; p.maxAlong = 360.0f; p.tol = 54.0f; return p;
         case sf::WeaponKind::IceCone:
             p.minAlong = 42.0f; p.maxAlong = 420.0f; p.tol = 40.0f; return p;
+        case sf::WeaponKind::Trident:
+            p.minAlong = 42.0f; p.maxAlong = 560.0f; p.tol = 40.0f; return p;
         case sf::WeaponKind::Bow:
             p.minAlong = 52.0f; p.maxAlong = 720.0f; p.tol = 36.0f; return p;
         case sf::WeaponKind::Pistol:
@@ -673,6 +678,7 @@ SkillRangeProfile GetSkillProfile(sf::WeaponKind kind, bool ultimate) {
     case sf::WeaponKind::MagicWand:
     case sf::WeaponKind::IceCone:
     case sf::WeaponKind::Brush:
+    case sf::WeaponKind::Trident:
         p.minAlong = 55.0f; p.maxAlong = 430.0f; p.tol = 44.0f; p.spread = 0.34f; return p;
     case sf::WeaponKind::Bow:
         p.minAlong = 60.0f; p.maxAlong = 700.0f; p.tol = 38.0f; p.spread = 0.25f; return p;
@@ -717,6 +723,8 @@ float SkillTravelTicks(sf::WeaponKind kind, bool ultimate, float dist) {
         return ultimate ? d / 300.0f * 60.0f : 4.0f;
     case sf::WeaponKind::IceCone:
         return ultimate ? d / 300.0f * 60.0f : d / 1250.0f * 60.0f;
+    case sf::WeaponKind::Trident:
+        return ultimate ? d / 300.0f * 60.0f : d / 700.0f * 60.0f;
     case sf::WeaponKind::Bow:
         return ultimate ? std::max(6.0f, d / 900.0f * 60.0f)
                         : std::max(4.0f, d / 760.0f * 60.0f);
@@ -988,6 +996,15 @@ int SkillShotBranches(const sf::Actor& self, bool ultimate, SkillShotBranch out[
             const float p = SkillFirstBranchProbability(self, 0.60f);
             Set(n, 1250.0f, 0.0f, 8.0f, p);
             Set(n, 760.0f, 0.0f, 15.0f, 1.0f - p);
+        }
+        break;
+    case sf::WeaponKind::Trident:
+        if (!ultimate) {
+            const float p = SkillFirstBranchProbability(self, 0.60f);
+            Set(n, 780.0f, 0.0f, 18.0f, p, 260.0f);
+            Set(n, 640.0f, 0.0f, 26.0f, 1.0f - p, 560.0f);
+        } else {
+            Set(n, 300.0f, 0.0f, 38.0f, 1.0f);
         }
         break;
     case sf::WeaponKind::Lightsaber:
@@ -4079,7 +4096,8 @@ bool SkillWouldHitAlly(const sf::World& world, int selfIndex, const sf::Actor& t
     float pad = 27.0f;
     if (ultimate && (kind == sf::WeaponKind::Katana || kind == sf::WeaponKind::Lightsaber ||
                      kind == sf::WeaponKind::RuyiStaff || kind == sf::WeaponKind::MagicWand ||
-                     kind == sf::WeaponKind::IceCone || kind == sf::WeaponKind::Brush)) {
+                     kind == sf::WeaponKind::IceCone || kind == sf::WeaponKind::Brush ||
+                     kind == sf::WeaponKind::Trident)) {
         pad = 38.0f;
     }
     const float padSq = pad * pad;
@@ -5339,6 +5357,7 @@ uint8_t ThinkMaster(BotState& s, const sf::World& world, const SfBotParams* para
         if (approach && std::fabs(dx) > 8.0f &&
             (self.weaponKind == sf::WeaponKind::Shuriken ||
              self.weaponKind == sf::WeaponKind::IceCone ||
+             self.weaponKind == sf::WeaponKind::Trident ||
              self.weaponKind == sf::WeaponKind::Boomerang ||
              self.weaponKind == sf::WeaponKind::MeteorHammer)) {
             // 目标在空中时纯上下瞄准无法贴靠；这些武器接近时补上水平移动位。

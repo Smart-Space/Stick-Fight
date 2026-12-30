@@ -70,6 +70,10 @@ void DrawBrush(const WeaponRenderContext& ctx);
 void DrawMagnet(const WeaponRenderContext& ctx);
 void DrawShuriken(const WeaponRenderContext& ctx);
 void DrawBomb(const WeaponRenderContext& ctx);
+void DrawTrident(const WeaponRenderContext& ctx);
+// 三叉戟戟刃共用造型（仅戟刃，供手持与虚拟幻影放大绘制共用）。
+void DrawTridentHeadShape(const Camera& cam, Vec2 center, float headLength, float angle,
+                          Color color);
 // 炸弹共用造型（黑色球体 + 黄色引线口 + 灰色引线，供手持与技能投掷共用）。
 void DrawBombShape(const Camera& cam, Vec2 center, float bodyRadius, float angle);
 // 手里剑四角星形轮廓（供手持、投掷技能与大招拟色共用）。

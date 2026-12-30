@@ -451,6 +451,8 @@ float PreferredRange(sf::WeaponKind kind) {
         return 50.0f;
     case sf::WeaponKind::IceCone:
         return 42.0f;
+    case sf::WeaponKind::Trident:
+        return 46.0f;
     case sf::WeaponKind::Brush:
         return 64.0f;
     case sf::WeaponKind::Shield:
@@ -473,6 +475,7 @@ bool IsMeleeContactKind(sf::WeaponKind kind) {
     case sf::WeaponKind::RuyiStaff:
     case sf::WeaponKind::MagicWand:
     case sf::WeaponKind::IceCone:
+    case sf::WeaponKind::Trident:
     case sf::WeaponKind::Hammer:
     case sf::WeaponKind::MeteorHammer:
     case sf::WeaponKind::Shield:
@@ -509,6 +512,8 @@ SkillRangeProfile GetSkillProfile(sf::WeaponKind kind, bool ultimate) {
             p.minAlong = 28.0f; p.maxAlong = 360.0f; p.tol = 54.0f; return p;
         case sf::WeaponKind::IceCone:
             p.minAlong = 42.0f; p.maxAlong = 420.0f; p.tol = 40.0f; return p;
+        case sf::WeaponKind::Trident:
+            p.minAlong = 42.0f; p.maxAlong = 560.0f; p.tol = 40.0f; return p;
         case sf::WeaponKind::Bow:
             p.minAlong = 52.0f; p.maxAlong = 720.0f; p.tol = 36.0f; return p;
         case sf::WeaponKind::Pistol:
@@ -551,6 +556,7 @@ SkillRangeProfile GetSkillProfile(sf::WeaponKind kind, bool ultimate) {
     case sf::WeaponKind::MagicWand:
     case sf::WeaponKind::IceCone:
     case sf::WeaponKind::Brush:
+    case sf::WeaponKind::Trident:
         p.minAlong = 55.0f; p.maxAlong = 430.0f; p.tol = 44.0f; p.spread = 0.34f; return p;
     case sf::WeaponKind::Bow:
         p.minAlong = 60.0f; p.maxAlong = 700.0f; p.tol = 38.0f; p.spread = 0.25f; return p;
@@ -595,6 +601,8 @@ float SkillTravelTicks(sf::WeaponKind kind, bool ultimate, float dist) {
         return ultimate ? d / 300.0f * 60.0f : 4.0f;
     case sf::WeaponKind::IceCone:
         return ultimate ? d / 300.0f * 60.0f : d / 1250.0f * 60.0f;
+    case sf::WeaponKind::Trident:
+        return ultimate ? d / 300.0f * 60.0f : d / 700.0f * 60.0f;
     case sf::WeaponKind::Bow:
         return ultimate ? std::max(6.0f, d / 900.0f * 60.0f)
                         : std::max(4.0f, d / 760.0f * 60.0f);
