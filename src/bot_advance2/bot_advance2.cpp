@@ -1,5 +1,4 @@
-// D12 bot_advance2 C ABI 壳层：实现在 adv2_core.h（仅 bot_advance2 对手使用；
-// bot_master 与训练环境 hybrid 使用独立的 bot_master/master_driver.h）。
+// bot_advance2 模块导出。
 
 #include "bot_advance2/adv2_core.h"
 

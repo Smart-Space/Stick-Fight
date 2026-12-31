@@ -1,6 +1,4 @@
-// D11 默认 Bot 模块：编译为独立动态链接库 bots/default_bot.dll。
-// 只依赖模拟头文件（POD 世界状态），不链接 raylib / 前端；第三方可复制本目录
-// 作为模板替换为自定义 AI，只需导出 sim/bot_api.h 中的接口函数。
+// 默认 Bot 模块：导出 sim/bot_api.h 接口的独立动态链接库。
 
 #include <algorithm>
 #include <cmath>
@@ -65,7 +63,6 @@ struct BotPathStep {
     int16_t tx = 0;
     int16_t ty = 0;
     uint8_t edge = 0; // 从上一步到本步的移动类型 kPathEdge*
-    uint8_t pad = 0;
 };
 
 struct DefaultBotState {
@@ -99,12 +96,10 @@ struct DefaultBotState {
 
     // 队形与寻路状态（每个 Bot 独立维护，全部为固定数组 POD）。
     int flankSide = 0; // 当前分配的夹击侧：-1 玩家左侧 / +1 玩家右侧
-    int flankRank = 0; // 在同阵营存活 Bot 中的编号（用于分配左右与远侧）
     BotPathStep path[kPathMaxSteps];
     int pathCount = 0;
     int pathIndex = 0;
     int16_t goalTx = -1;
-    int16_t goalTy = -1;
     float holdDistance = 0.0f; // 夹击位与目标的理想保持距离（近战/远程分别计算）
     bool combatMode = false;   // 已到夹击位进入交战，不再每决策走回站位格
     int combatTarget = -1;
@@ -421,7 +416,6 @@ struct NavGraph {
 
 struct PathResult {
     int count = 0;
-    int cost = 0;
     int16_t tx[kPathMaxSteps] = {};
     int16_t ty[kPathMaxSteps] = {};
     uint8_t edge[kPathMaxSteps] = {};
@@ -858,7 +852,6 @@ bool FindNavPathAStar(const sf::World& world, const NavGraph& graph, int start, 
         return false;
     }
     out.count = revCount;
-    out.cost = gScore[goal];
     for (int i = 0; i < revCount; ++i) {
         const int srcIndex = revCount - 1 - i;
         const int nodeIndex = revNode[srcIndex];
@@ -945,7 +938,6 @@ void PlanFormationPath(const sf::World& world, DefaultBotState& s, int selfIndex
     s.pathCount = 0;
     s.pathIndex = 0;
     s.goalTx = -1;
-    s.goalTy = -1;
     if (selfIndex < 0 || selfIndex >= sf::MAX_ACTORS || targetIndex < 0 ||
         targetIndex >= sf::MAX_ACTORS) {
         return;
@@ -1029,7 +1021,6 @@ void PlanFormationPath(const sf::World& world, DefaultBotState& s, int selfIndex
         }
     }
     const int total = rosterCount;
-    s.flankRank = rank;
 
     const float prefDist = std::max(38.0f, PreferredRange(self));
     // 近战夹击距离适当拉大：既保证武器够得到目标，又让两侧 Bot 之间超过
@@ -1165,11 +1156,9 @@ void PlanFormationPath(const sf::World& world, DefaultBotState& s, int selfIndex
             s.path[i].tx = result.tx[i];
             s.path[i].ty = result.ty[i];
             s.path[i].edge = result.edge[i];
-            s.path[i].pad = 0;
         }
         if (s.pathCount > 0) {
             s.goalTx = result.tx[s.pathCount - 1];
-            s.goalTy = result.ty[s.pathCount - 1];
             // 直接从下一个路点开始走（path[0] 是起跳/起始格点，只用于跳跃对齐）。
             s.pathIndex = 1;
             AdvancePathIndex(s, self);
@@ -1361,12 +1350,6 @@ bool AnyTeammateInRadius(const sf::World& world, int selfIndex, sf::Vec2 center,
         }
     }
     return false;
-}
-
-sf::Vec2 RotateAimDir(sf::Vec2 dir, float angle) {
-    const float c = std::cos(angle);
-    const float s = std::sin(angle);
-    return {dir.x * c - dir.y * s, dir.x * s + dir.y * c};
 }
 
 // 技能施放是否会波及/贯穿到队友。直射弹丸只需检查到目标附近（玩家会挡住子弹），
@@ -2102,7 +2085,6 @@ uint8_t ThinkDefault(DefaultBotState& s, const sf::World& world, const SfBotPara
         s.pathCount = 0;
         s.pathIndex = 0;
         s.goalTx = -1;
-        s.goalTy = -1;
         s.combatMode = false;
         s.combatTarget = -1;
         ClearJumpPlan(s);
@@ -2121,7 +2103,6 @@ uint8_t ThinkDefault(DefaultBotState& s, const sf::World& world, const SfBotPara
         s.pathCount = 0;
         s.pathIndex = 0;
         s.goalTx = -1;
-        s.goalTy = -1;
         s.combatMode = false;
         s.combatTarget = -1;
         ClearJumpPlan(s);

@@ -17,19 +17,6 @@
 namespace sf {
 namespace bot_master_realtime {
 
-inline SfBotParams EffectiveParams(const SfBotParams* params) {
-    if (params != nullptr && params->structSize == sizeof(SfBotParams)) {
-        return *params;
-    }
-    SfBotParams p{};
-    p.structSize = static_cast<uint32_t>(sizeof(SfBotParams));
-    p.reactionTicks = SF_BOT_DEFAULT_REACTION_TICKS;
-    p.aimNoiseRadians = SF_BOT_DEFAULT_AIM_NOISE_RADIANS;
-    p.decisionTicks = SF_BOT_DEFAULT_DECISION_TICKS;
-    p.useSkills = SF_BOT_DEFAULT_USE_SKILLS;
-    return p;
-}
-
 class Agent {
 public:
     Agent() = default;
@@ -37,15 +24,13 @@ public:
     Agent& operator=(const Agent&) = delete;
     ~Agent() = default;
 
-    void Init(uint32_t seed, int actorIndex) {
-        seed_ = seed == 0u ? 0x9E3779B9u : seed;
+    void Init(int actorIndex) {
         actorIndex_ = actorIndex;
-        ResetInternal(seed_);
+        ResetInternal();
     }
 
-    void Reset(uint32_t seed) {
-        seed_ = seed == 0u ? 0x9E3779B9u : seed;
-        ResetInternal(seed_);
+    void Reset() {
+        ResetInternal();
     }
 
     uint8_t Think(const sf::World& world, const SfBotParams* rawParams) {
@@ -54,38 +39,29 @@ public:
         }
         const int tick = world.tick;
         if ((lastTick_ >= 0 && tick < lastTick_) || (tick == 0 && lastTick_ >= 0)) {
-            ResetInternal(seed_);
+            ResetInternal();
         }
         lastTick_ = tick;
         const sf::Actor& self = world.actors[actorIndex_];
         if (self.active == 0 || self.dead != 0) {
             return 0;
         }
-        const SfBotParams params = EffectiveParams(rawParams);
+        const SfBotParams* params =
+            (rawParams != nullptr && rawParams->structSize == sizeof(SfBotParams)) ? rawParams
+                                                                                   : nullptr;
         sf::MasterIntent intent;
-        intent.allowSkills = 3u;
-        intent.targetMode = sf::kMasterTargetNearest;
-        intent.layered = 0;
-        ++thinkCount_;
-        return bot_master_driver::ThinkMaster(exec_, world, &params, &intent);
+        return bot_master_driver::ThinkMaster(exec_, world, params, &intent);
     }
 
-    int SearchCount() const { return thinkCount_; }
-    int ActorIndex() const { return actorIndex_; }
-    int CurrentAction() const { return 0; }
-
 private:
-    void ResetInternal(uint32_t seed) {
-        bot_master_driver::ResetState(exec_, seed, actorIndex_);
+    void ResetInternal() {
+        bot_master_driver::ResetState(exec_, actorIndex_);
         lastTick_ = -1;
-        thinkCount_ = 0;
     }
 
     bot_master_driver::BotState exec_{};
-    uint32_t seed_ = 1u;
     int actorIndex_ = 0;
     int lastTick_ = -1;
-    int thinkCount_ = 0;
 };
 
 } // namespace bot_master_realtime

@@ -42,7 +42,7 @@ SF_BOT_EXPORT SfBotHandle SF_BOT_CALL SfBotCreate(const SfBotCreateInfo* info) {
         return nullptr;
     }
     auto* handle = new MasterHandle();
-    handle->agent.Init(info->seed, info->actorIndex);
+    handle->agent.Init(info->actorIndex);
     return reinterpret_cast<SfBotHandle>(handle);
 }
 
@@ -53,11 +53,11 @@ SF_BOT_EXPORT void SF_BOT_CALL SfBotDestroy(SfBotHandle handle) {
     delete reinterpret_cast<MasterHandle*>(handle);
 }
 
-SF_BOT_EXPORT void SF_BOT_CALL SfBotReset(SfBotHandle handle, uint32_t seed) {
+SF_BOT_EXPORT void SF_BOT_CALL SfBotReset(SfBotHandle handle, uint32_t) {
     if (handle == nullptr) {
         return;
     }
-    reinterpret_cast<MasterHandle*>(handle)->agent.Reset(seed);
+    reinterpret_cast<MasterHandle*>(handle)->agent.Reset();
 }
 
 SF_BOT_EXPORT uint8_t SF_BOT_CALL SfBotThink(SfBotHandle handle, const sf::World* world,

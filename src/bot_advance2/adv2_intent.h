@@ -1,10 +1,6 @@
 #pragma once
 
-// bot_advance2 执行器可选的内部意图参数。
-//
-// 默认 Adv2Intent = {rangeScale=1, engageBias=0, allowSkills=3, evadeMode=0,
-// targetMode=0} 时，adv2 执行器行为与原 bot_advance2 完全一致。
-// bot_master 与训练环境 hybrid 学习器已使用独立的 src/bot_master/master_intent.h。
+// bot_advance2 可选意图参数（默认值保持原行为）。
 
 #include <cstdint>
 
