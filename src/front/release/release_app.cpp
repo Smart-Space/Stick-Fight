@@ -1498,6 +1498,420 @@ void DrawDarkForestOverlay(const World& world, float alpha, const Camera& cam, i
     DrawRing(center, radius, farRadius, 0.0f, 360.0f, 96, kBlack);
 }
 
+// 黑暗森林/瞒天过海下 Bot 看不到敌人时的游走与规避状态（仅 Release 使用）。
+struct BotScoutState {
+    uint32_t rng = 1;
+    int dir = 0;
+    int dirUntilTick = 0;
+    int jumpUntilTick = -1;
+    int nextHopTick = 0;
+    int dodgeDir = 0;
+    int dodgeUntilTick = -1;
+};
+
+void ResetBotScoutState(BotScoutState& state, uint32_t seed, int actorIndex, int tick) {
+    state = BotScoutState{};
+    state.rng = seed ^ (0x9E3779B9u + static_cast<uint32_t>(actorIndex + 1) * 0x85EBCA6Bu);
+    if (state.rng == 0u) {
+        state.rng = 1u;
+    }
+    state.nextHopTick = tick + 55 + actorIndex * 19;
+}
+
+uint32_t BotScoutNextRandom(BotScoutState& state) {
+    uint32_t x = state.rng;
+    if (x == 0u) {
+        x = 0x9E3779B9u;
+    }
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    state.rng = x;
+    return x;
+}
+
+bool BotScoutSupportTileAt(const World& world, int tx, int ty) {
+    if (tx < 0 || tx >= world.map.width || ty < 0 || ty >= world.map.height) {
+        return false;
+    }
+    return world.map.solid[ty][tx] != 0 || world.map.oneWay[ty][tx] != 0;
+}
+
+bool BotScoutRectOverlapsSolid(const World& world, float minX, float minY, float maxX,
+                               float maxY) {
+    const int tx0 = std::max(
+        0, static_cast<int>(std::floor(minX / static_cast<float>(TILE_SIZE))));
+    const int tx1 = std::min(
+        world.map.width - 1,
+        static_cast<int>(std::floor(maxX / static_cast<float>(TILE_SIZE))));
+    const int ty0 = std::max(
+        0, static_cast<int>(std::floor(minY / static_cast<float>(TILE_SIZE))));
+    const int ty1 = std::min(
+        world.map.height - 1,
+        static_cast<int>(std::floor(maxY / static_cast<float>(TILE_SIZE))));
+    for (int ty = ty0; ty <= ty1; ++ty) {
+        for (int tx = tx0; tx <= tx1; ++tx) {
+            if (world.map.solid[ty][tx] == 0 && world.map.oneWay[ty][tx] == 0) {
+                continue;
+            }
+            const float tileMinX = static_cast<float>(tx * TILE_SIZE);
+            const float tileMinY = static_cast<float>(ty * TILE_SIZE);
+            const float tileMaxX = tileMinX + static_cast<float>(TILE_SIZE);
+            const float tileMaxY = tileMinY + static_cast<float>(TILE_SIZE);
+            if (maxX > tileMinX && minX < tileMaxX && maxY > tileMinY && minY < tileMaxY) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool BotScoutBodyBlockedAt(const World& world, float x, float y, float shrink) {
+    const float halfW = ACTOR_HALF_W - shrink;
+    const float halfH = ACTOR_HALF_H - shrink;
+    return BotScoutRectOverlapsSolid(world, x - halfW, y - halfH, x + halfW, y + halfH);
+}
+
+bool BotScoutActorHitsSpike(const World& world, float cx, float cy, float pad) {
+    const float halfW = ACTOR_HALF_W + pad;
+    const float halfH = ACTOR_HALF_H + pad;
+    for (int i = 0; i < world.map.entityCount && i < MAX_MAP_ENTITIES; ++i) {
+        const MapEntity& entity = world.map.entities[i];
+        if (entity.active == 0 || entity.type != MAP_ENTITY_SPIKE) {
+            continue;
+        }
+        if (MapEntityOverlapsBox(entity, Vec2{cx, cy}, Vec2{halfW, halfH})) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool BotScoutRotatingBoardTopAt(const MapEntity& entity, float x, float feetY, float tol) {
+    const float c = std::cos(entity.angle);
+    const float s = std::sin(entity.angle);
+    const Vec2 center{(entity.min.x + entity.max.x) * 0.5f,
+                      (entity.min.y + entity.max.y) * 0.5f};
+    const Vec2 rel{x - center.x, feetY - center.y};
+    const float localX = rel.x * c + rel.y * s;
+    const float localY = -rel.x * s + rel.y * c;
+    const float hx = entity.halfExtents.x + ACTOR_HALF_W * 0.2f;
+    if (std::fabs(localX) > hx + 4.0f) {
+        return false;
+    }
+    return std::fabs(localY - entity.halfExtents.y) <= tol;
+}
+
+// 检查 Bot 在指定位置的脚下是否有支撑物（地面、平台、旋转板等），允许一定的容差。
+bool BotScoutHasSupportAtX(const World& world, float x, float feetY, float tolerance) {
+    const int tx = static_cast<int>(std::floor(x / static_cast<float>(TILE_SIZE)));
+    if (tx >= 0 && tx < world.map.width) {
+        const int tyC = static_cast<int>(std::floor(feetY / static_cast<float>(TILE_SIZE)));
+        for (int ty = tyC - 1; ty <= tyC + 1; ++ty) {
+            if (ty < 0 || ty >= world.map.height) {
+                continue;
+            }
+            if (!BotScoutSupportTileAt(world, tx, ty)) {
+                continue;
+            }
+            const float top = static_cast<float>((ty + 1) * TILE_SIZE);
+            if (std::fabs(top - feetY) <= tolerance) {
+                return true;
+            }
+        }
+    }
+    for (int i = 0; i < world.map.entityCount && i < MAX_MAP_ENTITIES; ++i) {
+        const MapEntity& entity = world.map.entities[i];
+        if (entity.active == 0) {
+            continue;
+        }
+        if (entity.type == MAP_ENTITY_MOVING_PLATFORM) {
+            if (x >= entity.min.x - 2.0f && x <= entity.max.x + 2.0f &&
+                std::fabs(entity.max.y - feetY) <= tolerance + 4.0f) {
+                return true;
+            }
+        } else if (entity.type == MAP_ENTITY_ROTATING_BOARD) {
+            if (BotScoutRotatingBoardTopAt(entity, x, feetY, tolerance + 4.0f)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// 检查 Bot 前方单位。
+bool BotScoutCanMoveDirection(const World& view, const Actor& self, int dir) {
+    if (dir == 0) {
+        return false;
+    }
+    const float nextX = self.pos.x + static_cast<float>(dir) * 24.0f;
+    if (BotScoutBodyBlockedAt(view, nextX, self.pos.y, 2.0f)) {
+        return false;
+    }
+    if (BotScoutActorHitsSpike(view, nextX, self.pos.y, 2.0f)) {
+        return false;
+    }
+    if (self.onGround != 0) {
+        const float feetY = self.pos.y - ACTOR_HALF_H;
+        if (!BotScoutHasSupportAtX(view, nextX, feetY, 14.0f)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool BotScoutHasVisibleHostileActor(const World& view, int actorIndex) {
+    if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
+        return false;
+    }
+    const uint8_t selfTeam = view.match.actorTeam[actorIndex];
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        if (i == actorIndex) {
+            continue;
+        }
+        const Actor& actor = view.actors[i];
+        if (actor.active != 0 && actor.dead == 0 && view.match.actorTeam[i] != selfTeam) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool BotScoutHasAnyAliveHostileActor(const World& world, int actorIndex) {
+    if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
+        return false;
+    }
+    const uint8_t selfTeam = world.match.actorTeam[actorIndex];
+    for (int i = 0; i < MAX_ACTORS; ++i) {
+        if (i == actorIndex) {
+            continue;
+        }
+        const Actor& actor = world.actors[i];
+        if (actor.active != 0 && actor.dead == 0 && world.match.actorTeam[i] != selfTeam) {
+            return true;
+        }
+    }
+    return false;
+}
+
+struct BotScoutThreat {
+    int entityIndex = -1;
+    float sourceX = 0.0f;
+    float velX = 0.0f;
+    float clearance = 1e30f;
+};
+
+float BotScoutClosestPointOnSegment(Vec2 point, Vec2 a, Vec2 b, Vec2& outClosest) {
+    const Vec2 ab = b - a;
+    const float lenSq = LengthSq(ab);
+    const float t =
+        (lenSq > 1e-6f) ? std::clamp(Dot(point - a, ab) / lenSq, 0.0f, 1.0f) : 0.0f;
+    outClosest = a + ab * t;
+    return LengthSq(point - outClosest);
+}
+
+Vec2 BotScoutNormalizeOr(Vec2 value, Vec2 fallback) {
+    const float lenSq = LengthSq(value);
+    if (lenSq <= 1e-8f) {
+        return fallback;
+    }
+    const float invLen = 1.0f / std::sqrt(lenSq);
+    return {value.x * invLen, value.y * invLen};
+}
+
+// 检查技能实体
+bool BotScoutFindSkillThreat(const World& view, int actorIndex, BotScoutThreat& outThreat) {
+    const Actor& self = view.actors[actorIndex];
+    const uint8_t selfTeam = view.match.actorTeam[actorIndex];
+    constexpr float kThreatLookahead = 0.35f;
+    constexpr float kThreatTrigger = 46.0f;
+    bool found = false;
+    float bestClearance = 1e30f;
+    for (int i = 0; i < MAX_SKILL_ENTITIES; ++i) {
+        const SkillEntity& entity = view.skillEntities[i];
+        if (entity.active == 0 || entity.kind == SKILL_ENTITY_NONE ||
+            entity.kind == SKILL_ENTITY_BOMB_EXPLOSION) {
+            continue;
+        }
+        if (entity.ownerIndex < MAX_ACTORS &&
+            view.match.actorTeam[entity.ownerIndex] == selfTeam) {
+            continue;
+        }
+        const float pad = std::max(std::max(entity.radius, entity.bladeRadius), 4.0f);
+        float closestDistSq = LengthSq(self.pos - entity.pos);
+        auto considerPoint = [&](Vec2 p) {
+            const float d2 = LengthSq(self.pos - p);
+            if (d2 < closestDistSq) {
+                closestDistSq = d2;
+            }
+        };
+        auto considerSegment = [&](Vec2 a, Vec2 b) {
+            Vec2 closest{};
+            const float d2 = BotScoutClosestPointOnSegment(self.pos, a, b, closest);
+            if (d2 < closestDistSq) {
+                closestDistSq = d2;
+            }
+        };
+        switch (entity.collisionShape) {
+        case SCS_POLYLINE: {
+            const int count =
+                ClampInt(static_cast<int>(entity.pathPointCount), 0, MAX_SKILL_ENTITY_PATH_POINTS);
+            if (count <= 0) {
+                considerPoint(entity.pos);
+            } else if (count == 1) {
+                considerPoint(entity.pathPoints[0]);
+            } else {
+                for (int p = 0; p + 1 < count; ++p) {
+                    considerSegment(entity.pathPoints[p], entity.pathPoints[p + 1]);
+                }
+            }
+            break;
+        }
+        case SCS_LINE_BEAM: {
+            const Vec2 dir = BotScoutNormalizeOr(entity.dir, {1.0f, 0.0f});
+            const float len = std::max(0.0f, entity.length);
+            if (len > 0.01f) {
+                considerSegment(entity.origin, entity.origin + dir * len);
+            } else {
+                considerPoint(entity.pos);
+            }
+            break;
+        }
+        case SCS_LINE_BOLT: {
+            const Vec2 dir = BotScoutNormalizeOr(entity.dir, {1.0f, 0.0f});
+            const float len = std::max(0.0f, entity.maxDistance);
+            if (len > 0.01f) {
+                considerSegment(entity.origin, entity.origin + dir * len);
+            } else {
+                considerPoint(entity.pos);
+            }
+            break;
+        }
+        default: {
+            const Vec2 ahead{entity.pos.x + entity.vel.x * kThreatLookahead,
+                             entity.pos.y + entity.vel.y * kThreatLookahead};
+            considerSegment(entity.pos, ahead);
+            break;
+        }
+        }
+        const float clearance = std::sqrt(closestDistSq) - pad;
+        if (clearance <= kThreatTrigger && clearance < bestClearance) {
+            bestClearance = clearance;
+            found = true;
+            outThreat.entityIndex = i;
+            outThreat.sourceX = entity.pos.x;
+            outThreat.velX = entity.vel.x;
+            outThreat.clearance = clearance;
+        }
+    }
+    return found;
+}
+
+int BotScoutChooseDodgeDir(const World& view, const Actor& self, const BotScoutThreat& threat,
+                           BotScoutState& state) {
+    const bool rightSafe = BotScoutCanMoveDirection(view, self, 1);
+    const bool leftSafe = BotScoutCanMoveDirection(view, self, -1);
+    float away = self.pos.x - threat.sourceX;
+    int preferred = 0;
+    if (std::fabs(away) > 6.0f) {
+        preferred = (away > 0.0f) ? 1 : -1;
+    } else if (std::fabs(threat.velX) > 10.0f) {
+        preferred = (threat.velX > 0.0f) ? 1 : -1;
+    } else {
+        preferred = ((BotScoutNextRandom(state) & 1u) != 0u) ? 1 : -1;
+    }
+    if (preferred > 0) {
+        if (rightSafe) return 1;
+        if (leftSafe) return -1;
+    } else {
+        if (leftSafe) return -1;
+        if (rightSafe) return 1;
+    }
+    return preferred;
+}
+
+InputCmd BotScoutThink(const World& view, int actorIndex, BotScoutState& state) {
+    InputCmd cmd{};
+    if (actorIndex < 0 || actorIndex >= MAX_ACTORS) {
+        return cmd;
+    }
+    const Actor& self = view.actors[actorIndex];
+    if (self.active == 0 || self.dead != 0) {
+        return cmd;
+    }
+    const int tick = view.tick;
+
+    BotScoutThreat threat{};
+    if (BotScoutFindSkillThreat(view, actorIndex, threat)) {
+        int dodgeDir = state.dodgeDir;
+        const bool keepDodge = dodgeDir != 0 && tick <= state.dodgeUntilTick &&
+                               BotScoutCanMoveDirection(view, self, dodgeDir);
+        if (!keepDodge) {
+            dodgeDir = BotScoutChooseDodgeDir(view, self, threat, state);
+        }
+        state.dodgeDir = dodgeDir;
+        state.dodgeUntilTick = tick + 10;
+        state.jumpUntilTick = -1;
+        uint8_t buttons = 0;
+        if (dodgeDir > 0) {
+            buttons |= BTN_RIGHT;
+        } else if (dodgeDir < 0) {
+            buttons |= BTN_LEFT;
+        } else if (self.onGround != 0) {
+            buttons |= BTN_UP;
+        }
+        cmd.buttons = buttons;
+        return cmd;
+    }
+
+    auto chooseDirection = [&]() -> int {
+        const bool rightSafe = BotScoutCanMoveDirection(view, self, 1);
+        const bool leftSafe = BotScoutCanMoveDirection(view, self, -1);
+        if (rightSafe && leftSafe) {
+            if (state.dir != 0 && (BotScoutNextRandom(state) % 100u) < 65u) {
+                return state.dir;
+            }
+            return ((BotScoutNextRandom(state) & 1u) != 0u) ? 1 : -1;
+        }
+        if (rightSafe) {
+            return 1;
+        }
+        if (leftSafe) {
+            return -1;
+        }
+        return 0;
+    };
+
+    if (state.dir == 0 || tick >= state.dirUntilTick) {
+        state.dir = chooseDirection();
+        state.dirUntilTick = tick + 75 + static_cast<int>(BotScoutNextRandom(state) % 90u);
+    }
+    if (state.dir != 0 && !BotScoutCanMoveDirection(view, self, state.dir)) {
+        const int opposite = -state.dir;
+        if (BotScoutCanMoveDirection(view, self, opposite)) {
+            state.dir = opposite;
+            state.dirUntilTick = tick + 65 + static_cast<int>(BotScoutNextRandom(state) % 75u);
+        } else {
+            state.dir = 0;
+            state.dirUntilTick = tick + 24;
+        }
+    }
+    if (state.dir == 0) {
+        return cmd;
+    }
+
+    uint8_t buttons = (state.dir > 0) ? BTN_RIGHT : BTN_LEFT;
+    if (self.onGround != 0 && tick >= state.nextHopTick && tick >= state.jumpUntilTick) {
+        state.jumpUntilTick = tick + JUMP_CHARGE_TICKS + 3;
+        state.nextHopTick = tick + 115 + static_cast<int>(BotScoutNextRandom(state) % 110u);
+    }
+    if (tick < state.jumpUntilTick) {
+        buttons |= BTN_UP;
+    }
+    cmd.buttons = buttons;
+    return cmd;
+}
+
 void DrawStickmanBust(Vector2 centerPx, float radiusPx, Color color,
                       StickHeadgear headgear = StickHeadgear::None) {
     DrawFilledCircle(centerPx, radiusPx, Color{255, 255, 255, 36});
@@ -2348,6 +2762,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
     SmoothView dynamicView;
     Camera lastCam{};
     int localActorIndex = 0;
+    BotScoutState botScout[MAX_ACTORS]{};
 
     bool nameEdit = false;
     bool settingsPanelOpen = false;
@@ -2647,6 +3062,9 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
         processedHitSerial = world.hitSerial;
         ClearHitEffects();
         ResetInputState();
+        for (int i = 0; i < MAX_ACTORS; ++i) {
+            ResetBotScoutState(botScout[i], world.match.rollSeed, i, world.tick);
+        }
         dynamicView.Reset();
     };
 
@@ -2915,6 +3333,7 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
             const SfBotParams botParams = MakeReleaseBotParams();
             const int hiddenActor = CurrentInvisibleActor(world);
             const bool darkForest = world.match.gameRule == GAME_RULE_DARK_FOREST;
+            const bool visionRestricted = darkForest || world.match.gameRule == GAME_RULE_INVISIBLE;
             for (int i = 1; i < MAX_ACTORS; ++i) {
                 if (world.actors[i].active == 0) {
                     continue;
@@ -2922,21 +3341,24 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 // 瞒天过海隐藏当前隐身角色；黑暗森林只保留 Bot 自身光圈内的
                 // 角色与技能实体。以复制出的观察视图传给 Bot，不修改真实模拟状态。
                 const bool hideInvisible = hiddenActor >= 0 && hiddenActor != i;
+                World botView;
+                const World* observation = &world;
                 if (hideInvisible || darkForest) {
-                    World botView = world;
+                    botView = world;
                     ApplyBotVisionRules(botView, i);
-                    if (botHost.ModuleCount() > 0) {
-                        cmds[i] = botHost.Think(activeBotModule, i, botView, botParams);
-                    } else {
-                        cmds[i] = ThinkBot(botView, i);
-                    }
-                    continue;
+                    observation = &botView;
                 }
-                if (botHost.ModuleCount() > 0) {
-                    cmds[i] = botHost.Think(activeBotModule, i, world, botParams);
-                } else {
-                    cmds[i] = ThinkBot(world, i);
+                // 仍调用模块以便其清理旧目标状态；无可见敌人时由游走层接管，
+                // 发现可见技能来袭时优先横向规避。
+                InputCmd botCmd = (botHost.ModuleCount() > 0)
+                                      ? botHost.Think(activeBotModule, i, *observation, botParams)
+                                      : ThinkBot(*observation, i);
+                if (visionRestricted &&
+                    !BotScoutHasVisibleHostileActor(*observation, i) &&
+                    BotScoutHasAnyAliveHostileActor(world, i)) {
+                    botCmd = BotScoutThink(*observation, i, botScout[i]);
                 }
+                cmds[i] = botCmd;
             }
         }
         world.tune = tune;
