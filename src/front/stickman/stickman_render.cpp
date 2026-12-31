@@ -321,6 +321,120 @@ void DrawStickmanHeadgear(Vector2 c, float r, float facing, const StickmanLook& 
         }
         break;
     }
+    case StickHeadgear::SpiderMan: {
+        constexpr Color redDark{124, 20, 28, 255};
+        constexpr Color red{208, 36, 44, 255};
+        constexpr Color web{86, 14, 22, 255};
+        constexpr Color eyeRim{18, 16, 20, 255};
+        constexpr Color eyeWhite{244, 248, 252, 255};
+        DrawFilledCircle(c, r * 1.05f, redDark);
+        DrawFilledCircle(c, r * 1.00f, red);
+        // Sparse symmetric web grid (4 lines) keeps the mask readable at icon size.
+        DrawLineEx(P(0.0f, -0.98f), P(0.0f, 0.94f), Thick(0.045f), web);
+        DrawLineEx(P(-0.84f, -0.52f), P(0.84f, -0.52f), Thick(0.045f), web);
+        DrawLineEx(P(-0.98f, -0.03f), P(0.98f, -0.03f), Thick(0.045f), web);
+        DrawLineEx(P(-0.86f, 0.48f), P(0.86f, 0.48f), Thick(0.045f), web);
+        // Angular black-rimmed white lenses.
+        for (int s = -1; s <= 1; s += 2) {
+            const float side = static_cast<float>(s);
+            Tri(P(side * 0.76f, -0.34f), P(side * 0.20f, -0.14f), P(side * 0.34f, 0.20f),
+                eyeRim);
+            Tri(P(side * 0.64f, -0.27f), P(side * 0.29f, -0.12f), P(side * 0.38f, 0.09f),
+                eyeWhite);
+        }
+        break;
+    }
+    case StickHeadgear::IronMan: {
+        constexpr Color redDark{116, 16, 22, 255};
+        constexpr Color red{196, 32, 38, 255};
+        constexpr Color goldDark{156, 104, 24, 255};
+        constexpr Color gold{238, 184, 52, 255};
+        constexpr Color goldHi{255, 220, 126, 255};
+        constexpr Color eyeGlow{222, 246, 255, 255};
+        DrawFilledCircle(c, r * 1.07f, redDark);
+        DrawFilledCircle(c, r * 1.02f, red);
+        DrawRectangleRounded({c.x - r * 0.74f, c.y - r * 0.50f, r * 1.48f, r * 1.42f}, 0.32f,
+                             8, goldDark);
+        DrawRectangleRounded({c.x - r * 0.70f, c.y - r * 0.46f, r * 1.40f, r * 1.34f}, 0.30f,
+                             8, gold);
+        DrawLineEx(P(-0.40f, -0.34f), P(0.40f, -0.34f), Thick(0.06f), goldHi);
+        for (int s = -1; s <= 1; s += 2) {
+            const float side = static_cast<float>(s);
+            DrawLineEx(P(side * 0.54f, -0.16f), P(side * 0.20f, -0.08f), Thick(0.11f),
+                       eyeGlow);
+            DrawLineEx(P(side * 0.46f, 0.12f), P(side * 0.36f, 0.58f), Thick(0.045f), goldDark);
+        }
+        DrawLineEx(P(-0.30f, 0.46f), P(0.30f, 0.46f), Thick(0.075f), goldDark);
+        break;
+    }
+    case StickHeadgear::CaptainAmerica: {
+        constexpr Color blueDark{24, 50, 112, 255};
+        constexpr Color blue{38, 78, 164, 255};
+        constexpr Color white{244, 248, 252, 255};
+        DrawCircleSector(c, r * 1.06f, 180.0f, 360.0f, 20, blueDark);
+        DrawCircleSector(c, r * 1.00f, 180.0f, 360.0f, 20, blue);
+        DrawRectangleRounded({c.x - r * 1.04f, c.y - r * 0.08f, r * 2.08f, r * 0.50f}, 0.35f,
+                             8, blue);
+        // Small white temple wings.
+        for (int s = -1; s <= 1; s += 2) {
+            const float side = static_cast<float>(s);
+            Tri(P(side * 0.88f, -0.26f), P(side * 1.34f, -0.62f), P(side * 1.04f, -0.18f),
+                white);
+            Tri(P(side * 0.94f, -0.16f), P(side * 1.36f, -0.34f), P(side * 1.02f, -0.02f),
+                white);
+            Tri(P(side * 0.62f, -0.06f), P(side * 0.20f, 0.00f), P(side * 0.34f, 0.20f), white);
+        }
+        // Forehead "A".
+        DrawLineEx(P(0.0f, -0.86f), P(-0.22f, -0.40f), Thick(0.095f), white);
+        DrawLineEx(P(0.0f, -0.86f), P(0.22f, -0.40f), Thick(0.095f), white);
+        DrawLineEx(P(-0.15f, -0.57f), P(0.15f, -0.57f), Thick(0.085f), white);
+        break;
+    }
+    case StickHeadgear::Batman: {
+        constexpr Color cowl{30, 34, 46, 255};
+        constexpr Color cowlHi{52, 58, 76, 255};
+        constexpr Color white{238, 242, 248, 255};
+        // Tall symmetric bat ears behind the cowl dome.
+        for (int s = -1; s <= 1; s += 2) {
+            const float side = static_cast<float>(s);
+            Tri(P(side * 0.76f, -0.66f), P(side * 0.28f, -0.92f), P(side * 0.70f, -1.68f),
+                cowl);
+        }
+        DrawFilledCircle(c, r * 1.06f, cowl);
+        DrawLineEx(P(-0.50f, -0.62f), P(0.50f, -0.62f), Thick(0.055f), cowlHi);
+        // Exposed mouth/chin opening and narrow white eye slits.
+        DrawEllipse(static_cast<int>(std::lround(c.x)),
+                    static_cast<int>(std::lround(c.y + r * 0.56f)), r * 0.55f, r * 0.40f, body);
+        for (int s = -1; s <= 1; s += 2) {
+            const float side = static_cast<float>(s);
+            DrawLineEx(P(side * 0.58f, -0.10f), P(side * 0.22f, -0.02f), Thick(0.115f), white);
+        }
+        break;
+    }
+    case StickHeadgear::Catwoman: {
+        constexpr Color cowl{36, 28, 48, 255};
+        constexpr Color cowlHi{64, 50, 84, 255};
+        constexpr Color earInner{150, 64, 110, 255};
+        constexpr Color eye{232, 242, 255, 255};
+        // Pointed cat ears with magenta inner accents.
+        for (int s = -1; s <= 1; s += 2) {
+            const float side = static_cast<float>(s);
+            Tri(P(side * 0.86f, -0.62f), P(side * 0.34f, -0.94f), P(side * 0.86f, -1.62f),
+                cowl);
+            Tri(P(side * 0.80f, -0.72f), P(side * 0.48f, -0.92f), P(side * 0.80f, -1.38f),
+                earInner);
+        }
+        DrawFilledCircle(c, r * 1.05f, cowl);
+        DrawLineEx(P(-0.48f, -0.58f), P(0.48f, -0.58f), Thick(0.05f), cowlHi);
+        // Exposed lower face and upturned feline eye slits.
+        DrawEllipse(static_cast<int>(std::lround(c.x)),
+                    static_cast<int>(std::lround(c.y + r * 0.60f)), r * 0.52f, r * 0.36f, body);
+        for (int s = -1; s <= 1; s += 2) {
+            const float side = static_cast<float>(s);
+            DrawLineEx(P(side * 0.24f, 0.00f), P(side * 0.62f, -0.18f), Thick(0.115f), eye);
+        }
+        break;
+    }
     case StickHeadgear::Band: {
         const float rBand = r * 1.02f;
         const float y = c.y + r * 0.25f;

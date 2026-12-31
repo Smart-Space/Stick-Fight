@@ -25,11 +25,16 @@ enum class StickHeadgear : uint8_t {
     AstronautHelmet,
     Clown,
     ThiefMask,
+    SpiderMan,
+    IronMan,
+    CaptainAmerica,
+    Batman,
+    Catwoman,
     Band, // legacy/reserved render hook, not exposed in the Release selector
     Count,
 };
 
-// Selectable options are contiguous from None through ThiefMask.
+// Selectable options are contiguous from None through Catwoman.
 constexpr int kSelectableHeadgearCount = static_cast<int>(StickHeadgear::Band);
 
 inline StickHeadgear StickHeadgearFromIndex(int index) {
