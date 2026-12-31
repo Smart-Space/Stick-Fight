@@ -91,6 +91,22 @@ bool CollectActorSupportContactsBody(const World& world, const StickBody& body, 
 // at surface height `surfaceY` (used to keep standing/landing on continuous ground stable).
 bool HasGroundSupportAtX(const World& world, float x, float surfaceY);
 
+// 支撑面虚拟平面：在 (x, surfaceY) 附近探测脚下的可站立表面（实体格顶面、移动平台顶面、
+// 旋转板朝上的任意面）。返回平面法向与平面上一点，供坡面步态与坡面物理使用；
+// 没有斜坡时法向为 (0,1)。tolerance 为沿法向/竖直方向的搜索容差。
+struct GroundSurface {
+    bool valid = false;
+    Vec2 point{};
+    Vec2 normal{0.0f, 1.0f};
+};
+
+bool ProbeGroundSurface(const World& world, float x, float surfaceY, GroundSurface& out,
+                        float tolerance = 8.0f);
+
+// 快速判断查询点是否靠近任一旋转板的当前 AABB（含 margin）。地形/移动平台均为水平面，
+// 只有旋转板可能形成斜坡；远处角色可借此跳过 ProbeGroundSurface 的逐面探测。
+bool NearRotatingBoardSurface(const World& world, float x, float surfaceY, float margin);
+
 // Pushes the actor's body nodes out of solid tiles and cancels colliding velocity.
 BodyTileResult ResolveActorBodyTiles(World& world, Actor& actor);
 // 使用调用方复用的身体缓存解算地形碰撞。

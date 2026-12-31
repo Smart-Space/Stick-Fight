@@ -73,30 +73,69 @@ void EnforceThighSpreadLimit(const Tuning& t, StickPose& p, float maxHipY) {
     }
 }
 
-// 落地脚必须留在腿的可达范围内：窄空间碰撞/惯性会让脚被留在身体后面，
-// 若继续固定不动，步态会超过腿长并把整个人顶起、产生拉长和粘滞感。
-// 超出时沿地面把脚向前滑到可达边界，保证腿不被拉长且身体保持贴地。
-void ClampGroundedFeetReach(const Tuning& t, StickPose& p, float groundY) {
+// 脚下支撑线（水平地面或可步行坡面的虚拟平面）。YAt(x) 给平面在任意 x 处的高度；
+// 平地分支保持与旧逻辑完全一致的标量运算。
+struct GroundLine {
+    bool sloped = false;
+    Vec2 point{};
+    Vec2 normal{0.0f, 1.0f};
+    float flatY = 0.0f;
+    float YAt(float x) const {
+        if (!sloped) {
+            return flatY;
+        }
+        return point.y - (normal.x / normal.y) * (x - point.x);
+    }
+};
+
+// 把一只位于地面/坡面上的脚点限制在髋部可达范围内（不修改髋）。平地保持旧的水平夹取，
+// 坡面沿平面切向/法向求解。返回夹取后的脚点。
+Vec2 ClampFootReachOnGround(const Tuning& t, const StickPose& p, const GroundLine& ground,
+                            Vec2 foot) {
     const float legLen = std::max(4.0f, t.legLen);
     const float maxReach = std::max(0.0f, legLen - 1e-3f);
-    const float vertical = p.hip.y - groundY;
-    float horizReach = 0.0f;
-    if (vertical <= 0.0f) {
-        horizReach = maxReach;
-    } else if (vertical < maxReach) {
-        horizReach = std::sqrt(maxReach * maxReach - vertical * vertical);
-    }
-    auto ClampFoot = [&](Vec2& foot) {
-        foot.y = groundY;
+    if (!ground.sloped) {
+        const float vertical = p.hip.y - ground.flatY;
+        float horizReach = 0.0f;
+        if (vertical <= 0.0f) {
+            horizReach = maxReach;
+        } else if (vertical < maxReach) {
+            horizReach = std::sqrt(maxReach * maxReach - vertical * vertical);
+        }
+        foot.y = ground.flatY;
         const float dx = foot.x - p.hip.x;
         if (dx > horizReach) {
             foot.x = p.hip.x + horizReach;
         } else if (dx < -horizReach) {
             foot.x = p.hip.x - horizReach;
         }
-    };
-    ClampFoot(p.footL);
-    ClampFoot(p.footR);
+        return foot;
+    }
+    // 坡面：沿平面法向/切向计算髋到脚的最大切向可达距离，再把脚沿坡面滑回边界。
+    const Vec2 n = ground.normal;
+    const Vec2 tangent{n.y, -n.x};
+    const Vec2 planeAtHipX{p.hip.x, ground.YAt(p.hip.x)};
+    const Vec2 hipRel = p.hip - planeAtHipX;
+    const float perp = Dot(hipRel, n);
+    const float remainSq = maxReach * maxReach - perp * perp;
+    const float tangentReach = (remainSq > 0.0f) ? std::sqrt(remainSq) : 0.0f;
+    const float hipTangent = Dot(hipRel, tangent);
+    foot.y = ground.YAt(foot.x);
+    float s = Dot(foot - planeAtHipX, tangent);
+    if (s > hipTangent + tangentReach) {
+        s = hipTangent + tangentReach;
+    } else if (s < hipTangent - tangentReach) {
+        s = hipTangent - tangentReach;
+    }
+    return planeAtHipX + tangent * s;
+}
+
+// 落地脚必须留在腿的可达范围内：窄空间碰撞/惯性会让脚被留在身体后面，
+// 若继续固定不动，步态会超过腿长并把整个人顶起、产生拉长和粘滞感。
+// 超出时沿地面/坡面把脚向前滑到可达边界，保证腿不被拉长且身体保持贴地。
+void ClampGroundedFeetReach(const Tuning& t, StickPose& p, const GroundLine& ground) {
+    p.footL = ClampFootReachOnGround(t, p, ground, p.footL);
+    p.footR = ClampFootReachOnGround(t, p, ground, p.footR);
 }
 
 // 手臂静止姿态：上臂固定在躯干上、向外张开（沿用 D3 的张开角度），随躯干倾斜一起旋转。
@@ -496,7 +535,7 @@ void UpdateArmPhysics(const Tuning& t, const Actor& actor, StickPose& p, bool ho
 
 // 落地后本帧只贴地，不做闲立归位迈步。
 void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor, StickPose& p,
-                        float groundY, bool justLanded, bool holdStand) {
+                        const GroundLine& ground, bool justLanded, bool holdStand) {
     // 动作时间步长：脚部摩擦/滑步与迈步进度都随 worldSpeed 变慢；
     // 步幅/步时推算仍在“动作时间”下进行，因此继续使用 DT。
     const float motionSpeed = MotionScale(t);
@@ -538,15 +577,21 @@ void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor,
         }
         // 高速落地（弹簧/加速通道/击退）时预测落点可能远超腿长：夹在可达范围内，
         // 否则脚会被拉到髋部够不到的位置，腿被完全拉直、看起来像在乱转。
-        targetX = Clamp(targetX, actor.pos.x - maxHorizReach * 0.9f,
-                        actor.pos.x + maxHorizReach * 0.9f);
+        if (ground.sloped) {
+            Vec2 targetPoint{targetX, ground.YAt(targetX)};
+            targetPoint = ClampFootReachOnGround(t, p, ground, targetPoint);
+            targetX = targetPoint.x;
+        } else {
+            targetX = Clamp(targetX, actor.pos.x - maxHorizReach * 0.9f,
+                            actor.pos.x + maxHorizReach * 0.9f);
+        }
         return Clamp(targetX, 1.0f, worldW - 1.0f);
     };
 
     if (justLanded) {
         p.stepActive = 0;
-        p.footL.y = groundY;
-        p.footR.y = groundY;
+        p.footL.y = ground.YAt(p.footL.x);
+        p.footR.y = ground.YAt(p.footR.x);
         p.footVelL = {};
         p.footVelR = {};
         return;
@@ -559,6 +604,8 @@ void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor,
     p.footVelR.x = MoveToward(p.footVelR.x, 0.0f, footFriction * dt);
     p.footL.x = Clamp(p.footL.x + p.footVelL.x * dt, 1.0f, worldW - 1.0f);
     p.footR.x = Clamp(p.footR.x + p.footVelR.x * dt, 1.0f, worldW - 1.0f);
+    p.footL.y = ground.YAt(p.footL.x);
+    p.footR.y = ground.YAt(p.footR.x);
     p.footVelL.y = 0.0f;
     p.footVelR.y = 0.0f;
 
@@ -575,8 +622,8 @@ void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor,
             (0.5f + 0.5f * std::sin(p.slidePhase * 1.0f + kPi * 0.5f)) * 3.0f * blend;
         const float frontX = actor.pos.x + dirSign * (legLen * 0.34f * blend + sway);
         const float backX = actor.pos.x - dirSign * (legLen * 0.26f * blend - sway * 0.7f);
-        const float frontY = groundY;
-        const float backY = groundY + backLift;
+        const float frontY = ground.YAt(frontX);
+        const float backY = ground.YAt(backX) + backLift;
 
         Vec2& frontFoot = (dir > 0) ? p.footR : p.footL;
         Vec2& backFoot = (dir > 0) ? p.footL : p.footR;
@@ -606,21 +653,27 @@ void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor,
             std::max(0.0f, static_cast<float>(p.stepDuration) - p.stepElapsed);
         // 摆腿过程中持续按当前速度修正落点，加速时也不会踩到身体后面。
         p.stepTarget.x = ComputeLandingTargetX(movingNow, side, p.stepDuration, remaining);
-        p.stepTarget.y = groundY;
+        p.stepTarget.y = ground.YAt(p.stepTarget.x);
 
         const float duration = static_cast<float>(std::max(1, p.stepDuration));
         const float u = Clamp(p.stepElapsed / duration, 0.0f, 1.0f);
         // 水平方向用 smoothstep：抬脚/落脚时水平速度归零，脚掌不会以全速贴地滑过；
-        // 竖直抬脚仍用抛物线，保持原有的迈步弧线。
+        // 竖直抬脚仍用抛物线，保持原有的迈步弧线。坡面上抬脚沿坡面法向，
+        // 落脚点与支撑脚都位于坡面直线上。
         const float smooth = u * u * (3.0f - 2.0f * u);
         Vec2 pos = Lerp(p.stepFrom, p.stepTarget, smooth);
-        pos.y += 4.0f * u * (1.0f - u) * std::max(0.0f, t.stepLift);
+        const float lift = 4.0f * u * (1.0f - u) * std::max(0.0f, t.stepLift);
+        if (ground.sloped) {
+            pos += ground.normal * lift;
+        } else {
+            pos.y += lift;
+        }
         if (p.stepFoot == 0) {
             p.footL = pos;
-            p.footR.y = groundY;
+            p.footR.y = ground.YAt(p.footR.x);
         } else {
             p.footR = pos;
-            p.footL.y = groundY;
+            p.footL.y = ground.YAt(p.footL.x);
         }
         if (p.stepElapsed >= static_cast<float>(p.stepDuration)) {
             if (p.stepFoot == 0) {
@@ -636,13 +689,21 @@ void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor,
     }
 
     // 已落地的双脚固定在原地，只保证贴地。
-    p.footL.y = groundY;
-    p.footR.y = groundY;
+    p.footL.y = ground.YAt(p.footL.x);
+    p.footR.y = ground.YAt(p.footR.x);
 
     const bool moving = !holdStand && std::fabs(actor.vel.x) > 8.0f;
     const float stanceSpread = moving ? moveSpread : spread;
-    const float desiredLX = actor.pos.x - stanceSpread;
-    const float desiredRX = actor.pos.x + stanceSpread;
+    // 坡面上竖直站姿的静止脚间距可能超出下坡侧腿长：先把期望站姿夹到可达位置，
+    // 避免后脚被夹住后误差始终超过阈值、原地反复触发无效归位迈步。
+    Vec2 desiredL{actor.pos.x - stanceSpread, ground.YAt(actor.pos.x - stanceSpread)};
+    Vec2 desiredR{actor.pos.x + stanceSpread, ground.YAt(actor.pos.x + stanceSpread)};
+    if (ground.sloped) {
+        desiredL = ClampFootReachOnGround(t, p, ground, desiredL);
+        desiredR = ClampFootReachOnGround(t, p, ground, desiredR);
+    }
+    const float desiredLX = desiredL.x;
+    const float desiredRX = desiredR.x;
     const float errL = p.footL.x - desiredLX;
     const float errR = p.footR.x - desiredRX;
 
@@ -655,8 +716,33 @@ void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor,
         // 只让落在身体后方的脚迈步；前方的脚自然会被身体越过。
         needL = (dir > 0) ? (errL < -threshold) : (errL > threshold);
         needR = (dir > 0) ? (errR < -threshold) : (errR > threshold);
+        if (ground.sloped) {
+            // 坡面上后脚处于下坡侧，离髋的竖直距离更大，水平滞后还没到阈值就会被
+            // 腿长可达性先拖住；落后于身体且接近完全伸直时立即抬脚迈步，
+            // 左右脚都可能成为后脚，需分别判断，避免单侧脚一直被拖在坡面上。
+            const float nearFull = legLen * 0.90f;
+            const float nearFullSq = nearFull * nearFull;
+            if (dir > 0) {
+                if (errL < 0.0f && LengthSq(p.footL - p.hip) > nearFullSq) {
+                    needL = true;
+                }
+                if (errR < 0.0f && LengthSq(p.footR - p.hip) > nearFullSq) {
+                    needR = true;
+                }
+            } else {
+                if (errL > 0.0f && LengthSq(p.footL - p.hip) > nearFullSq) {
+                    needL = true;
+                }
+                if (errR > 0.0f && LengthSq(p.footR - p.hip) > nearFullSq) {
+                    needR = true;
+                }
+            }
+        }
     } else {
-        const float threshold = std::max(0.2f, t.idleStepThreshold);
+        // 坡面上髋部弹簧/支撑法向的细微变化会让可达边界持续小幅移动，
+        // 静止时使用更宽容的归位阈值，避免原地反复触发无效迈步。
+        const float threshold = ground.sloped ? std::max(3.0f, t.idleStepThreshold)
+                                              : std::max(0.2f, t.idleStepThreshold);
         needL = std::fabs(errL) > threshold;
         needR = std::fabs(errR) > threshold;
     }
@@ -686,7 +772,7 @@ void UpdateGroundedFeet(const World& world, const Tuning& t, const Actor& actor,
     p.stepElapsed = 0.0f;
     p.stepDuration = duration;
     p.stepFrom = useLeft ? p.footL : p.footR;
-    p.stepTarget = {targetX, groundY};
+    p.stepTarget = {targetX, ground.YAt(targetX)};
 }
 
 void UpdateAirFeet(const Tuning& t, const Actor& actor, StickPose& p, float legLen, Vec2 rootDelta) {
@@ -1005,7 +1091,23 @@ void StepStickPose(World& world, int actorIndex) {
         }
     }
 
-    bool grounded = rawGrounded;
+    const float rootFootY = actor.pos.y - ACTOR_HALF_H;
+    GroundSurface surf{};
+    const float maxSlopeAngle = Clamp(t.slopeWalkMaxAngle, 0.05f, 1.2f);
+    bool slopeWalkCandidate = false;
+    bool slopeSlipCandidate = false;
+    if (rawGrounded && world.map.rotatingBoardMask != 0u &&
+        NearRotatingBoardSurface(world, actor.pos.x, rootFootY, 24.0f) &&
+        ProbeGroundSurface(world, actor.pos.x, rootFootY, surf, 16.0f) &&
+        std::fabs(surf.normal.x) > 1e-3f && surf.normal.y > 0.45f) {
+        if (surf.normal.y >= std::cos(maxSlopeAngle)) {
+            slopeWalkCandidate = true;
+        } else {
+            // 超过最大可步行坡度：不做坡面步态，按纯物理（空中的弹簧姿态/翻滚）滑落。
+            slopeSlipCandidate = true;
+        }
+    }
+    bool grounded = rawGrounded && !slopeSlipCandidate;
     bool recovering = false;
     // 重心已回到实地（倾覆后落到下方地面/平台）时结束倾覆，否则倾覆标志会一直粘住：
     // 身体持续绕髋部旋转、角色被推着滑动，落地后回正弹簧再大幅摆动。
@@ -1032,7 +1134,7 @@ void StepStickPose(World& world, int actorIndex) {
         actor.vel.x += push * dt;
         actor.onGround = 0;
         grounded = false;
-    } else if (rawGrounded) {
+    } else if (grounded) {
         // 落地/站立：无论静止还是按方向键，全身倾角都持续向直立恢复动作收敛。
         const float recK = std::max(0.0f, t.bodyRecoverStiffness);
         const float recC = std::max(0.0f, t.bodyRecoverDamping);
@@ -1081,7 +1183,19 @@ void StepStickPose(World& world, int actorIndex) {
         }
     }
 
-    const float groundY = actor.pos.y - ACTOR_HALF_H;
+    const bool slopeWalk = grounded && slopeWalkCandidate;
+    const bool slopeSlip = rawGrounded && slopeSlipCandidate;
+    GroundLine ground{};
+    if (slopeWalk) {
+        ground.sloped = true;
+        ground.point = surf.point;
+        ground.normal = surf.normal;
+    } else {
+        ground.flatY = rootFootY;
+    }
+    const float groundY = ground.YAt(actor.pos.x);
+    p.slopeWalkActive = slopeWalk ? 1 : (slopeSlip ? 2 : 0);
+    p.groundNormal = (slopeWalk || slopeSlip) ? surf.normal : Vec2{0.0f, 1.0f};
 
     // 滑冰滑步状态：仅在接地、未被击飞且存在明显水平速度时进入。
     const bool onIce =
@@ -1176,9 +1290,9 @@ void StepStickPose(World& world, int actorIndex) {
 
     // Feet: world-locked gait on ground, spring-damper physics in air.
     if (grounded) {
-        UpdateGroundedFeet(world, t, actor, p, groundY, justLanded, recovering);
+        UpdateGroundedFeet(world, t, actor, p, ground, justLanded, recovering);
         EnforceThighSpreadLimit(t, p, groundY + legLen * 0.96f);
-        ClampGroundedFeetReach(t, p, groundY);
+        ClampGroundedFeetReach(t, p, ground);
     } else {
         UpdateAirFeet(t, actor, p, legLen, rootDelta);
         EnforceThighSpreadLimit(t, p, p.hip.y + legLen * 0.25f);

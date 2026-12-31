@@ -70,6 +70,7 @@ bool ApplyTuningJson(const Json& j, Tuning& t) {
     t.bodyAirDamping = j.value("bodyAirDamping", t.bodyAirDamping);
     t.bodyCollisionSpin = j.value("bodyCollisionSpin", t.bodyCollisionSpin);
     t.jumpRollDuration = j.value("jumpRollDuration", t.jumpRollDuration);
+    t.slopeWalkMaxAngle = j.value("slopeWalkMaxAngle", t.slopeWalkMaxAngle);
     return true;
 }
 
@@ -163,6 +164,7 @@ bool SaveTuningFile(const Tuning& tuning, const std::string& path, std::string* 
         j["bodyAirDamping"] = tuning.bodyAirDamping;
         j["bodyCollisionSpin"] = tuning.bodyCollisionSpin;
         j["jumpRollDuration"] = tuning.jumpRollDuration;
+        j["slopeWalkMaxAngle"] = tuning.slopeWalkMaxAngle;
 
         std::ofstream file(path, std::ios::trunc);
         if (!file) {

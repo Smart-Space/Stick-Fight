@@ -351,22 +351,32 @@ static void BuildAliveStickBodyNodes(const World& world, const Tuning& t, const 
 
     // Legs: thigh + shin. Foot nodes rest on the pose foot point, but never above the
     // root foot line (pos.y - ACTOR_HALF_H + limbR) so air tuck does not shift ground contact.
-    const float rootFootY = actor.pos.y - ACTOR_HALF_H;
-    bool onGroundFootLine = false;
-    if (std::fabs(actor.pose.bodyAngle) > 1e-4f &&
-        (skel.footL.y < rootFootY || skel.footR.y < rootFootY)) {
-        // 倾斜/回正时旋转后的脚可能低于贴地线。只要身下即将/已经接触地面
-        // （留出单帧最大下落距离，避免下落末帧缓存的脚节点扎进地面把根节点顶高），
-        // 脚碰撞点统一贴在根节点贴地线上，防止落地后被反复顶起。
-        onGroundFootLine = HasGroundSupportAtX(world, actor.pos.x, rootFootY) ||
-                           HasGroundSupportAtX(world, actor.pos.x, rootFootY - 12.0f);
+    Vec2 ankleL{};
+    Vec2 ankleR{};
+    if (actor.pose.slopeWalkActive == 1 && actor.pose.groundNormal.y > 0.45f) {
+        // 坡面步态：脚碰撞节点沿支撑面法向偏移一个半径，使圆与斜面刚好相切；
+        // 若仍按竖直偏移会在斜面上产生恒定穿透，被碰撞不断沿法向顶起。
+        const Vec2 n = actor.pose.groundNormal;
+        ankleL = skel.footL + n * limbR;
+        ankleR = skel.footR + n * limbR;
+    } else {
+        const float rootFootY = actor.pos.y - ACTOR_HALF_H;
+        bool onGroundFootLine = false;
+        if (std::fabs(actor.pose.bodyAngle) > 1e-4f &&
+            (skel.footL.y < rootFootY || skel.footR.y < rootFootY)) {
+            // 倾斜/回正时旋转后的脚可能低于贴地线。只要身下即将/已经接触地面
+            // （留出单帧最大下落距离，避免下落末帧缓存的脚节点扎进地面把根节点顶高），
+            // 脚碰撞点统一贴在根节点贴地线上，防止落地后被反复顶起。
+            onGroundFootLine = HasGroundSupportAtX(world, actor.pos.x, rootFootY) ||
+                               HasGroundSupportAtX(world, actor.pos.x, rootFootY - 12.0f);
+        }
+        const float footBaseL =
+            onGroundFootLine ? rootFootY : std::min(skel.footL.y, rootFootY);
+        const float footBaseR =
+            onGroundFootLine ? rootFootY : std::min(skel.footR.y, rootFootY);
+        ankleL = {skel.footL.x, footBaseL + limbR};
+        ankleR = {skel.footR.x, footBaseR + limbR};
     }
-    const float footBaseL =
-        onGroundFootLine ? rootFootY : std::min(skel.footL.y, rootFootY);
-    const float footBaseR =
-        onGroundFootLine ? rootFootY : std::min(skel.footR.y, rootFootY);
-    const Vec2 ankleL = {skel.footL.x, footBaseL + limbR};
-    const Vec2 ankleR = {skel.footR.x, footBaseR + limbR};
     AddNode(out, Lerp(skel.hip, skel.kneeL, 0.55f), limbR, BODY_LEG, LIMB_LEG_THIGH, 0, 0.55f);
     AddNode(out, skel.kneeL, limbR, BODY_LEG, LIMB_LEG_THIGH, 0, 1.0f);
     AddNode(out, Lerp(skel.kneeL, ankleL, 0.55f), limbR, BODY_LEG, LIMB_LEG_SHIN, 0, 0.55f);
@@ -787,6 +797,124 @@ bool HasGroundSupportAtX(const World& world, float x, float surfaceY) {
     return false;
 }
 
+bool NearRotatingBoardSurface(const World& world, float x, float surfaceY, float margin) {
+    if (!std::isfinite(x) || !std::isfinite(surfaceY)) {
+        return false;
+    }
+    uint32_t boardMask = world.map.rotatingBoardMask;
+    while (boardMask != 0u) {
+        const int ei = std::countr_zero(boardMask);
+        boardMask &= boardMask - 1u;
+        const MapEntity& entity = world.map.entities[ei];
+        if (entity.active == 0) {
+            continue;
+        }
+        if (x < entity.min.x - margin || x > entity.max.x + margin ||
+            surfaceY < entity.min.y - margin || surfaceY > entity.max.y + margin) {
+            continue;
+        }
+        return true;
+    }
+    return false;
+}
+
+bool ProbeGroundSurface(const World& world, float x, float surfaceY, GroundSurface& out,
+                        float tolerance) {
+    out.valid = false;
+    if (!std::isfinite(x) || !std::isfinite(surfaceY) || tolerance <= 0.0f) {
+        return false;
+    }
+    const float tol = tolerance;
+    float bestDist = tol;
+    auto Consider = [&](Vec2 normal, Vec2 point, float absDist) {
+        if (normal.y <= 0.45f || absDist > tol) {
+            return;
+        }
+        if (!out.valid || absDist < bestDist) {
+            out.valid = true;
+            out.normal = normal;
+            out.point = point;
+            bestDist = absDist;
+        }
+    };
+
+    // 实体格/单向平台顶面（只处理水平顶面，不生成内部墙缝）。
+    const int tx = TileFloor(x);
+    if (tx >= 0 && tx < world.map.width) {
+        const int tyLo = TileFloor(surfaceY - tol);
+        const int tyHi = TileFloor(surfaceY + tol);
+        for (int ty = std::max(0, tyLo); ty <= std::min(world.map.height - 1, tyHi); ++ty) {
+            if (world.map.solid[ty][tx] == 0 && world.map.oneWay[ty][tx] == 0) {
+                continue;
+            }
+            // 上方同为实体的格顶面是墙柱内部接缝，不可站立。
+            if (world.map.solid[ty][tx] != 0 && ty + 1 < world.map.height &&
+                world.map.solid[ty + 1][tx] != 0) {
+                continue;
+            }
+            const float tileTop = static_cast<float>((ty + 1) * TILE_SIZE);
+            Consider(Vec2{0.0f, 1.0f}, Vec2{x, tileTop}, std::fabs(tileTop - surfaceY));
+        }
+    }
+
+    // 移动平台顶面。
+    uint32_t platformMask = world.map.movingPlatformMask;
+    while (platformMask != 0u) {
+        const int ei = std::countr_zero(platformMask);
+        platformMask &= platformMask - 1u;
+        const MapEntity& entity = world.map.entities[ei];
+        if (entity.active == 0) {
+            continue;
+        }
+        if (x < entity.min.x || x > entity.max.x) {
+            continue;
+        }
+        Consider(Vec2{0.0f, 1.0f}, Vec2{x, entity.max.y}, std::fabs(entity.max.y - surfaceY));
+    }
+
+    // 旋转板：尝试四个面中朝上且探测点在面内的那个面，平面点取探测点在该面上的投影。
+    uint32_t boardMask = world.map.rotatingBoardMask;
+    while (boardMask != 0u) {
+        const int ei = std::countr_zero(boardMask);
+        boardMask &= boardMask - 1u;
+        const MapEntity& entity = world.map.entities[ei];
+        if (entity.active == 0) {
+            continue;
+        }
+        if (x < entity.min.x - tol || x > entity.max.x + tol ||
+            surfaceY < entity.min.y - tol || surfaceY > entity.max.y + tol) {
+            continue;
+        }
+        const RotatingBoardCollisionFrame& f = world.map.rotatingBoardFrames[ei];
+        const Vec2 rel = Vec2{x, surfaceY} - f.center;
+        const float lx = Dot(rel, f.axisX);
+        const float ly = Dot(rel, f.axisY);
+        // +Y / -Y 面
+        if (std::fabs(lx) <= f.hx) {
+            if (ly - f.hy <= tol && ly - f.hy >= -tol) {
+                const Vec2 p = f.center + f.axisY * f.hy + f.axisX * lx;
+                Consider(f.axisY, p, std::fabs(ly - f.hy));
+            }
+            if (-ly - f.hy <= tol && -ly - f.hy >= -tol) {
+                const Vec2 p = f.center - f.axisY * f.hy + f.axisX * lx;
+                Consider(f.axisY * -1.0f, p, std::fabs(ly + f.hy));
+            }
+        }
+        // +X / -X 面
+        if (std::fabs(ly) <= f.hy) {
+            if (lx - f.hx <= tol && lx - f.hx >= -tol) {
+                const Vec2 p = f.center + f.axisX * f.hx + f.axisY * ly;
+                Consider(f.axisX, p, std::fabs(lx - f.hx));
+            }
+            if (-lx - f.hx <= tol && -lx - f.hx >= -tol) {
+                const Vec2 p = f.center - f.axisX * f.hx + f.axisY * ly;
+                Consider(f.axisX * -1.0f, p, std::fabs(lx + f.hx));
+            }
+        }
+    }
+    return out.valid;
+}
+
 bool BodyTouchingBody(const StickBody& a, const StickBody& b, float pad) {
     for (int i = 0; i < a.count; ++i) {
         for (int j = 0; j < b.count; ++j) {
@@ -1143,12 +1271,15 @@ static BodyTileResult ResolveAliveBodyTilesInternal(World& world, Actor& actor, 
 
         if (bestNormal.y > 0.45f) {
             result.grounded = true;
-            if (actor.vel.y < 0.0f) {
-                const float impact = -actor.vel.y;
+            // 沿接触法向消去压入地面的速度分量（水平地面时与清零 vel.y 等价；
+            // 斜面时只去掉法向分量，保留沿坡切向速度，避免下坡每帧被清零发粘）。
+            const float vn = Dot(actor.vel, bestNormal);
+            if (vn < 0.0f) {
+                const float impact = -vn;
                 if (impact > result.landImpact) {
                     result.landImpact = impact;
                 }
-                actor.vel.y = 0.0f;
+                actor.vel -= bestNormal * vn;
             }
         } else if (bestNormal.y < -0.45f) {
             if (actor.vel.y > 0.0f) {

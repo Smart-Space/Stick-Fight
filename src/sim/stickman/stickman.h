@@ -41,6 +41,8 @@ struct StickPose {
     float slideBlend = 0.0f;
     float slidePhase = 0.0f;
     int8_t slideDir = 0;
+    // 坡面步态标志：0 = 无坡面步态，1 = 可步行坡面迈步，2 = 超过最大坡度纯物理滑落。
+    uint8_t slopeWalkActive = 0;
 
     float torsoLean = 0.0f;
     float prevTorsoLean = 0.0f;
@@ -86,6 +88,10 @@ struct StickPose {
     float aimTremor = 0.0f;       // 当前振荡角（弧度），叠加到持武器手的目标角
     float aimTremorVel = 0.0f;    // 振荡角速度
     float aimTremorPhase = 0.0f;  // 自激相位，按固定 tick 累加保证确定性
+
+    // 坡面虚拟平面（可步行坡度）：slopeWalkActive=1 时 groundNormal 为支撑面法向，
+    // 脚碰撞节点按法向偏移并沿坡面迈步；超过最大坡度/离开坡面后回到普通物理姿态。
+    Vec2 groundNormal{0.0f, 1.0f};
 };
 static_assert(std::is_trivially_copyable_v<StickPose>, "StickPose must stay trivially copyable");
 

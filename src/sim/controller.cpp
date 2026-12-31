@@ -142,7 +142,38 @@ bool StepController(World& world, int actorIndex, InputCmd cmd) {
         QueryTerrainContact(world, a.pos, Vec2{ACTOR_HALF_W, ACTOR_HALF_H});
     const bool onIce = (terrainContact & ACTOR_TERRAIN_ICE) != 0;
     const bool inHoney = (terrainContact & ACTOR_TERRAIN_HONEY) != 0;
-    if (!rushing) {
+
+    // 用虚拟平面描述脚下斜面；
+    // 坡度在 slopeWalkMaxAngle 内时按坡面切向移动/迈步，超过后走普通物理滑落。
+    const float maxSlopeAngle = Clamp(t.slopeWalkMaxAngle, 0.05f, 1.2f);
+    const float minSlopeNormalY = std::cos(maxSlopeAngle);
+    GroundSurface groundSurf{};
+    bool slopeWalk = false;
+    bool slopeSlip = false;
+    if (!rushing && a.onGround != 0 &&
+        NearRotatingBoardSurface(world, a.pos.x, a.pos.y - ACTOR_HALF_H, 24.0f) &&
+        ProbeGroundSurface(world, a.pos.x, a.pos.y - ACTOR_HALF_H, groundSurf, 16.0f) &&
+        std::fabs(groundSurf.normal.x) > 1e-3f && groundSurf.normal.y > 0.45f) {
+        if (groundSurf.normal.y >= minSlopeNormalY) {
+            slopeWalk = true;
+        } else {
+            // 超过可步行坡度：不做坡面步态和地面驱动，交给重力+碰撞投影自然滑落。
+            slopeSlip = true;
+        }
+    }
+    if (slopeWalk) {
+        a.pose.slopeWalkActive = 1;
+        a.pose.groundNormal = groundSurf.normal;
+    } else if (slopeSlip) {
+        a.pose.slopeWalkActive = 2;
+        a.pose.groundNormal = groundSurf.normal;
+    } else {
+        a.pose.slopeWalkActive = 0;
+        a.pose.groundNormal = {0.0f, 1.0f};
+    }
+    bool jumpedThisTick = false;
+
+    if (!rushing && !slopeWalk && !slopeSlip) {
         if (axis != 0) {
             float target = static_cast<float>(axis) * t.moveSpeed;
             float accel = grounded ? t.groundAccel : t.airAccel;
@@ -205,7 +236,12 @@ bool StepController(World& world, int actorIndex, InputCmd cmd) {
             a.pose.jumpRollActive = 0;
             a.pose.jumpRollUsed = 0;
             a.pose.jumpRollElbowSign = 0;
+            a.pose.slopeWalkActive = 0;
+            a.pose.groundNormal = {0.0f, 1.0f};
             grounded = false;
+            slopeWalk = false;
+            slopeSlip = false;
+            jumpedThisTick = true;
         }
 
         // Gravity. Holding W while rising lowers gravity -> variable jump height.
@@ -220,6 +256,36 @@ bool StepController(World& world, int actorIndex, InputCmd cmd) {
         if (inHoney) {
             // 蜂蜜沿任意朝向表面都提供粘滞阻尼：贴墙下滑/跳跃都会被拖慢。
             a.vel.y = MoveToward(a.vel.y, 0.0f, kHoneyVerticalDrag * mdt);
+        }
+        if (slopeWalk && !jumpedThisTick) {
+            // 在坡面切向上处理输入/摩擦：先投影掉重力法向分量（由坡面支撑抵消），
+            // 再像平地一样把切向速度推向目标/零。静止时摩擦力按住不动，
+            // 冰面摩擦过低则会沿坡滑下。
+            const Vec2 tangent{groundSurf.normal.y, -groundSurf.normal.x};
+            float vTan = Dot(a.vel, tangent);
+            if (axis != 0) {
+                float target = static_cast<float>(axis) * t.moveSpeed;
+                float accel = t.groundAccel;
+                if (inHoney) {
+                    target *= kHoneyMoveSpeedScale;
+                    accel *= kHoneyGroundAccelScale;
+                } else if (onIce) {
+                    accel *= kIceGroundAccelScale;
+                }
+                vTan = MoveToward(vTan, target, accel * mdt);
+            } else {
+                float friction = t.groundFriction;
+                if (onIce) {
+                    friction *= kIceGroundFrictionScale;
+                } else if (inHoney) {
+                    friction *= kHoneyGroundFrictionScale;
+                }
+                vTan = MoveToward(vTan, 0.0f, friction * mdt);
+            }
+            if (inHoney) {
+                vTan = MoveToward(vTan, 0.0f, kHoneyDrag * mdt);
+            }
+            a.vel = tangent * vTan;
         }
     }
 
@@ -267,6 +333,33 @@ bool StepController(World& world, int actorIndex, InputCmd cmd) {
             landImpact = std::max(landImpact, res.landImpact);
         }
         needsTile = !res.clean;
+    }
+
+    if (slopeWalk && !jumpedThisTick) {
+        GroundSurface post{};
+        const float postFootY = a.pos.y - ACTOR_HALF_H;
+        if (ProbeGroundSurface(world, a.pos.x, postFootY, post, 16.0f) &&
+            std::fabs(post.normal.x) > 1e-3f && post.normal.y >= minSlopeNormalY) {
+            const float slope = -post.normal.x / post.normal.y;
+            const float planeY = post.point.y + slope * (a.pos.x - post.point.x);
+            const float targetY = planeY + ACTOR_HALF_H;
+            const float dy = targetY - a.pos.y;
+            // 落地/贴坡时脚可能在坡面的另一侧先接触，根节点贴地线尚未落到平面上；
+            // 允许把根节点收回到垂直投影处（上限防止异常状态瞬移）。
+            if (std::fabs(dy) <= 24.0f) {
+                a.pos.y = targetY;
+            }
+            const Vec2 newTangent{post.normal.y, -post.normal.x};
+            const float vTan = Dot(a.vel, newTangent);
+            a.vel = newTangent * vTan;
+            groundedAny = true;
+            a.pose.slopeWalkActive = 1;
+            a.pose.groundNormal = post.normal;
+        } else {
+            slopeWalk = false;
+            a.pose.slopeWalkActive = 0;
+            a.pose.groundNormal = {0.0f, 1.0f};
+        }
     }
 
     if (groundedAny) {

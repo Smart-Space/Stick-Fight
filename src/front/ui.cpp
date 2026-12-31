@@ -357,6 +357,10 @@ void DrawUi(World& world, Tuning& liveTune, WeaponDB& weapons, const AbilityDB& 
     ImGui::DragFloat("Air tumble damping", &liveTune.bodyAirDamping, 0.05f, 0.0f, 5.0f, "%.2f");
     ImGui::SliderFloat("Collision spin", &liveTune.bodyCollisionSpin, 0.0f, 2.0f, "%.2f");
     ImGui::SliderFloat("Jump roll duration (s)", &liveTune.jumpRollDuration, 0.15f, 1.5f, "%.2f");
+    float slopeWalkDeg = liveTune.slopeWalkMaxAngle * 180.0f / kPi;
+    if (ImGui::SliderFloat("Slope walk max angle (deg)", &slopeWalkDeg, 10.0f, 60.0f, "%.0f")) {
+        liveTune.slopeWalkMaxAngle = slopeWalkDeg * kPi / 180.0f;
+    }
 
     ImGui::PopItemWidth();
     if (ImGui::Button("Save tuning")) {

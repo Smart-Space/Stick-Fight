@@ -40,6 +40,7 @@
   "moveSpeed": 150.0,
   "stepDurationTicks": 12,
   "stepLift": 9.0,
+  "slopeWalkMaxAngle": 0.70,
   "torsoCollisionGain": 0.550000011920929,
   "torsoLeanDamping": 18.0,
   "torsoLeanGain": 0.00044999999227002263,

@@ -217,6 +217,8 @@ struct Tuning {
     float bodyAirDamping = 0.25f;      // 空中翻滚角速度阻尼（1/s）
     float bodyCollisionSpin = 0.5f;    // 空中身体撞击转化为翻滚角速度的比例
     float jumpRollDuration = 0.5f;     // 主动蓄力起跳中按 A/D 翻滚一圈的时长（秒，随 worldSpeed 缩放）
+    // 坡面：
+    float slopeWalkMaxAngle = 0.70f;   // 可步行斜坡最大倾角（弧度，约 40°；超过后按物理滑落）
 };
 static_assert(std::is_trivially_copyable_v<Tuning>, "Tuning must be POD-like");
 
