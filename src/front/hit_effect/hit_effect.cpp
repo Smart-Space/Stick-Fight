@@ -59,7 +59,7 @@ void SpawnHitEffect(const HitEvent& event) {
         hit_effect::SpawnMagicWand(event); // 魔法棒银白色星点特效（普通攻击与小技能共用）
         break;
     case WeaponKind::IceCone:
-        hit_effect::SpawnIceCone(event); // 冰锥复用打刀红色血丝特效
+        hit_effect::SpawnKatana(event); // 冰锥复用打刀红色血丝特效
         break;
     case WeaponKind::ThrowingKnife:
         hit_effect::SpawnThrowingKnife(event);
@@ -92,22 +92,22 @@ void SpawnHitEffect(const HitEvent& event) {
         hit_effect::SpawnMeteorHammer(event); // 流星锤专属弯曲血丝
         break;
     case WeaponKind::PlayingCard:
-        hit_effect::SpawnPlayingCard(event); // 扑克牌所有命中复用打刀血丝特效
+        hit_effect::SpawnKatana(event); // 扑克牌所有命中复用打刀血丝特效
         break;
     case WeaponKind::Brush:
         hit_effect::SpawnBrush(event); // 毛笔普通攻击与小技能使用涂鸦打击特效
         break;
     case WeaponKind::Magnet:
-        hit_effect::SpawnMagnet(event); // U型磁铁所有技能命中复用血丝特效
+        hit_effect::SpawnKatana(event); // U型磁铁所有技能命中复用血丝特效
         break;
     case WeaponKind::Shuriken:
-        hit_effect::SpawnShuriken(event); // 手里剑普通攻击与所有技能命中复用血丝特效
+        hit_effect::SpawnKatana(event); // 手里剑普通攻击与所有技能命中复用血丝特效
         break;
     case WeaponKind::Bomb:
-        hit_effect::SpawnBomb(event); // 炸弹所有技能命中复用血丝特效
+        hit_effect::SpawnKatana(event); // 炸弹所有技能命中复用血丝特效
         break;
     case WeaponKind::Trident:
-        hit_effect::SpawnTrident(event); // 三叉戟普通攻击与所有技能命中复用血丝特效
+        hit_effect::SpawnKatana(event); // 三叉戟普通攻击与所有技能命中复用血丝特效
         break;
     case WeaponKind::Generic:
     default:
@@ -115,23 +115,74 @@ void SpawnHitEffect(const HitEvent& event) {
     }
 }
 
-void hit_effect::SpawnGenericSmoke(const HitEvent& event) {
-    Rng rng(event.serial * 0x85EBCA6Bu + 0xC2B2AE35u);
-    constexpr int kPuffCount = 5; // 通用消失烟雾粒子数量
-    for (int i = 0; i < kPuffCount; ++i) {
-        const float angle = rng.Range(0.0f, 6.2831853f);
-        const float speed = rng.Range(12.0f, 38.0f);
+void hit_effect::SpawnFxBurst(Rng& rng, const HitFxBurstSpec& spec) {
+    if (spec.count <= 0 || spec.palette == nullptr || spec.paletteCount <= 0) {
+        return;
+    }
+    float baseAngle = 0.0f;
+    if (!spec.fullCircle) {
+        const Vec2 away = (LengthSq(spec.normal) > 1e-4f) ? -Normalize(spec.normal)
+                                                          : spec.fallbackAway;
+        baseAngle = std::atan2(away.y, away.x);
+    }
+    constexpr float kFullCircleAngle = 6.2831853f;
+    for (int i = 0; i < spec.count; ++i) {
+        const float angle = spec.fullCircle ? rng.Range(0.0f, kFullCircleAngle)
+                            : baseAngle + rng.Range(-spec.angleHalfRange, spec.angleHalfRange);
+        const float speed = rng.Range(spec.speedMin, spec.speedMax);
         HitEffectParticle p{};
-        p.pos = event.point + Vec2{rng.Range(-1.5f, 1.5f), rng.Range(-1.5f, 1.5f)};
-        p.vel = {std::cos(angle) * speed, std::sin(angle) * speed};
-        p.life = rng.Range(0.16f, 0.26f);
-        p.drag = 3.0f;
-        p.width = rng.Range(1.5f, 2.8f);
-        p.tail = rng.Range(5.0f, 9.0f);
-        p.color = Color{235, 239, 242, 220};
-        p.style = HIT_FX_SMOKE;
+        if (spec.posSpread > 0.0f) {
+            p.pos = spec.point + Vec2{rng.Range(-spec.posSpread, spec.posSpread),
+                                      rng.Range(-spec.posSpread, spec.posSpread)};
+        } else {
+            p.pos = spec.point;
+        }
+        float velY = std::sin(angle) * speed;
+        if (spec.yMode == HIT_FX_Y_RANDOM) {
+            velY += rng.Range(spec.yMin, spec.yMax);
+        } else if (spec.yMode == HIT_FX_Y_CONSTANT) {
+            velY += spec.yConst;
+        }
+        p.vel = {std::cos(angle) * speed, velY};
+        p.life = rng.Range(spec.lifeMin, spec.lifeMax);
+        p.gravity = spec.gravityRandom ? rng.Range(spec.gravityMin, spec.gravityMax)
+                                       : spec.gravityConst;
+        p.drag = spec.drag;
+        p.width = rng.Range(spec.widthMin, spec.widthMax);
+        p.tail = rng.Range(spec.tailMin, spec.tailMax);
+        if (spec.randomCurve) {
+            p.curve = rng.Range(0.0f, kFullCircleAngle);
+        }
+        p.color = spec.palette[(i + spec.paletteOffset) % spec.paletteCount];
+        p.style = spec.style;
         AddHitEffectParticle(p);
     }
+}
+
+void hit_effect::SpawnGenericSmoke(const HitEvent& event) {
+    Rng rng(event.serial * 0x85EBCA6Bu + 0xC2B2AE35u);
+    constexpr Color kSmokeColor{235, 239, 242, 220};
+    const HitFxBurstSpec spec{
+        .point = event.point,
+        .normal = event.normal,
+        .fallbackAway = {0.0f, 1.0f},
+        .count = 5, // 通用消失烟雾粒子数量
+        .style = HIT_FX_SMOKE,
+        .fullCircle = true,
+        .speedMin = 12.0f,
+        .speedMax = 38.0f,
+        .posSpread = 1.5f,
+        .lifeMin = 0.16f,
+        .lifeMax = 0.26f,
+        .drag = 3.0f,
+        .widthMin = 1.5f,
+        .widthMax = 2.8f,
+        .tailMin = 5.0f,
+        .tailMax = 9.0f,
+        .palette = &kSmokeColor,
+        .paletteCount = 1,
+    };
+    hit_effect::SpawnFxBurst(rng, spec);
 }
 
 void UpdateHitEffects(float dt) {

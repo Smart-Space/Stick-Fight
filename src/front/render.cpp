@@ -305,7 +305,7 @@ void DrawSkillBadge(Vector2 center, float radius, bool alive, bool ready,
 // 绘制徽章下方的按键标签（M / Space）。
 void DrawSkillKeyPill(float centerX, float centerY, const char* label, bool ready, float scale) {
     const int fontSize = std::max(10, static_cast<int>(std::lround(13.0f * scale)));
-    const int textW = MeasureText(label, fontSize);
+    const int textW = release_ui::MeasureLocalizedText(label, fontSize);
     const float height = kSkillPillHeight * scale;
     const float width =
         std::max(30.0f * scale, static_cast<float>(textW) + 18.0f * scale);
@@ -314,7 +314,8 @@ void DrawSkillKeyPill(float centerX, float centerY, const char* label, bool read
     const int tx = static_cast<int>(std::lround(centerX - static_cast<float>(textW) * 0.5f));
     const int ty =
         static_cast<int>(std::lround(centerY - static_cast<float>(fontSize) * 0.5f + 1.0f * scale));
-    DrawText(label, tx, ty, fontSize, ready ? kSkillPillTextReady : kSkillPillTextMuted);
+    release_ui::DrawLocalizedText(label, tx, ty, fontSize,
+                                  ready ? kSkillPillTextReady : kSkillPillTextMuted);
 }
 
 // 右下角技能 UI：小技能（M）在左，大招（Space）在右，底边对齐。

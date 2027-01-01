@@ -50,13 +50,32 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "Compatibility minimum for thi
 
 FetchContent_MakeAvailable(raylib imgui rlimgui nlohmann_json)
 
+if(MSVC)
+  foreach(sf_thirdparty raylib glfw)
+    if(TARGET ${sf_thirdparty})
+      target_compile_options(${sf_thirdparty} PRIVATE "$<$<CONFIG:Release>:/GL>")
+    endif()
+  endforeach()
+endif()
+
 # --- Compiler flags (our code only; /fp:precise keeps float deterministic) ----
 function(sf_set_target_flags target)
   if(MSVC)
     target_compile_options(${target} PRIVATE /W4 /fp:precise /permissive- /utf-8 /Zc:__cplusplus)
     target_compile_definitions(${target} PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+    target_compile_options(${target} PRIVATE "$<$<CONFIG:Release>:/GL>")
   else()
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -fno-fast-math)
+  endif()
+endfunction()
+
+function(sf_set_release_link_flags target)
+  if(MSVC)
+    target_link_options(${target} PRIVATE
+      "$<$<CONFIG:Release>:/OPT:REF>"
+      "$<$<CONFIG:Release>:/OPT:ICF>"
+      "$<$<CONFIG:Release>:/LTCG>"
+    )
   endif()
 endfunction()
 
@@ -102,6 +121,7 @@ set_target_properties(stickfight_bot_default PROPERTIES
   ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib/$<CONFIG>"
 )
 sf_set_target_flags(stickfight_bot_default)
+sf_set_release_link_flags(stickfight_bot_default)
 
 # --- D12 advanced Bot dynamic module -------------------
 # Outputs bots/bot_advance2.dll; selectable in the Debug bot-module dropdown.
@@ -118,6 +138,7 @@ set_target_properties(stickfight_bot_advance2 PROPERTIES
   ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib/$<CONFIG>"
 )
 sf_set_target_flags(stickfight_bot_advance2)
+sf_set_release_link_flags(stickfight_bot_advance2)
 
 # --- D14 bot_master realtime search bot --------------------------------------
 add_library(stickfight_bot_master SHARED
@@ -134,6 +155,7 @@ set_target_properties(stickfight_bot_master PROPERTIES
   ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib/$<CONFIG>"
 )
 sf_set_target_flags(stickfight_bot_master)
+sf_set_release_link_flags(stickfight_bot_master)
 
 # --- Headless weapon balance benchmark tool ----------------------------------
 # Runs deterministic bot-vs-bot matches without raylib and reports win score,
@@ -146,6 +168,7 @@ target_include_directories(StickFightBalance PRIVATE "${CMAKE_CURRENT_SOURCE_DIR
 target_link_libraries(StickFightBalance PRIVATE stickfight_sim ${CMAKE_DL_LIBS})
 add_dependencies(StickFightBalance stickfight_bot_default stickfight_bot_advance2 stickfight_bot_master)
 sf_set_target_flags(StickFightBalance)
+sf_set_release_link_flags(StickFightBalance)
 if(WIN32)
   target_link_libraries(StickFightBalance PRIVATE ws2_32)
 endif()
@@ -163,6 +186,7 @@ if(WIN32)
 endif()
 add_dependencies(StickFight stickfight_bot_default stickfight_bot_advance2 stickfight_bot_master)
 sf_set_target_flags(StickFight)
+sf_set_release_link_flags(StickFight)
 # The F1 debug/tuning panel and ImGui integration exist only in Debug builds.
 target_compile_definitions(StickFight PRIVATE
   $<$<CONFIG:Debug>:SF_DEBUG_UI=1>

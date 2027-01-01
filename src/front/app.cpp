@@ -323,17 +323,6 @@ int RunApp(int argc, char** argv) {
         TraceLog(LOG_WARNING, "tuning: %s", err.c_str());
     }
 
-    // --- Runtime state ---
-    World world{};
-
-    const uint32_t liveSeed = kDefaultSeed;
-    uint32_t matchRoll = 0;
-    double acc = 0.0;
-    double prevTime = GetTime();
-
-    // 渲染层已处理的最后一个命中事件序号；只消费模拟层写入的 HitEvent 环形缓冲。
-    uint32_t processedHitSerial = 0;
-
     front::UiState uiState{};
     uiState.showDebug = false;
 #if defined(SF_DEBUG_UI) && SF_DEBUG_UI
@@ -349,14 +338,6 @@ int RunApp(int argc, char** argv) {
              static_cast<int>(uiState.maps.size()),
              uiState.maps[static_cast<size_t>(uiState.selectedMap)].name.c_str());
 #endif
-    // 默认预览刀剑类的 katana；找不到时用列表第一把。
-    for (size_t i = 0; i < weapons.weapons.size(); ++i) {
-        if (weapons.weapons[i].id == "katana") {
-            uiState.selectedWeapon = static_cast<int>(i);
-            break;
-        }
-    }
-
     // D11 Bot 动态模块：扫描 exe 旁 / 项目根 / cwd 下的 bots/ 目录。
     front::BotHost botHost;
     std::vector<std::string> botDirs;
@@ -406,7 +387,25 @@ int RunApp(int argc, char** argv) {
         CloseWindow();
         return releaseCode;
     }
-#endif
+#else
+    // --- Runtime state (Debug harness only) ---
+    World world{};
+
+    const uint32_t liveSeed = kDefaultSeed;
+    uint32_t matchRoll = 0;
+    double acc = 0.0;
+    double prevTime = GetTime();
+
+    // 渲染层已处理的最后一个命中事件序号；只消费模拟层写入的 HitEvent 环形缓冲。
+    uint32_t processedHitSerial = 0;
+
+    // 默认预览刀剑类的 katana；找不到时用列表第一把。
+    for (size_t i = 0; i < weapons.weapons.size(); ++i) {
+        if (weapons.weapons[i].id == "katana") {
+            uiState.selectedWeapon = static_cast<int>(i);
+            break;
+        }
+    }
 
     auto assignWeaponDef = [&](Actor& actor, const WeaponDef& def, bool forceReset) {
         const bool weaponChanged = (actor.weaponKind != def.kind);
@@ -829,6 +828,7 @@ int RunApp(int argc, char** argv) {
 #endif
     CloseWindow();
     return 0;
+#endif
 }
 
 } // namespace sf

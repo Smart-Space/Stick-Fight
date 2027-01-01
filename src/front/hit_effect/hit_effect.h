@@ -63,6 +63,49 @@ struct Rng {
     float Range(float lo, float hi) { return lo + (hi - lo) * Next01(); }
 };
 
+// 通用命中特效批量生成参数：各武器只声明差异（颜色、数量、速度/寿命范围等），
+// 复用同一套粒子生成循环，避免每种武器重复一份几乎相同的采样代码。
+enum HitFxYOffset : uint8_t {
+    HIT_FX_Y_NONE = 0,     // 垂直速度仅 sin(angle) * speed
+    HIT_FX_Y_RANDOM = 1,   // 额外叠加 rng.Range(yMin, yMax)
+    HIT_FX_Y_CONSTANT = 2, // 额外叠加固定 yConst
+};
+
+struct HitFxBurstSpec {
+    Vec2 point{};
+    Vec2 normal{};
+    Vec2 fallbackAway{0.0f, -1.0f};
+    int count = 0;
+    uint8_t style = HIT_FX_SPARK;
+    bool fullCircle = false;
+    float angleHalfRange = 0.0f;
+    float speedMin = 0.0f;
+    float speedMax = 0.0f;
+    float posSpread = 0.0f;
+    uint8_t yMode = HIT_FX_Y_NONE;
+    float yMin = 0.0f;
+    float yMax = 0.0f;
+    float yConst = 0.0f;
+    float lifeMin = 0.0f;
+    float lifeMax = 0.0f;
+    bool gravityRandom = false;
+    float gravityMin = 0.0f;
+    float gravityMax = 0.0f;
+    float gravityConst = 0.0f;
+    float drag = 0.0f;
+    float widthMin = 0.0f;
+    float widthMax = 0.0f;
+    float tailMin = 0.0f;
+    float tailMax = 0.0f;
+    bool randomCurve = false;
+    const Color* palette = nullptr;
+    int paletteCount = 0;
+    int paletteOffset = 0;
+};
+
+// 使用调用方提供的 Rng 顺序生成一批粒子（保证与原先逐武器实现完全相同的随机序列）。
+void SpawnFxBurst(Rng& rng, const HitFxBurstSpec& spec);
+
 // 各武器专属打击特效生成（位于 front/hit_effect/<武器类型>/<武器名>.cpp）。
 void SpawnKatana(const HitEvent& event);
 void SpawnLightsaber(const HitEvent& event);
@@ -77,12 +120,7 @@ void SpawnThrowingKnife(const HitEvent& event);
 void SpawnBoomerang(const HitEvent& event);
 void SpawnShield(const HitEvent& event);
 void SpawnMeteorHammer(const HitEvent& event);
-void SpawnPlayingCard(const HitEvent& event);
 void SpawnBrush(const HitEvent& event);
-void SpawnMagnet(const HitEvent& event);
-void SpawnShuriken(const HitEvent& event);
-void SpawnBomb(const HitEvent& event);
-void SpawnTrident(const HitEvent& event);
 void SpawnGenericSmoke(const HitEvent& event);
 
 } // namespace hit_effect
