@@ -783,18 +783,29 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
         }
     }
 
+    // 阵亡玩家作为旁观者时可以看到隐身的存活角色，以半透明形式呈现。
+    const bool viewerIsDead =
+        style != nullptr && style->viewerActor >= 0 && style->viewerActor < MAX_ACTORS &&
+        world.actors[style->viewerActor].active != 0 &&
+        world.actors[style->viewerActor].dead != 0;
     auto ActorHiddenForViewer = [&](int actorIndex) {
         if (!sf::IsActorInvisible(world, actorIndex)) {
             return false;
         }
+        if (viewerIsDead) {
+            return false;
+        }
         return style == nullptr || style->viewerActor != actorIndex;
     };
-    auto ApplySelfInvisibilityFade = [&](int actorIndex, StickmanLook look) {
-        if (!sf::IsActorInvisible(world, actorIndex) || style == nullptr ||
-            style->viewerActor != actorIndex) {
+    auto ApplyInvisibilityFade = [&](int actorIndex, StickmanLook look) {
+        if (!sf::IsActorInvisible(world, actorIndex) || style == nullptr) {
             return look;
         }
-        // 自己隐身时角色身体半透明，提示本地操作者当前处于隐身状态。
+        const bool isSelf = style->viewerActor == actorIndex;
+        if (!isSelf && !viewerIsDead) {
+            return look;
+        }
+        // 自己或阵亡旁观者看到隐身角色时身体半透明，提示其处于隐身状态。
         look.body.a = static_cast<unsigned char>((static_cast<int>(look.body.a) * 120) / 255);
         look.accent.a = static_cast<unsigned char>((static_cast<int>(look.accent.a) * 120) / 255);
         return look;
@@ -825,10 +836,10 @@ void DrawWorld(const World& world, float alpha, const Camera& cam, const WorldRe
             if (style->overrideActorHeadgear[i]) {
                 look.headgear = style->actorHeadgear[i];
             }
-            look = ApplySelfInvisibilityFade(i, look);
+            look = ApplyInvisibilityFade(i, look);
             DrawStickmanWithLook(world, actor, a, cam, look);
         } else {
-            StickmanLook look = ApplySelfInvisibilityFade(i, MatchStickmanLook(world, i));
+            StickmanLook look = ApplyInvisibilityFade(i, MatchStickmanLook(world, i));
             DrawStickmanWithLook(world, actor, a, cam, look);
         }
     }

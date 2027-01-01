@@ -4721,7 +4721,13 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 float targetW = kDynamicViewWidth;
                 float targetH = kDynamicViewHeight;
                 if (sessionMode == SessionMode::Bot) {
-                    const Actor& player = world.actors[0];
+                    // 回合结束时镜头对准胜者，阵亡玩家也能看到胜者。
+                    const int followIndex =
+                        (phase == ReleasePhase::RoundOver && roundWinner >= 0 &&
+                         roundWinner < MAX_ACTORS)
+                            ? roundWinner
+                            : 0;
+                    const Actor& player = world.actors[followIndex];
                     const sf::Vec2 center =
                         player.active != 0 ? sf::Lerp(player.prevPos, player.pos, alpha) : player.pos;
                     targetCx = center.x;
@@ -4851,7 +4857,13 @@ int RunReleaseApp(const std::string& root, WeaponDB& weapons, const Tuning& tune
                 DrawCrownOverhead(world, roundWinner, alpha, cam);
             }
             if (world.match.gameRule == GAME_RULE_DARK_FOREST) {
-                DrawDarkForestOverlay(world, alpha, cam, localActorIndex);
+                // 回合结束时所有观察者的光圈汇聚到胜者。
+                const int visionFocus =
+                    (phase == ReleasePhase::RoundOver && roundWinner >= 0 &&
+                     roundWinner < MAX_ACTORS)
+                        ? roundWinner
+                        : localActorIndex;
+                DrawDarkForestOverlay(world, alpha, cam, visionFocus);
             }
 
             HudInfo hud{};
